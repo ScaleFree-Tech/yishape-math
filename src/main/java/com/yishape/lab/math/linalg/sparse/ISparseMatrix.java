@@ -111,6 +111,74 @@ public interface ISparseMatrix {
 
     int nnz();
 
+    /**
+     * Returns CSR row-pointer array. For non-CSR inputs this triggers an internal
+     * conversion to CSR. Subclasses may override with a cached version.
+     * Length = rows() + 1.
+     */
+    default int[] csrRowPtr() {
+        double[][] dense = toDenseArray();
+        int r = rows();
+        int c = cols();
+        int[] rowPtr = new int[r + 1];
+        for (int i = 0; i < r; i++) {
+            int count = 0;
+            for (int j = 0; j < c; j++) {
+                if (Math.abs(dense[i][j]) > 1e-300) count++;
+            }
+            rowPtr[i + 1] = rowPtr[i] + count;
+        }
+        return rowPtr;
+    }
+
+    /**
+     * Returns CSR column-index array. Subclasses may override with a cached version.
+     * Length = nnz().
+     */
+    default int[] csrColInd() {
+        double[][] dense = toDenseArray();
+        int r = rows();
+        int c = cols();
+        int nnz = 0;
+        for (int i = 0; i < r; i++)
+            for (int j = 0; j < c; j++)
+                if (Math.abs(dense[i][j]) > 1e-300) nnz++;
+        int[] colInd = new int[nnz];
+        int idx = 0;
+        for (int i = 0; i < r; i++) {
+            for (int j = 0; j < c; j++) {
+                if (Math.abs(dense[i][j]) > 1e-300) {
+                    colInd[idx++] = j;
+                }
+            }
+        }
+        return colInd;
+    }
+
+    /**
+     * Returns CSR values array. Subclasses may override with a cached version.
+     * Length = nnz().
+     */
+    default double[] csrValues() {
+        double[][] dense = toDenseArray();
+        int r = rows();
+        int c = cols();
+        int nnz = 0;
+        for (int i = 0; i < r; i++)
+            for (int j = 0; j < c; j++)
+                if (Math.abs(dense[i][j]) > 1e-300) nnz++;
+        double[] vals = new double[nnz];
+        int idx = 0;
+        for (int i = 0; i < r; i++) {
+            for (int j = 0; j < c; j++) {
+                if (Math.abs(dense[i][j]) > 1e-300) {
+                    vals[idx++] = dense[i][j];
+                }
+            }
+        }
+        return vals;
+    }
+
     double sparsity();
 
     SparseFormat format();
@@ -621,6 +689,48 @@ public interface ISparseMatrix {
         public ISparseMatrix copy() {
             return new RereSparseDoubleMatrix(rows, cols, rowPtr.clone(), colInd.clone(), values.clone(), format);
         }
+
+        private int[] cachedCsrRowPtr;
+        private int[] cachedCsrColInd;
+        private double[] cachedCsrValues;
+
+        private void ensureCsr() {
+            if (cachedCsrRowPtr != null) return;
+            if (this.format == SparseFormat.CSR) {
+                // Copy to prevent external mutation leaking
+                cachedCsrRowPtr = this.rowPtr.clone();
+                cachedCsrColInd = this.colInd.clone();
+                cachedCsrValues = this.values.clone();
+            } else {
+                // Convert COO/CSC → CSR via toDenseArray(): iterate → build CSR
+                double[][] dense = this.toDenseArray();
+                int nz = 0;
+                cachedCsrRowPtr = new int[rows + 1];
+                cachedCsrColInd = new int[values.length];
+                cachedCsrValues = new double[values.length];
+                cachedCsrRowPtr[0] = 0;
+                for (int i = 0; i < rows; i++) {
+                    cachedCsrRowPtr[i + 1] = cachedCsrRowPtr[i];
+                    for (int j = 0; j < cols; j++) {
+                        if (Math.abs(dense[i][j]) > 1e-300) {
+                            cachedCsrColInd[nz] = j;
+                            cachedCsrValues[nz] = dense[i][j];
+                            nz++;
+                            cachedCsrRowPtr[i + 1]++;
+                        }
+                    }
+                }
+                // Trim if densified to fewer nonzeros
+                if (nz < cachedCsrValues.length) {
+                    cachedCsrColInd = java.util.Arrays.copyOf(cachedCsrColInd, nz);
+                    cachedCsrValues = java.util.Arrays.copyOf(cachedCsrValues, nz);
+                }
+            }
+        }
+
+        @Override public int[] csrRowPtr() { ensureCsr(); return cachedCsrRowPtr; }
+        @Override public int[] csrColInd() { ensureCsr(); return cachedCsrColInd; }
+        @Override public double[] csrValues() { ensureCsr(); return cachedCsrValues; }
 
         int[] rowPtrRef() { ensureCSR(); return rowPtr; }
         int[] colIndRef() { ensureCSR(); return colInd; }
