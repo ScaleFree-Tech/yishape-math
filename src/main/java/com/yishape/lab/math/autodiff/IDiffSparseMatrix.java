@@ -31,6 +31,17 @@ public interface IDiffSparseMatrix extends Serializable {
     // Core: sparse @ dense
     IDiffVector matmul(IDiffVector vector);
 
+    /**
+     * Differentiable sparse-dense tensor multiply: this @ dense.
+     * <p>This is an [M,N] sparse matrix. dense is an [N,K] tensor.
+     * Result is [M,K] dense. Gradients: d(dense) = this^T @ gradOut;
+     * d(this) is sparse outer-products per nonzero (only computed if this requires grad).
+     *
+     * @param dense input tensor shaped [cols(), K]
+     * @return output tensor shaped [rows(), K], differentiable
+     */
+    IDiffTensor matmul(IDiffTensor dense);
+
     // Element-wise sparse ops
     IDiffSparseMatrix add(IDiffSparseMatrix other);
 

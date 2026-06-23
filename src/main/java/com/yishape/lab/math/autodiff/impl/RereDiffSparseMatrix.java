@@ -275,6 +275,80 @@ public class RereDiffSparseMatrix implements IDiffSparseMatrix {
     }
 
     @Override
+    public IDiffTensor matmul(IDiffTensor dense) {
+        RereDiffTensor h = (RereDiffTensor) dense;
+        int N = value.cols();   // H rows
+        int K = (int) (h.value.totalSize() / N);
+        int M = value.rows();   // output rows
+
+        // Read CSR components of A
+        int[] rowPtr = value.csrRowPtr();
+        int[] colInd = value.csrColInd();
+        double[] aVals = value.csrValues();
+        double[] hData = h.value.toDoubleArray();  // [N*K] row-major
+
+        // Forward: out[i,k] = sum_j A[i,j] * H[j,k]
+        double[] outData = new double[M * K];
+        for (int i = 0; i < M; i++) {
+            for (int p = rowPtr[i]; p < rowPtr[i + 1]; p++) {
+                int j = colInd[p];
+                double a = aVals[p];
+                int hRowOff = j * K;
+                int outRowOff = i * K;
+                for (int k = 0; k < K; k++) {
+                    outData[outRowOff + k] += a * hData[hRowOff + k];
+                }
+            }
+        }
+
+        RereDiffSparseMatrix self = this;
+        Consumer<RereDiffTensor> bw = gradOutNode -> {
+            double[] gOut = gradOutNode.gradData();  // [M*K]
+            // dH[j,k] = sum_{i: A[i,j]!=0} A[i,j] * gradOut[i,k]
+            //   = sum over nonzeros (i,j,aVal): dH[j,k] += aVal * gOut[i,k]
+            // Build A-transpose CSR implicitly: iterate A's nonzeros
+            double[] dH = new double[N * K];
+            for (int i = 0; i < M; i++) {
+                int gRowOff = i * K;
+                for (int p = rowPtr[i]; p < rowPtr[i + 1]; p++) {
+                    int j = colInd[p];
+                    double a = aVals[p];
+                    int dhRowOff = j * K;
+                    for (int k = 0; k < K; k++) {
+                        dH[dhRowOff + k] += a * gOut[gRowOff + k];
+                    }
+                }
+            }
+            h.accGrad(dH);
+
+            // dA[i,j] = sum_k gradOut[i,k] * H[j,k]  (accumulate into sparse)
+            if (self.gradient == null) {
+                self.gradient = ISparseMatrix.fromCSR(
+                    rowPtr.clone(), colInd.clone(), new double[aVals.length], M, N);
+            }
+            double[] dAVals = self.gradient.csrValues();
+            double[] hOrig = hData; // captured, read-only
+            for (int i = 0; i < M; i++) {
+                int gRowOff = i * K;
+                for (int p = rowPtr[i]; p < rowPtr[i + 1]; p++) {
+                    int j = colInd[p];
+                    int hRowOff = j * K;
+                    double dot = 0;
+                    for (int k = 0; k < K; k++) {
+                        dot += gOut[gRowOff + k] * hOrig[hRowOff + k];
+                    }
+                    dAVals[p] += dot;
+                }
+            }
+            self.propagateGradient();
+        };
+
+        RereDiffTensor node = new RereDiffTensor(
+            outData, new int[]{M, K}, List.of(h), bw, "sparseMatmul");
+        return node;
+    }
+
+    @Override
     public IDiffSparseMatrix add(IDiffSparseMatrix other) {
         RereDiffSparseMatrix o = (RereDiffSparseMatrix) other;
         ISparseMatrix resultVal = value.add(o.value);
