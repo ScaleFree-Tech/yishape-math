@@ -22,8 +22,8 @@ public class SvgSunburstRenderer extends AbstractSvgChartRenderer {
         Map<String, Object> tree = series.extraData != null
             ? (Map<String, Object>) series.extraData.get("treeData") : null;
         if (tree == null) {
-            sb.append("<text x=\"50%\" y=\"50%\" text-anchor=\"middle\" fill=\"#9ca3af\" font-size=\"13\">")
-              .append(Messages.get("plot.renderer.sunburst.missing_treedata")).append("</text>\n");
+            svg.text(50, 50, Messages.get("plot.renderer.sunburst.missing_treedata"))
+               .textAnchor("middle").fill("#9ca3af").fontSize(13).done();
             return;
         }
 
@@ -37,16 +37,16 @@ public class SvgSunburstRenderer extends AbstractSvgChartRenderer {
 
         int dMax = maxDepth(tree);
         if (dMax <= 0) {
-            sb.append("<text x=\"50%\" y=\"50%\" text-anchor=\"middle\" fill=\"#9ca3af\" font-size=\"13\">")
-              .append(Messages.get("plot.renderer.sunburst.no_children")).append("</text>\n");
+            svg.text(50, 50, Messages.get("plot.renderer.sunburst.no_children"))
+               .textAnchor("middle").fill("#9ca3af").fontSize(13).done();
             return;
         }
 
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> children = (List<Map<String, Object>>) tree.get("children");
         if (children == null || children.isEmpty()) {
-            sb.append("<text x=\"50%\" y=\"50%\" text-anchor=\"middle\" fill=\"#9ca3af\" font-size=\"13\">")
-              .append(Messages.get("plot.renderer.sunburst.root_no_children")).append("</text>\n");
+            svg.text(50, 50, Messages.get("plot.renderer.sunburst.root_no_children"))
+               .textAnchor("middle").fill("#9ca3af").fontSize(13).done();
             return;
         }
 
@@ -112,8 +112,8 @@ public class SvgSunburstRenderer extends AbstractSvgChartRenderer {
         double inner = holeR + (maxR - holeR) * (depth - 1) / dMax;
         double outer = holeR + (maxR - holeR) * depth / dMax;
         String fill = colorPalette[colorIdx % colorPalette.length];
-        fillAnnularSector(sb, cx, cy, inner, outer, ang0, ang1 - ang0, fill);
-        appendSectorLabelIfFits(sb, cx, cy, inner, outer, ang0, ang1, node);
+        fillAnnularSector(cx, cy, inner, outer, ang0, ang1 - ang0, fill);
+        appendSectorLabelIfFits(cx, cy, inner, outer, ang0, ang1, node);
 
         Object chObj = node.get("children");
         if (!(chObj instanceof List) || ((List<?>) chObj).isEmpty()) {
@@ -140,7 +140,7 @@ public class SvgSunburstRenderer extends AbstractSvgChartRenderer {
     }
 
     /** 圆环扇区：数学角从 ang0 逆时针扫 spanRad（弧度），y 轴向下故 y = cy - r*sin(θ)。 */
-    private void fillAnnularSector(StringBuilder sb, double cx, double cy,
+    private void fillAnnularSector(double cx, double cy,
                                    double rInner, double rOuter, double ang0, double spanRad, String fill) {
         if (spanRad < 1e-7 || rOuter <= rInner + 0.5) {
             return;
@@ -166,8 +166,7 @@ public class SvgSunburstRenderer extends AbstractSvgChartRenderer {
             d.append(String.format(Locale.US, " L %.2f %.2f", x, y));
         }
         d.append(" Z");
-        sb.append("<path d=\"").append(d).append("\" fill=\"").append(fill)
-          .append("\" stroke=\"#ffffff\" stroke-width=\"0.9\" opacity=\"0.95\"/>\n");
+        svg.path(d.toString()).fill(fill).stroke("#ffffff").strokeWidth(0.9).opacity(0.95).done();
     }
 
     private static String nodeLabel(Map<String, Object> n) {
@@ -186,7 +185,7 @@ public class SvgSunburstRenderer extends AbstractSvgChartRenderer {
     }
 
     /** 扇区足够大时绘制名称；小扇区省略以免叠字（与常见旭日图一致）。 */
-    private void appendSectorLabelIfFits(StringBuilder sb, double cx, double cy,
+    private void appendSectorLabelIfFits(double cx, double cy,
                                          double inner, double outer, double ang0, double ang1,
                                          Map<String, Object> node) {
         double span = ang1 - ang0;
@@ -203,10 +202,8 @@ public class SvgSunburstRenderer extends AbstractSvgChartRenderer {
         double midAng = ang0 + 0.5 * span;
         double tx = cx + midR * Math.cos(midAng);
         double ty = cy - midR * Math.sin(midAng);
-        sb.append(String.format(Locale.US,
-            "<text x=\"%.2f\" y=\"%.2f\" text-anchor=\"middle\" dominant-baseline=\"central\" "
-                + "class=\"tick-label\" font-size=\"9\" font-weight=\"600\" fill=\"#f8fafc\" "
-                + "stroke=\"#1f2937\" stroke-width=\"0.35\" paint-order=\"stroke\">%s</text>\n",
-            tx, ty, escXml(label)));
+        svg.text(tx, ty, label).textAnchor("middle").dominantBaseline("central")
+           .cssClass("tick-label").fontSize(9).fontWeight("600").fill("#f8fafc")
+           .stroke("#1f2937").strokeWidth(0.35).paintOrder("stroke").done();
     }
 }

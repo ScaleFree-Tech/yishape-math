@@ -3,6 +3,7 @@ package com.yishape.lab.math.plot.svg.renderers;
 import com.yishape.lab.math.plot.ChartConfig;
 import com.yishape.lab.math.plot.SeriesData;
 import com.yishape.lab.math.plot.ThemeManager;
+import com.yishape.lab.math.plot.svg.RereSvgBuilder;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -16,11 +17,12 @@ public class SvgBarRenderer extends AbstractSvgChartRenderer {
     public String renderMulti(List<SeriesData> dataList, ChartConfig config, String theme) {
         if (dataList.isEmpty()) return "";
         StringBuilder sb = new StringBuilder();
+        this.svg = new RereSvgBuilder(sb);
         buildHeader(sb, config);
         themeManager = new ThemeManager(theme);
         applyTheme(themeManager);
-        renderBackground(sb, config);
-        renderTitle(sb, config);
+        renderBackground(config);
+        renderTitle(config);
         renderMultiSeries(sb, dataList, config, themeManager);
         buildFooter(sb);
         return sb.toString();
@@ -58,50 +60,44 @@ public class SvgBarRenderer extends AbstractSvgChartRenderer {
         double chartHeight = cBottom - cTop;
 
         if (horizontal) {
-            drawHorizontalBarAxes(sb, chartWidth, chartHeight, cLeft, cTop, cBottom, yMax);
-            renderHorizontalBars(sb, dataList.get(0), config, chartWidth, chartHeight, cLeft, cBottom, yMax);
-            appendAxisTitleLabels(sb, config);
+            drawHorizontalBarAxes(chartWidth, chartHeight, cLeft, cTop, cBottom, yMax);
+            renderHorizontalBars(dataList.get(0), config, chartWidth, chartHeight, cLeft, cBottom, yMax);
+            appendAxisTitleLabels(config);
             return;
         }
 
-        // 网格线（竖向柱：水平线）
+        // Grid lines
         int yTicks = 5;
-        sb.append("<g stroke=\"").append(gridColor).append("\" stroke-width=\"0.8\" opacity=\"0.7\">\n");
+        svg.g().stroke(gridColor).strokeWidth(0.8).opacity(0.7).open();
         for (int i = 0; i <= yTicks; i++) {
             double y = cBottom - i * chartHeight / yTicks;
-            sb.append("  <line x1=\"").append((int)cLeft).append("\" y1=\"").append((int)y)
-              .append("\" x2=\"").append((int)(config.width - config.paddingRight)).append("\" y2=\"").append((int)y).append("\"/>\n");
+            svg.line(cLeft, y, config.width - config.paddingRight, y).done();
         }
-        sb.append("</g>\n");
+        svg.gEnd();
 
-        // Y轴
-        sb.append("<line x1=\"").append((int)cLeft).append("\" y1=\"").append((int)cTop)
-          .append("\" x2=\"").append((int)cLeft).append("\" y2=\"").append((int)cBottom)
-          .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"1\"/>\n");
-        // X轴
-        sb.append("<line x1=\"").append((int)cLeft).append("\" y1=\"").append((int)cBottom)
-          .append("\" x2=\"").append((int)(config.width - config.paddingRight)).append("\" y2=\"").append((int)cBottom)
-          .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"1\"/>\n");
+        // Y axis
+        svg.line(cLeft, cTop, cLeft, cBottom).stroke(axisColor).strokeWidth(1).done();
+        // X axis
+        svg.line(cLeft, cBottom, config.width - config.paddingRight, cBottom)
+           .stroke(axisColor).strokeWidth(1).done();
 
-        // Y轴刻度标签
+        // Y-axis tick labels
         for (int i = 0; i <= yTicks; i++) {
             double val = yMax * i / yTicks;
             double y = cBottom - i * chartHeight / yTicks;
-            sb.append("<text x=\"").append((int)(cLeft - 6)).append("\" y=\"").append((int)(y + 4))
-              .append("\" text-anchor=\"end\" class=\"tick-label\">").append(formatTickLabel(val)).append("</text>\n");
-            sb.append("<line x1=\"").append((int)cLeft).append("\" y1=\"").append((int)y)
-              .append("\" x2=\"").append((int)(cLeft - 4)).append("\" y2=\"").append((int)y)
-              .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"0.8\"/>\n");
+            svg.text(cLeft - 6, y + 4, formatTickLabel(val))
+               .textAnchor("end").cssClass("tick-label").done();
+            svg.line(cLeft, y, cLeft - 4, y).stroke(axisColor).strokeWidth(0.8).done();
         }
 
         if (stacked) {
-            renderStackedBars(sb, dataList, config, chartWidth, chartHeight, cLeft, cBottom, yMax);
+            renderStackedBars(dataList, config, chartWidth, chartHeight, cLeft, cBottom, yMax);
         } else if (grouped) {
-            renderGroupedBars(sb, dataList, config, chartWidth, chartHeight, cLeft, cBottom, yMax);
+            renderGroupedBars(dataList, config, chartWidth, chartHeight, cLeft, cBottom, yMax);
         } else {
-            renderSimpleBars(sb, dataList.get(0), config, chartWidth, chartHeight, cLeft, cBottom, yMax);
+            renderSimpleBars(dataList.get(0), config, chartWidth, chartHeight, cLeft, cBottom, yMax);
         }
-        appendAxisTitleLabels(sb, config);
+        appendAxisTitleLabels(config);
     }
 
     @Override
@@ -112,7 +108,7 @@ public class SvgBarRenderer extends AbstractSvgChartRenderer {
         renderMultiSeries(sb, data, config, themeManager);
     }
 
-    private void renderSimpleBars(StringBuilder sb, SeriesData s, ChartConfig config,
+    private void renderSimpleBars(SeriesData s, ChartConfig config,
                                   double chartWidth, double chartHeight,
                                   double cLeft, double cBottom, double yMax) {
         int n = s.y.length();
@@ -123,13 +119,11 @@ public class SvgBarRenderer extends AbstractSvgChartRenderer {
             double x = cLeft + i * (chartWidth / n) + (chartWidth / n - barWidth) / 2;
             double y = cBottom - barHeight;
             String color = colorPalette[i % colorPalette.length];
-            sb.append("<rect x=\"").append((int)x).append("\" y=\"").append((int)y)
-              .append("\" width=\"").append((int)barWidth).append("\" height=\"").append((int)barHeight)
-              .append("\" fill=\"").append(color).append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"0.8\"/>\n");
+            svg.rect(x, y, barWidth, barHeight).fill(color).stroke(axisColor).strokeWidth(0.8).done();
         }
     }
 
-    private void renderGroupedBars(StringBuilder sb, List<SeriesData> data,
+    private void renderGroupedBars(List<SeriesData> data,
                                    ChartConfig config, double chartWidth, double chartHeight,
                                    double cLeft, double cBottom, double yMax) {
         int groups = data.size();
@@ -144,14 +138,12 @@ public class SvgBarRenderer extends AbstractSvgChartRenderer {
                 double x = cLeft + i * groupWidth + gi * barWidth + (groupWidth - groups * barWidth) / 2;
                 double y = cBottom - barHeight;
                 String color = colorPalette[gi % colorPalette.length];
-                sb.append("<rect x=\"").append((int)x).append("\" y=\"").append((int)y)
-                  .append("\" width=\"").append((int)barWidth).append("\" height=\"").append((int)barHeight)
-                  .append("\" fill=\"").append(color).append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"0.7\"/>\n");
+                svg.rect(x, y, barWidth, barHeight).fill(color).stroke(axisColor).strokeWidth(0.7).done();
             }
         }
     }
 
-    private void renderStackedBars(StringBuilder sb, List<SeriesData> data,
+    private void renderStackedBars(List<SeriesData> data,
                                     ChartConfig config, double chartWidth, double chartHeight,
                                     double cLeft, double cBottom, double yMax) {
         int n = data.get(0).y.length();
@@ -163,45 +155,35 @@ public class SvgBarRenderer extends AbstractSvgChartRenderer {
                 double barHeight = (val / yMax) * chartHeight;
                 double y = stackTop - barHeight;
                 String color = colorPalette[data.indexOf(s) % colorPalette.length];
-                sb.append("<rect x=\"").append((int)(cLeft + i * barWidth + barWidth * 0.075))
-                  .append("\" y=\"").append((int)y)
-                  .append("\" width=\"").append((int)(barWidth * 0.85))
-                  .append("\" height=\"").append((int)barHeight)
-                  .append("\" fill=\"").append(color).append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"0.7\"/>\n");
+                svg.rect(cLeft + i * barWidth + barWidth * 0.075, y, barWidth * 0.85, barHeight)
+                   .fill(color).stroke(axisColor).strokeWidth(0.7).done();
                 stackTop = y;
             }
         }
     }
 
     /** 横向柱图：数值在 X 方向，刻度与网格画在底部 X 轴（不再把数值刻度画在左侧 Y 轴）。 */
-    private void drawHorizontalBarAxes(StringBuilder sb, double chartWidth, double chartHeight,
+    private void drawHorizontalBarAxes(double chartWidth, double chartHeight,
                                        double cLeft, double cTop, double cBottom, double yMax) {
         int xTicks = 5;
-        sb.append("<g stroke=\"").append(gridColor).append("\" stroke-width=\"0.8\" opacity=\"0.7\">\n");
+        svg.g().stroke(gridColor).strokeWidth(0.8).opacity(0.7).open();
         for (int i = 0; i <= xTicks; i++) {
             double xx = cLeft + i * chartWidth / xTicks;
-            sb.append("  <line x1=\"").append((int) xx).append("\" y1=\"").append((int) cTop)
-              .append("\" x2=\"").append((int) xx).append("\" y2=\"").append((int) cBottom).append("\"/>\n");
+            svg.line(xx, cTop, xx, cBottom).done();
         }
-        sb.append("</g>\n");
-        sb.append("<line x1=\"").append((int) cLeft).append("\" y1=\"").append((int) cTop)
-          .append("\" x2=\"").append((int) cLeft).append("\" y2=\"").append((int) cBottom)
-          .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"1\"/>\n");
-        sb.append("<line x1=\"").append((int) cLeft).append("\" y1=\"").append((int) cBottom)
-          .append("\" x2=\"").append((int) (cLeft + chartWidth)).append("\" y2=\"").append((int) cBottom)
-          .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"1\"/>\n");
+        svg.gEnd();
+        svg.line(cLeft, cTop, cLeft, cBottom).stroke(axisColor).strokeWidth(1).done();
+        svg.line(cLeft, cBottom, cLeft + chartWidth, cBottom).stroke(axisColor).strokeWidth(1).done();
         for (int i = 0; i <= xTicks; i++) {
             double val = yMax * i / xTicks;
             double xx = cLeft + i * chartWidth / xTicks;
-            sb.append("<text x=\"").append((int) xx).append("\" y=\"").append((int) (cBottom + 16))
-              .append("\" text-anchor=\"middle\" class=\"tick-label\">").append(formatTickLabel(val)).append("</text>\n");
-            sb.append("<line x1=\"").append((int) xx).append("\" y1=\"").append((int) cBottom)
-              .append("\" x2=\"").append((int) xx).append("\" y2=\"").append((int) (cBottom + 4))
-              .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"0.8\"/>\n");
+            svg.text(xx, cBottom + 16, formatTickLabel(val))
+               .textAnchor("middle").cssClass("tick-label").done();
+            svg.line(xx, cBottom, xx, cBottom + 4).stroke(axisColor).strokeWidth(0.8).done();
         }
     }
 
-    private void renderHorizontalBars(StringBuilder sb, SeriesData s, ChartConfig config,
+    private void renderHorizontalBars(SeriesData s, ChartConfig config,
                                       double chartWidth, double chartHeight,
                                       double cLeft, double cBottom, double yMax) {
         int n = s.y.length();
@@ -211,13 +193,10 @@ public class SvgBarRenderer extends AbstractSvgChartRenderer {
             double barWidth = (val / yMax) * chartWidth;
             double y = cBottom - (i + 0.5) * (chartHeight / n) - barHeight / 2;
             String color = colorPalette[i % colorPalette.length];
-            sb.append("<rect x=\"").append((int)cLeft).append("\" y=\"").append((int)y)
-              .append("\" width=\"").append((int)barWidth).append("\" height=\"").append((int)barHeight)
-              .append("\" fill=\"").append(color).append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"0.8\"/>\n");
+            svg.rect(cLeft, y, barWidth, barHeight).fill(color).stroke(axisColor).strokeWidth(0.8).done();
             if (s.labels != null && i < s.labels.size()) {
-                sb.append("<text x=\"").append((int) (cLeft - 8)).append("\" y=\"")
-                  .append((int) (y + barHeight / 2 + 4)).append("\" text-anchor=\"end\" class=\"tick-label\" font-size=\"10\">")
-                  .append(escXml(s.labels.get(i))).append("</text>\n");
+                svg.text(cLeft - 8, y + barHeight / 2 + 4, s.labels.get(i))
+                   .textAnchor("end").cssClass("tick-label").fontSize(10).done();
             }
         }
     }

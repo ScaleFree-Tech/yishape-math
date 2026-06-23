@@ -21,14 +21,14 @@ public class SvgHeatmapRenderer extends AbstractSvgChartRenderer {
     protected void renderSvgContent(StringBuilder sb, SeriesData series,
                                    ChartConfig config, ThemeManager themeManager) {
         if (series.extraData == null) {
-            sb.append("<text x=\"50%\" y=\"50%\" text-anchor=\"middle\" fill=\"#9ca3af\" font-size=\"13\">")
-              .append(Messages.get("plot.renderer.heatmap.missing_extradata")).append("</text>\n");
+            svg.text(50, 50, Messages.get("plot.renderer.heatmap.missing_extradata"))
+               .textAnchor("middle").fill("#9ca3af").fontSize(13).done();
             return;
         }
         Object matrixObj = series.extraData.get("matrixData");
         if (!(matrixObj instanceof IMatrix)) {
-            sb.append("<text x=\"50%\" y=\"50%\" text-anchor=\"middle\" fill=\"#9ca3af\" font-size=\"13\">")
-              .append(Messages.get("plot.renderer.heatmap.missing_matrixdata")).append("</text>\n");
+            svg.text(50, 50, Messages.get("plot.renderer.heatmap.missing_matrixdata"))
+               .textAnchor("middle").fill("#9ca3af").fontSize(13).done();
             return;
         }
         IMatrix<Double> matrix = (IMatrix<Double>) matrixObj;
@@ -60,7 +60,7 @@ public class SvgHeatmapRenderer extends AbstractSvgChartRenderer {
 
         double valueRange = maxValue - minValue;
 
-        // 绘制热力图单元格
+        // Heatmap cells
         for (int i = 0; i < rows; i++) {
             for (int j = 0; j < cols; j++) {
                 double value = matrix.get(i, j);
@@ -70,36 +70,30 @@ public class SvgHeatmapRenderer extends AbstractSvgChartRenderer {
                 double x = config.paddingLeft + j * cellWidth;
                 double y = config.paddingTop + i * cellHeight;
 
-                sb.append("<rect x=\"").append((int)x).append("\" y=\"").append((int)y)
-                  .append("\" width=\"").append((int)(cellWidth - CELL_GAP)).append("\" height=\"")
-                  .append((int)(cellHeight - CELL_GAP)).append("\" fill=\"")
-                  .append(cellColor).append("\"/>\n");
+                svg.rect(x, y, cellWidth - CELL_GAP, cellHeight - CELL_GAP)
+                   .fill(cellColor).done();
             }
         }
 
-        sb.append("<rect x=\"").append((int) config.paddingLeft).append("\" y=\"").append((int) config.paddingTop)
-          .append("\" width=\"").append((int) chartWidth).append("\" height=\"").append((int) chartHeight)
-          .append("\" fill=\"none\" stroke=\"").append(axisColor).append("\" stroke-width=\"1\"/>\n");
+        svg.rect(config.paddingLeft, config.paddingTop, chartWidth, chartHeight)
+           .fill("none").stroke(axisColor).strokeWidth(1).done();
 
         if (xLabels != null) {
             for (int j = 0; j < cols && j < xLabels.size(); j++) {
                 double cx = config.paddingLeft + j * cellWidth + (cellWidth - CELL_GAP) / 2;
-                sb.append("<text x=\"").append((int) cx).append("\" y=\"")
-                  .append((int) (config.height - config.paddingBottom + 18))
-                  .append("\" text-anchor=\"middle\" class=\"tick-label\">")
-                  .append(escXml(xLabels.get(j))).append("</text>\n");
+                svg.text(cx, config.height - config.paddingBottom + 18, xLabels.get(j))
+                   .textAnchor("middle").cssClass("tick-label").done();
             }
         }
         if (yLabels != null) {
             for (int i = 0; i < rows && i < yLabels.size(); i++) {
                 double cy = config.paddingTop + i * cellHeight + (cellHeight - CELL_GAP) / 2;
-                sb.append("<text x=\"").append((int) (config.paddingLeft - 6)).append("\" y=\"")
-                  .append((int) (cy + 4)).append("\" text-anchor=\"end\" class=\"tick-label\">")
-                  .append(escXml(yLabels.get(i))).append("</text>\n");
+                svg.text(config.paddingLeft - 6, cy + 4, yLabels.get(i))
+                   .textAnchor("end").cssClass("tick-label").done();
             }
         }
 
-        // 绘制颜色条
+        // Color bar
         double cbX = config.paddingLeft + chartWidth + 10;
         double cbHeight = chartHeight;
         for (int i = 0; i < 50; i++) {
@@ -108,25 +102,18 @@ public class SvgHeatmapRenderer extends AbstractSvgChartRenderer {
             String c = interpolateColor(norm);
             double y = config.paddingTop + t * cbHeight;
             double h = cbHeight / 50;
-            sb.append("<rect x=\"").append((int)cbX).append("\" y=\"").append((int)y)
-              .append("\" width=\"").append((int)colorBarWidth).append("\" height=\"")
-              .append((int)h + 1).append("\" fill=\"").append(c).append("\"/>\n");
+            svg.rect(cbX, y, colorBarWidth, h + 1).fill(c).done();
         }
-        // 颜色条边框
-        sb.append("<rect x=\"").append((int)cbX).append("\" y=\"").append((int)config.paddingTop)
-          .append("\" width=\"").append((int)colorBarWidth).append("\" height=\"")
-          .append((int)cbHeight).append("\" fill=\"none\" stroke=\"")
-          .append(axisColor).append("\" stroke-width=\"1\"/>\n");
+        svg.rect(cbX, config.paddingTop, colorBarWidth, cbHeight)
+           .fill("none").stroke(axisColor).strokeWidth(1).done();
 
-        // 颜色条标签
-        sb.append("<text x=\"").append((int)(cbX + colorBarWidth + 4)).append("\" y=\"")
-          .append((int)(config.paddingTop + 4)).append("\" class=\"tick-label\">")
-          .append(formatTickLabel(maxValue)).append("</text>\n");
-        sb.append("<text x=\"").append((int)(cbX + colorBarWidth + 4)).append("\" y=\"")
-          .append((int)(config.paddingTop + cbHeight)).append("\" class=\"tick-label\">")
-          .append(formatTickLabel(minValue)).append("</text>\n");
+        // Color bar labels
+        svg.text(cbX + colorBarWidth + 4, config.paddingTop + 4, formatTickLabel(maxValue))
+           .cssClass("tick-label").done();
+        svg.text(cbX + colorBarWidth + 4, config.paddingTop + cbHeight, formatTickLabel(minValue))
+           .cssClass("tick-label").done();
 
-        appendAxisTitleLabels(sb, config);
+        appendAxisTitleLabels(config);
     }
 
     private String interpolateColor(double t) {

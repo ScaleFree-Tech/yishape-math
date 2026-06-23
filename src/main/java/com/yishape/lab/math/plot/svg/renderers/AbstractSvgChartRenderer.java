@@ -47,12 +47,12 @@ public abstract class AbstractSvgChartRenderer {
         buildHeader(sb, config);
         themeManager = new ThemeManager(theme);
         applyTheme(themeManager);
-        renderBackground(sb, config);
-        renderTitle(sb, config);
+        renderBackground(config);
+        renderTitle(config);
         for (SeriesData s : seriesList) {
             renderSvgContent(sb, s, config, themeManager);
         }
-        renderLegend(sb, seriesList, config, themeManager);
+        renderLegend(seriesList, config, themeManager);
         buildFooter(sb);
         return sb.toString();
     }
@@ -89,11 +89,11 @@ public abstract class AbstractSvgChartRenderer {
         sb.append("</svg>\n");
     }
 
-    protected void renderBackground(StringBuilder sb, ChartConfig config) {
+    protected void renderBackground(ChartConfig config) {
         svg.rect(0, 0, config.width, config.height).fill(backgroundColor).done();
     }
 
-    protected void renderTitle(StringBuilder sb, ChartConfig config) {
+    protected void renderTitle(ChartConfig config) {
         double cx = config.width / 2.0;
         if (config.title != null && !config.title.isEmpty()) {
             svg.text(cx, 30, config.title).textAnchor("middle").cssClass("title").done();
@@ -106,7 +106,7 @@ public abstract class AbstractSvgChartRenderer {
     /**
      * Render legend as inline SVG elements. Position is controlled by {@code config.legendPosition}.
      */
-    protected void renderLegend(StringBuilder sb, List<SeriesData> seriesList,
+    protected void renderLegend(List<SeriesData> seriesList,
                                 ChartConfig config, ThemeManager theme) {
         if (!config.showLegend || seriesList.size() <= 1) return;
         // Per-slice legends are handled inline by pie/themeRiver renderers
@@ -185,7 +185,7 @@ public abstract class AbstractSvgChartRenderer {
     /**
      * Draw only left + bottom axis lines (no top/right), with tick labels.
      */
-    protected void drawBoxOnly(StringBuilder sb, ChartConfig config,
+    protected void drawBoxOnly(ChartConfig config,
                               double xMin, double xMax,
                               double yMin, double yMax,
                               String xLabel, String yLabel) {
@@ -252,7 +252,7 @@ public abstract class AbstractSvgChartRenderer {
      * 仅 Y 轴数值刻度 + 底/左轴线 + 水平网格（与 JavaFX 箱线/小提琴 {@code drawYAxisOnly} 一致），不画 X 轴刻度数字。
      * 轴标题请再调用 {@link #appendAxisTitleLabels}，避免与假 X 区间 0..1 的刻度混用。
      */
-    protected void drawYAxisCartesianFrame(StringBuilder sb, ChartConfig config, double yMin, double yMax) {
+    protected void drawYAxisCartesianFrame(ChartConfig config, double yMin, double yMax) {
         double cLeft = config.paddingLeft;
         double cRight = config.width - config.paddingRight;
         double cTop = config.paddingTop;
@@ -284,7 +284,7 @@ public abstract class AbstractSvgChartRenderer {
     /**
      * X/Y 轴标题（与 {@link #drawAxes} 末尾及 JavaFX {@code drawCartesianAxisTitles} 对齐），画在内容之后以便不被遮挡。
      */
-    protected void appendAxisTitleLabels(StringBuilder sb, ChartConfig config) {
+    protected void appendAxisTitleLabels(ChartConfig config) {
         String xn = config.xlabel;
         String yn = config.ylabel;
         if ((xn == null || xn.isEmpty()) && (yn == null || yn.isEmpty())) {
@@ -322,18 +322,18 @@ public abstract class AbstractSvgChartRenderer {
      * @param numXTicks number of x ticks
      * @param numYTicks number of y ticks
      */
-    protected void drawInnerBox(StringBuilder sb,
+    protected void drawInnerBox(
                                  double cellLeft, double cellTop, double cellRight, double cellBottom,
                                  double xMin, double xMax, double yMin, double yMax,
                                  int numXTicks, int numYTicks) {
-        drawInnerBox(sb, cellLeft, cellTop, cellRight, cellBottom, xMin, xMax, yMin, yMax,
+        drawInnerBox(cellLeft, cellTop, cellRight, cellBottom, xMin, xMax, yMin, yMax,
             numXTicks, numYTicks, false);
     }
 
     /**
      * @param xTickLabelsInside 为 true 时 X 轴数字画在轴线之上（散点区内），避免轴线紧挨下方直方图时与柱条重叠。
      */
-    protected void drawInnerBox(StringBuilder sb,
+    protected void drawInnerBox(
                                  double cellLeft, double cellTop, double cellRight, double cellBottom,
                                  double xMin, double xMax, double yMin, double yMax,
                                  int numXTicks, int numYTicks, boolean xTickLabelsInside) {
@@ -374,7 +374,7 @@ public abstract class AbstractSvgChartRenderer {
     /**
      * Pairplot 风格：X 刻度写在单元格最底行（labelBaselineY），轴线在 axisY，避免与下方子图重叠。
      */
-    protected void drawInsetBottomXTicksInCell(StringBuilder sb, double plotLeft, double plotRight, double axisY,
+    protected void drawInsetBottomXTicksInCell(double plotLeft, double plotRight, double axisY,
                                                double labelBaselineY, double xMin, double xMax, int numTicks) {
         if (numTicks < 1) {
             numTicks = 1;
@@ -392,46 +392,8 @@ public abstract class AbstractSvgChartRenderer {
         }
     }
 
-    /**
-     * Pairplot 风格：Y 刻度写在轴线右侧（labelX 略大于 axisX），避免与左侧子图重叠。
-     */
-    protected void drawInsetLeftYTicksInCell(StringBuilder sb, double axisX, double plotTop, double plotBottom,
-                                               double labelX, double yMin, double yMax, int numTicks) {
-        if (numTicks < 1) {
-            numTicks = 1;
-        }
-        double pad = 3;
-        double span = Math.max(1e-9, plotBottom - plotTop - 2 * pad);
-        for (int t = 0; t <= numTicks; t++) {
-            double frac = t / (double) numTicks;
-            double ty = plotBottom - pad - frac * span;
-            double val = yMax - frac * (yMax - yMin);
-            svg.line(axisX, ty, axisX + 3, ty).stroke(axisColor).strokeWidth(0.6).done();
-            svg.text(labelX, ty + 3, formatTickLabel(val))
-               .textAnchor("start").cssClass("tick-label").fontSize(7).dy(".3em").done();
-        }
-    }
-
-    /** 仅底部 X 数值刻度（pairplot 底行等，不重复画轴线） */
-    protected void drawBottomXTicksOnly(StringBuilder sb, double cellLeft, double cellRight, double cellBottom,
-                                        double xMin, double xMax, int numTicks) {
-        if (numTicks < 1) {
-            numTicks = 1;
-        }
-        double pad = 6;
-        double iw = Math.max(1e-9, cellRight - cellLeft - 2 * pad);
-        for (int t = 0; t <= numTicks; t++) {
-            double frac = t / (double) numTicks;
-            double tx = cellLeft + pad + frac * iw;
-            double val = xMin + frac * (xMax - xMin);
-            svg.line(tx, cellBottom, tx, cellBottom + 3).stroke(axisColor).strokeWidth(0.7).done();
-            svg.text(tx, cellBottom + 11, formatTickLabel(val))
-               .textAnchor("middle").cssClass("tick-label").fontSize(7).done();
-        }
-    }
-
     /** 仅左侧 Y 数值刻度（pairplot 左列等） */
-    protected void drawLeftYTicksOnly(StringBuilder sb, double cellLeft, double cellTop, double cellBottom,
+    protected void drawLeftYTicksOnly(double cellLeft, double cellTop, double cellBottom,
                                       double yMin, double yMax, int numTicks) {
         if (numTicks < 1) {
             numTicks = 1;
@@ -452,7 +414,7 @@ public abstract class AbstractSvgChartRenderer {
      * 绘制笛卡尔坐标轴（带网格、刻度标签、轴标签）。
      * 等同于JavaFX版的drawAxesCartesian。
      */
-    protected void drawAxes(StringBuilder sb, ChartConfig config,
+    protected void drawAxes(ChartConfig config,
                             double xMin, double xMax,
                             double yMin, double yMax,
                             String xLabel, String yLabel) {
@@ -571,14 +533,6 @@ public abstract class AbstractSvgChartRenderer {
 
     private String str(Object v, String def) {
         return v == null ? def : v.toString();
-    }
-
-    // ==================== XML工具 ====================
-
-    protected String escXml(String s) {
-        if (s == null) return "";
-        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-                 .replace("\"", "&quot;").replace("'", "&apos;");
     }
 
     protected String fontCss(String family) {

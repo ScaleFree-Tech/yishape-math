@@ -30,8 +30,8 @@ public class SvgSankeyRenderer extends AbstractSvgChartRenderer {
             ? (List<Map<String, Object>>) series.extraData.get("links") : null;
 
         if (nodes == null || links == null || nodes.isEmpty()) {
-            sb.append("<text x=\"50%\" y=\"50%\" text-anchor=\"middle\" fill=\"#9ca3af\" font-size=\"13\">")
-              .append(Messages.get("plot.renderer.sankey.data_format")).append("</text>\n");
+            svg.text(50, 50, Messages.get("plot.renderer.sankey.data_format"))
+               .textAnchor("middle").fill("#9ca3af").fontSize(13).done();
             return;
         }
 
@@ -142,11 +142,11 @@ public class SvgSankeyRenderer extends AbstractSvgChartRenderer {
             double xt = nodeX[t];
             double dx = Math.max(48, (xt - xs) * 0.42);
             String color = colorPalette[s % colorPalette.length];
-            sb.append(String.format(Locale.US,
-                "<path d=\"M %.2f %.2f C %.2f %.2f %.2f %.2f %.2f %.2f L %.2f %.2f C %.2f %.2f %.2f %.2f %.2f %.2f Z\" "
-                    + "fill=\"%s\" fill-opacity=\"0.38\" stroke=\"none\"/>\n",
+            String d = String.format(Locale.US,
+                "M %.2f %.2f C %.2f %.2f %.2f %.2f %.2f %.2f L %.2f %.2f C %.2f %.2f %.2f %.2f %.2f %.2f Z",
                 xs, y0a, xs + dx, y0a, xt - dx, y0b, xt, y0b,
-                xt, y1b, xt - dx, y1b, xs + dx, y1a, xs, y1a, color));
+                xt, y1b, xt - dx, y1b, xs + dx, y1a, xs, y1a);
+            svg.path(d).fill(color).fillOpacity(0.38).stroke("none").done();
         }
 
         double barHalf = 5;
@@ -154,13 +154,10 @@ public class SvgSankeyRenderer extends AbstractSvgChartRenderer {
             double x = nodeX[i];
             String name = nodes.get(i).getOrDefault("name", "N" + i).toString();
             String color = colorPalette[i % colorPalette.length];
-            sb.append(String.format(Locale.US,
-                "<rect x=\"%.2f\" y=\"%.2f\" width=\"%.2f\" height=\"%.2f\" rx=\"2\" fill=\"%s\" "
-                    + "stroke=\"#e5e7eb\" stroke-width=\"0.8\"/>\n",
-                x - barHalf, nodeTop[i], 2 * barHalf, nodeBot[i] - nodeTop[i], color));
-            sb.append("<text x=\"").append((int) (x + barHalf + 6)).append("\" y=\"")
-              .append((int) ((nodeTop[i] + nodeBot[i]) / 2 + 4))
-              .append("\" class=\"tick-label\" font-size=\"11\">").append(escXml(name)).append("</text>\n");
+            svg.rect(x - barHalf, nodeTop[i], 2 * barHalf, nodeBot[i] - nodeTop[i])
+               .rx(2).fill(color).stroke("#e5e7eb").strokeWidth(0.8).done();
+            svg.text(x + barHalf + 6, (nodeTop[i] + nodeBot[i]) / 2 + 4, name)
+               .cssClass("tick-label").fontSize(11).done();
         }
     }
 

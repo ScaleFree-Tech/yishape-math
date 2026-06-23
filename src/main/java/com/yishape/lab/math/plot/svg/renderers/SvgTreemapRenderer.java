@@ -20,8 +20,8 @@ public class SvgTreemapRenderer extends AbstractSvgChartRenderer {
         List<Map<String, Object>> data = series.extraData != null
             ? (List<Map<String, Object>>) series.extraData.get("treeData") : null;
         if (data == null || data.isEmpty()) {
-            sb.append("<text x=\"50%\" y=\"50%\" text-anchor=\"middle\" fill=\"#9ca3af\" font-size=\"13\">")
-              .append(Messages.get("plot.renderer.treemap.missing_treedata")).append("</text>\n");
+            svg.text(50, 50, Messages.get("plot.renderer.treemap.missing_treedata"))
+               .textAnchor("middle").fill("#9ca3af").fontSize(13).done();
             return;
         }
 
@@ -37,23 +37,20 @@ public class SvgTreemapRenderer extends AbstractSvgChartRenderer {
             return Double.compare(va, vb);
         });
 
-        squarify(sb, sorted, x, y, W, H, 0);
+        squarify(sorted, x, y, W, H, 0);
     }
 
-    private void squarify(StringBuilder sb, List<Map<String, Object>> items,
+    private void squarify(List<Map<String, Object>> items,
                            double x, double y, double W, double H, int depth) {
         if (items.isEmpty()) return;
         if (items.size() == 1) {
             Map<String, Object> it = items.get(0);
             String name = it.getOrDefault("name", "").toString();
             String color = colorPalette[depth % colorPalette.length];
-            sb.append("<rect x=\"").append((int)x).append("\" y=\"").append((int)y)
-              .append("\" width=\"").append((int)W).append("\" height=\"").append((int)H)
-              .append("\" fill=\"").append(color).append("\" stroke=\"white\" stroke-width=\"1\"/>\n");
+            svg.rect(x, y, W, H).fill(color).stroke("white").strokeWidth(1).done();
             if (W > 30 && H > 16) {
-                sb.append("<text x=\"").append((int)(x + W / 2)).append("\" y=\"").append((int)(y + H / 2 + 4))
-                  .append("\" text-anchor=\"middle\" fill=\"white\" font-size=\"11\">")
-                  .append(escXml(name)).append("</text>\n");
+                svg.text(x + W / 2, y + H / 2 + 4, name)
+                   .textAnchor("middle").fill("white").fontSize(11).done();
             }
             return;
         }
@@ -82,7 +79,7 @@ public class SvgTreemapRenderer extends AbstractSvgChartRenderer {
             } else {
                 // 绘制当前行
                 double rowSize = (rowValue / total) * (layoutHorizontal ? W : H);
-                drawRow(sb, row, x, y, layoutHorizontal ? rowSize : W, layoutHorizontal ? H : rowSize, depth);
+                drawRow(row, x, y, layoutHorizontal ? rowSize : W, layoutHorizontal ? H : rowSize, depth);
                 used += rowSize;
                 if (layoutHorizontal) x += rowSize;
                 else y += rowSize;
@@ -94,7 +91,7 @@ public class SvgTreemapRenderer extends AbstractSvgChartRenderer {
         }
         if (!row.isEmpty()) {
             double rowSize = (rowValue / total) * (layoutHorizontal ? W : H);
-            drawRow(sb, row, x, y, layoutHorizontal ? rowSize : W, layoutHorizontal ? H : rowSize, depth);
+            drawRow(row, x, y, layoutHorizontal ? rowSize : W, layoutHorizontal ? H : rowSize, depth);
         }
     }
 
@@ -113,7 +110,7 @@ public class SvgTreemapRenderer extends AbstractSvgChartRenderer {
         return worst;
     }
 
-    private void drawRow(StringBuilder sb, List<Map<String, Object>> row,
+    private void drawRow(List<Map<String, Object>> row,
                          double x, double y, double W, double H, int depth) {
         double total = 0;
         for (Map<String, Object> it : row) total += ((Number) it.getOrDefault("value", 0)).doubleValue();
@@ -124,13 +121,10 @@ public class SvgTreemapRenderer extends AbstractSvgChartRenderer {
             double size = total > 0 ? (v / total) * W : 0;
             String name = it.getOrDefault("name", "").toString();
             String color = colorPalette[(depth + i) % colorPalette.length];
-            sb.append("<rect x=\"").append((int)x + (int)offset).append("\" y=\"").append((int)y)
-              .append("\" width=\"").append((int)size).append("\" height=\"").append((int)H)
-              .append("\" fill=\"").append(color).append("\" stroke=\"white\" stroke-width=\"1\"/>\n");
+            svg.rect(x + offset, y, size, H).fill(color).stroke("white").strokeWidth(1).done();
             if (size > 40 && H > 16) {
-                sb.append("<text x=\"").append((int)(x + offset + size / 2)).append("\" y=\"")
-                  .append((int)(y + H / 2 + 4)).append("\" text-anchor=\"middle\" fill=\"white\" font-size=\"10\">")
-                  .append(escXml(name)).append("</text>\n");
+                svg.text(x + offset + size / 2, y + H / 2 + 4, name)
+                   .textAnchor("middle").fill("white").fontSize(10).done();
             }
             offset += size;
         }

@@ -28,8 +28,8 @@ public class SvgRegplotRenderer extends AbstractSvgChartRenderer {
             ? (double[]) series.extraData.get("yErrHigh") : null;
 
         if (xVals == null || yVals == null) {
-            sb.append("<text x=\"50%\" y=\"50%\" text-anchor=\"middle\" fill=\"#9ca3af\" font-size=\"13\">")
-              .append("Regplot requires x and y data").append("</text>\n");
+            svg.text(50, 50, "Regplot requires x and y data")
+               .textAnchor("middle").fill("#9ca3af").fontSize(13).done();
             return;
         }
 
@@ -53,69 +53,56 @@ public class SvgRegplotRenderer extends AbstractSvgChartRenderer {
         // Grid
         int xTicks = Math.min(axisTickCount(config.width), 8);
         int yTicks = Math.min(axisTickCount(config.height), 8);
-        sb.append("<g stroke=\"").append(gridColor).append("\" stroke-width=\"0.8\" opacity=\"0.7\">\n");
+        svg.g().stroke(gridColor).strokeWidth(0.8).opacity(0.7).open();
         for (int i = 0; i <= yTicks; i++) {
             double yy = cTop + i * cHeight / yTicks;
-            sb.append("  <line x1=\"").append((int)cLeft).append("\" y1=\"").append((int)yy)
-              .append("\" x2=\"").append((int)cRight).append("\" y2=\"").append((int)yy).append("\"/>\n");
+            svg.line(cLeft, yy, cRight, yy).done();
         }
         for (int i = 0; i <= xTicks; i++) {
             double xx = cLeft + i * cWidth / xTicks;
-            sb.append("  <line x1=\"").append((int)xx).append("\" y1=\"").append((int)cTop)
-              .append("\" x2=\"").append((int)xx).append("\" y2=\"").append((int)cBottom).append("\"/>\n");
+            svg.line(xx, cTop, xx, cBottom).done();
         }
-        sb.append("</g>\n");
+        svg.gEnd();
 
         // Axes
-        sb.append("<line x1=\"").append((int)cLeft).append("\" y1=\"").append((int)cBottom)
-          .append("\" x2=\"").append((int)cRight).append("\" y2=\"").append((int)cBottom)
-          .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"1\"/>\n");
-        sb.append("<line x1=\"").append((int)cLeft).append("\" y1=\"").append((int)cTop)
-          .append("\" x2=\"").append((int)cLeft).append("\" y2=\"").append((int)cBottom)
-          .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"1\"/>\n");
+        svg.line(cLeft, cBottom, cRight, cBottom).stroke(axisColor).strokeWidth(1).done();
+        svg.line(cLeft, cTop, cLeft, cBottom).stroke(axisColor).strokeWidth(1).done();
 
         // X ticks
         for (int i = 0; i <= xTicks; i++) {
             double xx = cLeft + i * cWidth / xTicks;
             double val = xMin + i * xRange / xTicks;
-            sb.append("<text x=\"").append((int)xx).append("\" y=\"").append((int)(cBottom + 16))
-              .append("\" text-anchor=\"middle\" class=\"tick-label\">").append(formatTickLabel(val)).append("</text>\n");
-            sb.append("<line x1=\"").append((int)xx).append("\" y1=\"").append((int)cBottom)
-              .append("\" x2=\"").append((int)xx).append("\" y2=\"").append((int)(cBottom + 4))
-              .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"0.8\"/>\n");
+            svg.text(xx, cBottom + 16, formatTickLabel(val))
+               .textAnchor("middle").cssClass("tick-label").done();
+            svg.line(xx, cBottom, xx, cBottom + 4).stroke(axisColor).strokeWidth(0.8).done();
         }
 
         // Y ticks
         for (int i = 0; i <= yTicks; i++) {
             double yy = cBottom - i * cHeight / yTicks;
             double val = yMin + i * yRange / yTicks;
-            sb.append("<text x=\"").append((int)(cLeft - 6)).append("\" y=\"").append((int)(yy + 4))
-              .append("\" text-anchor=\"end\" class=\"tick-label\">").append(formatTickLabel(val)).append("</text>\n");
-            sb.append("<line x1=\"").append((int)cLeft).append("\" y1=\"").append((int)yy)
-              .append("\" x2=\"").append((int)(cLeft - 4)).append("\" y2=\"").append((int)yy)
-              .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"0.8\"/>\n");
+            svg.text(cLeft - 6, yy + 4, formatTickLabel(val))
+               .textAnchor("end").cssClass("tick-label").done();
+            svg.line(cLeft, yy, cLeft - 4, yy).stroke(axisColor).strokeWidth(0.8).done();
         }
 
         // Confidence band
         if (yErrLow != null && yErrHigh != null) {
             int bandPoints = yErrLow.length;
             StringBuilder bandPath = new StringBuilder();
-            // Forward along upper band
             for (int i = 0; i < bandPoints; i++) {
                 double px = cLeft + (i / (bandPoints - 1.0)) * cWidth;
                 double pyHigh = cBottom - (yErrHigh[i] - yMin) / yRange * cHeight;
                 if (i == 0) bandPath.append("M").append((int)px).append(",").append((int)pyHigh);
                 else bandPath.append("L").append((int)px).append(",").append((int)pyHigh);
             }
-            // Backward along lower band to close
             for (int i = bandPoints - 1; i >= 0; i--) {
                 double px = cLeft + (i / (bandPoints - 1.0)) * cWidth;
                 double pyLow = cBottom - (yErrLow[i] - yMin) / yRange * cHeight;
                 bandPath.append("L").append((int)px).append(",").append((int)pyLow);
             }
             bandPath.append("Z");
-            sb.append("<path d=\"").append(bandPath).append("\" fill=\"").append(colorPalette[0])
-              .append("\" opacity=\"0.35\"/>\n");
+            svg.path(bandPath.toString()).fill(colorPalette[0]).opacity(0.35).done();
         }
 
         // Regression line
@@ -131,18 +118,16 @@ public class SvgRegplotRenderer extends AbstractSvgChartRenderer {
                 if (i == 0) path.append("M").append((int)px).append(",").append((int)py);
                 else path.append("L").append((int)px).append(",").append((int)py);
             }
-            sb.append("<path d=\"").append(path).append("\" fill=\"none\" stroke=\"")
-              .append(colorPalette[0]).append("\" stroke-width=\"2\"/>\n");
+            svg.path(path.toString()).fill("none").stroke(colorPalette[0]).strokeWidth(2).done();
         }
 
         // Scatter points
         for (int i = 0; i < xVals.length; i++) {
             double px = cLeft + (xVals[i] - xMin) / xRange * cWidth;
             double py = cBottom - (yVals[i] - yMin) / yRange * cHeight;
-            sb.append("<circle cx=\"").append((int)px).append("\" cy=\"").append((int)py)
-              .append("\" r=\"4\" fill=\"").append(colorPalette[0]).append("\" opacity=\"0.6\"/>\n");
+            svg.circle(px, py, 4).fill(colorPalette[0]).opacity(0.6).done();
         }
-        appendAxisTitleLabels(sb, config);
+        appendAxisTitleLabels(config);
     }
 
     private double min(double[] arr) {

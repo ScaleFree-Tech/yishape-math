@@ -17,8 +17,8 @@ public class SvgJointplotRenderer extends AbstractSvgChartRenderer {
         double[] yData = series.extraData != null
             ? (double[]) series.extraData.get("yData") : null;
         if (xData == null || yData == null) {
-            sb.append("<text x=\"50%\" y=\"50%\" text-anchor=\"middle\" fill=\"#9ca3af\" font-size=\"13\">")
-              .append("Jointplot requires x and y data").append("</text>\n");
+            svg.text(50, 50, "Jointplot requires x and y data")
+               .textAnchor("middle").fill("#9ca3af").fontSize(13).done();
             return;
         }
 
@@ -50,15 +50,14 @@ public class SvgJointplotRenderer extends AbstractSvgChartRenderer {
 
         double pad = 5;
 
-        // Draw scatter points（与轴域一致）
+        // Draw scatter points
         for (int i = 0; i < xData.length; i++) {
             double px = scatterX + pad + (xData[i] - xMinP) / xRangeP * (scatterW - 2 * pad);
             double py = scatterY + pad + (yData[i] - yMinP) / yRangeP * (scatterH - 2 * pad);
-            sb.append("<circle cx=\"").append((int)px).append("\" cy=\"").append((int)py)
-              .append("\" r=\"3\" fill=\"").append(colorPalette[0]).append("\" opacity=\"0.5\"/>\n");
+            svg.circle(px, py, 3).fill(colorPalette[0]).opacity(0.5).done();
         }
 
-        drawInnerBox(sb, scatterX, scatterY, scatterX + scatterW, scatterY + scatterH,
+        drawInnerBox(scatterX, scatterY, scatterX + scatterW, scatterY + scatterH,
             xMinP, xMaxP, yMinP, yMaxP, 4, 4, true);
 
         // Draw marginal on bottom (histogram - bars grow UPWARD from baseline)
@@ -80,9 +79,7 @@ public class SvgJointplotRenderer extends AbstractSvgChartRenderer {
             double barHeight = (xMaxCount > 0) ? xCounts[b] / xMaxCount * margBarH : 0;
             double bx = scatterX + b * binW;
             double by = histBaselineY;
-            sb.append("<rect x=\"").append((int)bx).append("\" y=\"").append((int)by)
-              .append("\" width=\"").append((int)(binW - 1)).append("\" height=\"").append((int)barHeight)
-              .append("\" fill=\"").append(colorPalette[0]).append("\" opacity=\"0.6\"/>\n");
+            svg.rect(bx, by, binW - 1, barHeight).fill(colorPalette[0]).opacity(0.6).done();
         }
 
         // Draw marginal on right (histogram - bars grow RIGHTWARD from baseline)
@@ -104,9 +101,7 @@ public class SvgJointplotRenderer extends AbstractSvgChartRenderer {
             double barWidth = (yMaxCount > 0) ? yCounts[b] / yMaxCount * margBarW : 0;
             double bx = histBaselineX;
             double by = scatterY + scatterH - (b + 1) * binH;
-            sb.append("<rect x=\"").append((int)bx).append("\" y=\"").append((int)by)
-              .append("\" width=\"").append((int)barWidth).append("\" height=\"")
-              .append((int)(binH - 1)).append("\" fill=\"").append(colorPalette[0]).append("\" opacity=\"0.6\"/>\n");
+            svg.rect(bx, by, barWidth, binH - 1).fill(colorPalette[0]).opacity(0.6).done();
         }
     }
 

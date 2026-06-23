@@ -23,49 +23,39 @@ public class SvgGaugeRenderer extends AbstractSvgChartRenderer {
         double r = Math.min(config.width - 100, config.height - 150) / 2.0;
         double pct = (value - min) / (max - min);
 
-        // 背景弧（使用sweep-flag=0，逆时针从180°到0°，走上方）
-        sb.append("<path d=\"");
-        sb.append(String.format("M %.1f %.1f A %.1f %.1f 0 0 1 %.1f %.1f",
-            cx - r, cy, r, r, cx + r, cy));
-        sb.append("\" fill=\"none\" stroke=\"#e5e7eb\" stroke-width=\"20\" stroke-linecap=\"round\"/>\n");
+        // Background arc
+        String bgArc = String.format("M %.1f %.1f A %.1f %.1f 0 0 1 %.1f %.1f",
+            cx - r, cy, r, r, cx + r, cy);
+        svg.path(bgArc).fill("none").stroke("#e5e7eb").strokeWidth(20).strokeLinecap("round").done();
 
-        // 值弧（也用sweep-flag=0，逆时针，large-arc-flag根据弧长是否超过90°来决定）
-        double angleDeg = pct * 180;  // 弧长（度数）
-        // 正确计算弧终点的角度：180° - angleDeg（逆时针从180°往0°方向走）
+        // Value arc
+        double angleDeg = pct * 180;
         double endAngle = 180 - angleDeg;
         double endX = cx + Math.cos(Math.toRadians(endAngle)) * r;
         double endY = cy - Math.sin(Math.toRadians(endAngle)) * r;
-        // large-arc-flag=1表示取弧长>180°的路径（对于pct<0.5）或弧长<=180°的路径（对于pct>=0.5）
-        // 由于我们总是从180°逆时针走，angleDeg<=180时总是走短路径，large-arc=0
-        sb.append("<path d=\"");
-        sb.append(String.format("M %.1f %.1f A %.1f %.1f 0 0 1 %.1f %.1f",
-            cx - r, cy, r, r, endX, endY));
-        sb.append("\" fill=\"none\" stroke=\"").append(colorPalette[0]).append("\" stroke-width=\"20\" stroke-linecap=\"round\"/>\n");
+        String valArc = String.format("M %.1f %.1f A %.1f %.1f 0 0 1 %.1f %.1f",
+            cx - r, cy, r, r, endX, endY);
+        svg.path(valArc).fill("none").stroke(colorPalette[0]).strokeWidth(20).strokeLinecap("round").done();
 
-        // 刻度
+        // Tick labels
         for (int i = 0; i <= 10; i++) {
             double a = Math.PI * i / 10;
             double tx = cx + Math.cos(Math.PI - a) * (r + 30);
             double ty = cy - Math.sin(a) * (r + 30);
             double tickVal = min + (max - min) * i / 10;
-            sb.append("<text x=\"").append((int)tx).append("\" y=\"").append((int)ty)
-              .append("\" text-anchor=\"middle\" class=\"tick-label\" dy=\".3em\">")
-              .append(String.format("%.0f", tickVal)).append("</text>\n");
+            svg.text(tx, ty, String.format("%.0f", tickVal))
+               .textAnchor("middle").cssClass("tick-label").dy(".3em").done();
         }
 
-        // 中心指针
+        // Needle
         double needleAngle = Math.PI - pct * Math.PI;
         double nx = cx + Math.cos(needleAngle) * r * 0.8;
         double ny = cy - Math.sin(needleAngle) * r * 0.8;
-        sb.append("<line x1=\"").append((int)cx).append("\" y1=\"").append((int)cy)
-          .append("\" x2=\"").append((int)nx).append("\" y2=\"").append((int)ny)
-          .append("\" stroke=\"#ef4444\" stroke-width=\"3\" stroke-linecap=\"round\"/>\n");
-        sb.append("<circle cx=\"").append((int)cx).append("\" cy=\"").append((int)cy)
-          .append("\" r=\"8\" fill=\"").append(colorPalette[0]).append("\"/>\n");
+        svg.line(cx, cy, nx, ny).stroke("#ef4444").strokeWidth(3).strokeLinecap("round").done();
+        svg.circle(cx, cy, 8).fill(colorPalette[0]).done();
 
-        // 数值显示
-        sb.append("<text x=\"").append((int)cx).append("\" y=\"").append((int)(cy + 20))
-          .append("\" text-anchor=\"middle\" class=\"title\" font-size=\"18\">")
-          .append(String.format("%.1f", value)).append("</text>\n");
+        // Value display
+        svg.text(cx, cy + 20, String.format("%.1f", value))
+           .textAnchor("middle").cssClass("title").fontSize(18).done();
     }
 }

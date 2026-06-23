@@ -32,8 +32,8 @@ public class SvgPairplotRenderer extends AbstractSvgChartRenderer {
             ? (String) series.extraData.getOrDefault("diagonal", "kde") : "kde";
 
         if (matrix == null) {
-            sb.append("<text x=\"50%\" y=\"50%\" text-anchor=\"middle\" fill=\"#9ca3af\" font-size=\"13\">")
-              .append("Pairplot requires matrix data").append("</text>\n");
+            svg.text(50, 50, "Pairplot requires matrix data")
+               .textAnchor("middle").fill("#9ca3af").fontSize(13).done();
             return;
         }
 
@@ -56,20 +56,18 @@ public class SvgPairplotRenderer extends AbstractSvgChartRenderer {
         for (int j = 0; j < cols; j++) {
             double x = marginLeft + labelArea + j * cellW + cellW / 2;
             String name = (columnNames != null && j < columnNames.size()) ? columnNames.get(j) : "Var" + j;
-            sb.append("<text x=\"").append((int)x).append("\" y=\"").append((int)(marginTop - 10))
-              .append("\" text-anchor=\"middle\" class=\"tick-label\" transform=\"rotate(-30,")
-              .append((int)x).append(",").append((int)(marginTop - 10)).append(")\">")
-              .append(escXml(name)).append("</text>\n");
+            int labelY = (int)(marginTop - 10);
+            svg.text(x, labelY, name).textAnchor("middle").cssClass("tick-label")
+               .transform(String.format("rotate(-30,%d,%d)", (int)x, labelY)).done();
         }
 
         // Draw row labels on left
         for (int i = 0; i < cols; i++) {
             double y = marginTop + labelArea + i * cellH + cellH / 2;
             String name = (columnNames != null && i < columnNames.size()) ? columnNames.get(i) : "Var" + i;
-            sb.append("<text x=\"").append((int)(marginLeft - 10)).append("\" y=\"").append((int)y)
-              .append("\" text-anchor=\"middle\" class=\"tick-label\" transform=\"rotate(-90,")
-              .append((int)(marginLeft - 10)).append(",").append((int)y).append(")\">")
-              .append(escXml(name)).append("</text>\n");
+            int labelX = (int)(marginLeft - 10);
+            svg.text(labelX, y, name).textAnchor("middle").cssClass("tick-label")
+               .transform(String.format("rotate(-90,%d,%d)", labelX, (int)y)).done();
         }
 
         // Draw each cell
@@ -146,9 +144,7 @@ public class SvgPairplotRenderer extends AbstractSvgChartRenderer {
                 double barHeight = (maxCount > 0) ? counts[b] / maxCount * barH : 0;
                 double bx = plotLeft + padX + b * binW;
                 double by = plotBottom - barHeight;
-                sb.append("<rect x=\"").append((int) bx).append("\" y=\"").append((int) by)
-                  .append("\" width=\"").append((int) (binW - 1)).append("\" height=\"").append((int) barHeight)
-                  .append("\" fill=\"").append(colorPalette[0]).append("\" opacity=\"0.6\"/>\n");
+                svg.rect(bx, by, binW - 1, barHeight).fill(colorPalette[0]).opacity(0.6).done();
             }
         } else {
             // KDE approximation
@@ -182,24 +178,16 @@ public class SvgPairplotRenderer extends AbstractSvgChartRenderer {
             for (int k = 0; k < gp; k++) {
                 double px = plotLeft + 2 + (xGrid[k] - (dataMin - bw)) / (dataMax - dataMin + 2 * bw) * (pw - 4);
                 double py = plotBottom - (maxD > 0 ? density[k] / maxD * (ph - 4) : 0);
-                if (k == 0) {
-                    path.append("M").append((int) px).append(",").append((int) py);
-                } else {
-                    path.append("L").append((int) px).append(",").append((int) py);
-                }
+                if (k == 0) path.append("M").append((int) px).append(",").append((int) py);
+                else path.append("L").append((int) px).append(",").append((int) py);
             }
-            sb.append("<path d=\"").append(path).append("\" fill=\"none\" stroke=\"")
-              .append(colorPalette[0]).append("\" stroke-width=\"1.5\"/>\n");
+            svg.path(path.toString()).fill("none").stroke(colorPalette[0]).strokeWidth(1.5).done();
         }
 
-        sb.append("<line x1=\"").append((int) plotLeft).append("\" y1=\"").append((int) plotBottom)
-          .append("\" x2=\"").append((int) plotRight).append("\" y2=\"").append((int) plotBottom)
-          .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"0.5\"/>\n");
-        sb.append("<line x1=\"").append((int) plotLeft).append("\" y1=\"").append((int) plotTop)
-          .append("\" x2=\"").append((int) plotLeft).append("\" y2=\"").append((int) plotBottom)
-          .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"0.5\"/>\n");
-        drawInsetBottomXTicksInCell(sb, plotLeft, plotRight, plotBottom, y + h - 2, dataMin, dataMax, 3);
-        drawLeftYTicksOnly(sb, plotLeft, plotTop, plotBottom, 0, yAxisMax, 2);
+        svg.line(plotLeft, plotBottom, plotRight, plotBottom).stroke(axisColor).strokeWidth(0.5).done();
+        svg.line(plotLeft, plotTop, plotLeft, plotBottom).stroke(axisColor).strokeWidth(0.5).done();
+        drawInsetBottomXTicksInCell(plotLeft, plotRight, plotBottom, y + h - 2, dataMin, dataMax, 3);
+        drawLeftYTicksOnly(plotLeft, plotTop, plotBottom, 0, yAxisMax, 2);
     }
 
     private void drawScatterCell(StringBuilder sb, IMatrix matrix, int row, int col,
@@ -229,22 +217,16 @@ public class SvgPairplotRenderer extends AbstractSvgChartRenderer {
         double iw = Math.max(1e-9, plotRight - plotLeft - 2 * pad);
         double ih = Math.max(1e-9, plotBottom - plotTop - 2 * pad);
 
-        sb.append("<line x1=\"").append((int) plotLeft).append("\" y1=\"").append((int) plotBottom)
-          .append("\" x2=\"").append((int) plotRight).append("\" y2=\"").append((int) plotBottom)
-          .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"0.5\"/>\n");
-        sb.append("<line x1=\"").append((int) plotLeft).append("\" y1=\"").append((int) plotTop)
-          .append("\" x2=\"").append((int) plotLeft).append("\" y2=\"").append((int) plotBottom)
-          .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"0.5\"/>\n");
-
+        svg.line(plotLeft, plotBottom, plotRight, plotBottom).stroke(axisColor).strokeWidth(0.5).done();
+        svg.line(plotLeft, plotTop, plotLeft, plotBottom).stroke(axisColor).strokeWidth(0.5).done();
         int numTicks = 3;
-        drawInsetBottomXTicksInCell(sb, plotLeft, plotRight, plotBottom, y + h - 2, xMin, xMax, numTicks);
-        drawLeftYTicksOnly(sb, plotLeft, plotTop, plotBottom, yMin, yMax, numTicks);
+        drawInsetBottomXTicksInCell(plotLeft, plotRight, plotBottom, y + h - 2, xMin, xMax, numTicks);
+        drawLeftYTicksOnly(plotLeft, plotTop, plotBottom, yMin, yMax, numTicks);
 
         for (int i = 0; i < xData.length; i++) {
             double px = plotLeft + pad + (xData[i] - xMin) / xRange * iw;
             double py = plotBottom - pad - (yData[i] - yMin) / yRange * ih;
-            sb.append("<circle cx=\"").append((int) px).append("\" cy=\"").append((int) py)
-              .append("\" r=\"2\" fill=\"").append(colorPalette[0]).append("\" opacity=\"0.5\"/>\n");
+            svg.circle(px, py, 2).fill(colorPalette[0]).opacity(0.5).done();
         }
     }
 

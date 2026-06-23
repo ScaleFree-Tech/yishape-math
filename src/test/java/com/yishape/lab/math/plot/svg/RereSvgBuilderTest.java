@@ -229,12 +229,14 @@ class RereSvgBuilderTest {
            .stroke("blue").strokeWidth(1.5).fill("none")
            .fillOpacity(0.3).opacity(0.9)
            .strokeLinecap("round").strokeLinejoin("bevel")
+           .strokeDasharray("4,2")
            .done();
         String out = sb.toString();
         assertTrue(out.contains("stroke=\"blue\""));
         assertTrue(out.contains("fill=\"none\""));
         assertTrue(out.contains("fill-opacity=\"0.3\""));
         assertTrue(out.contains("stroke-linejoin=\"bevel\""));
+        assertTrue(out.contains("stroke-dasharray=\"4,2\""));
     }
 
     // ==================== polygon ====================

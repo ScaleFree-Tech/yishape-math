@@ -20,8 +20,8 @@ public class SvgTreeRenderer extends AbstractSvgChartRenderer {
         Map<String, Object> tree = series.extraData != null
             ? (Map<String, Object>) series.extraData.get("treeData") : null;
         if (tree == null) {
-            sb.append("<text x=\"50%\" y=\"50%\" text-anchor=\"middle\" fill=\"#9ca3af\" font-size=\"13\">")
-              .append(Messages.get("plot.renderer.tree.missing_treedata")).append("</text>\n");
+            svg.text(50, 50, Messages.get("plot.renderer.tree.missing_treedata"))
+               .textAnchor("middle").fill("#9ca3af").fontSize(13).done();
             return;
         }
 
@@ -62,17 +62,15 @@ public class SvgTreeRenderer extends AbstractSvgChartRenderer {
         }
 
         // 绘制边
-        drawEdges(sb, tree, pos);
+        drawEdges(tree, pos);
 
-        // 绘制节点
+        // Draw nodes
         for (Map.Entry<String, double[]> e : pos.entrySet()) {
             double[] p = e.getValue();
             String name = e.getKey();
             String color = colorPalette[0];
-            sb.append("<circle cx=\"").append((int)p[0]).append("\" cy=\"").append((int)p[1])
-              .append("\" r=\"8\" fill=\"").append(color).append("\"/>\n");
-            sb.append("<text x=\"").append((int)(p[0] + 12)).append("\" y=\"").append((int)(p[1] + 4))
-              .append("\" class=\"tick-label\">").append(escXml(name)).append("</text>\n");
+            svg.circle(p[0], p[1], 8).fill(color).done();
+            svg.text(p[0] + 12, p[1] + 4, name).cssClass("tick-label").done();
         }
     }
 
@@ -123,7 +121,7 @@ public class SvgTreeRenderer extends AbstractSvgChartRenderer {
     }
 
     @SuppressWarnings("unchecked")
-    private void drawEdges(StringBuilder sb, Map<String, Object> node, Map<String, double[]> pos) {
+    private void drawEdges(Map<String, Object> node, Map<String, double[]> pos) {
         if (!node.containsKey("children")) return;
         String parentName = node.getOrDefault("name", "").toString();
         double[] pp = pos.get(parentName);
@@ -132,11 +130,9 @@ public class SvgTreeRenderer extends AbstractSvgChartRenderer {
             String childName = child.getOrDefault("name", "").toString();
             double[] cp = pos.get(childName);
             if (pp != null && cp != null) {
-                sb.append("<line x1=\"").append((int)pp[0]).append("\" y1=\"").append((int)pp[1])
-                  .append("\" x2=\"").append((int)cp[0]).append("\" y2=\"").append((int)cp[1])
-                  .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"1.5\"/>\n");
+                svg.line(pp[0], pp[1], cp[0], cp[1]).stroke(axisColor).strokeWidth(1.5).done();
             }
-            drawEdges(sb, child, pos);
+            drawEdges(child, pos);
         }
     }
 }

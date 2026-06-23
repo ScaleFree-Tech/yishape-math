@@ -81,57 +81,49 @@ public class SvgParallelRenderer extends AbstractSvgChartRenderer {
             }
         }
 
-        // 绘制网格线
-        sb.append("<g stroke=\"").append(gridColor).append("\" stroke-width=\"0.8\" opacity=\"0.7\">\n");
+        // Draw grid
+        svg.g().stroke(gridColor).strokeWidth(0.8).opacity(0.7).open();
         for (int i = 0; i < numDimensions; i++) {
-            sb.append("  <line x1=\"").append((int)dimensionX[i]).append("\" y1=\"")
-              .append((int)chartTop).append("\" x2=\"").append((int)dimensionX[i]).append("\" y2=\"")
-              .append((int)chartBottom).append("\"/>\n");
+            svg.line(dimensionX[i], chartTop, dimensionX[i], chartBottom).done();
         }
         int gridLines = 5;
         for (int i = 0; i <= gridLines; i++) {
             double y = chartTop + (chartBottom - chartTop) * i / gridLines;
-            sb.append("  <line x1=\"").append((int)chartLeft).append("\" y1=\"")
-              .append((int)y).append("\" x2=\"").append((int)chartRight).append("\" y2=\"")
-              .append((int)y).append("\"/>\n");
+            svg.line(chartLeft, y, chartRight, y).done();
         }
-        sb.append("</g>\n");
+        svg.gEnd();
 
-        // 绘制维度标签
+        // Dimension labels
         for (int i = 0; i < numDimensions; i++) {
-            sb.append("<text x=\"").append((int)dimensionX[i]).append("\" y=\"")
-              .append((int)(chartBottom + dimLabelReserve * 0.65)).append("\" text-anchor=\"middle\" class=\"axis-label\">")
-              .append(escXml(dimensions[i])).append("</text>\n");
+            svg.text(dimensionX[i], chartBottom + dimLabelReserve * 0.65, dimensions[i])
+               .textAnchor("middle").cssClass("axis-label").done();
         }
 
-        // 绘制数据线
+        // Data polylines
         int numRows = demoData ? 8 : matrix.getRowNum();
         for (int r = 0; r < numRows; r++) {
             String color = colorPalette[r % colorPalette.length];
-            sb.append("<polyline points=\"");
+            StringBuilder pts = new StringBuilder();
             for (int i = 0; i < numDimensions; i++) {
                 double v = demoData ? Math.random() * 80 + 10 : matrix.get(r, i);
                 double norm = (v - dmin[i]) / (dmax[i] - dmin[i]);
                 double y = chartBottom - norm * plotH;
-                if (i > 0) sb.append(" ");
-                sb.append((int)dimensionX[i]).append(",").append((int)y);
+                if (i > 0) pts.append(" ");
+                pts.append((int)dimensionX[i]).append(",").append((int)y);
             }
-            sb.append("\" fill=\"none\" stroke=\"").append(color)
-              .append("\" stroke-width=\"1.5\" opacity=\"0.7\"/>\n");
+            svg.polyline(pts.toString()).fill("none").stroke(color)
+               .strokeWidth(1.5).opacity(0.7).done();
         }
 
-        // 绘制坐标轴
+        // Axis lines and tick labels
         for (int i = 0; i < numDimensions; i++) {
-            sb.append("<line x1=\"").append((int)dimensionX[i]).append("\" y1=\"")
-              .append((int)chartTop).append("\" x2=\"").append((int)dimensionX[i]).append("\" y2=\"")
-              .append((int)chartBottom).append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"1.5\"/>\n");
-            // 刻度标签
+            svg.line(dimensionX[i], chartTop, dimensionX[i], chartBottom)
+               .stroke(axisColor).strokeWidth(1.5).done();
             for (int t = 0; t <= 4; t++) {
                 double v = dmin[i] + (dmax[i] - dmin[i]) * (4 - t) / 4.0;
                 double y = chartTop + plotH * t / 4.0;
-                sb.append("<text x=\"").append((int)(dimensionX[i] - 4)).append("\" y=\"")
-                  .append((int)(y + 4)).append("\" text-anchor=\"end\" class=\"tick-label\">")
-                  .append(formatTickLabel(v)).append("</text>\n");
+                svg.text(dimensionX[i] - 4, y + 4, formatTickLabel(v))
+                   .textAnchor("end").cssClass("tick-label").done();
             }
         }
     }

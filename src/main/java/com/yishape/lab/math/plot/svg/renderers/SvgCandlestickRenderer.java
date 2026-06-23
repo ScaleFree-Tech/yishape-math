@@ -40,7 +40,7 @@ public class SvgCandlestickRenderer extends AbstractSvgChartRenderer {
         double cLeft = config.paddingLeft, cBottom = config.height - config.paddingBottom;
 
         // 坐标轴
-        drawAxes(sb, config, 0, Math.max(1, n - 1), lo, hi,
+        drawAxes(config, 0, Math.max(1, n - 1), lo, hi,
                  config.xlabel, config.ylabel);
 
         for (int i = 0; i < n; i++) {
@@ -55,17 +55,15 @@ public class SvgCandlestickRenderer extends AbstractSvgChartRenderer {
             double lowY = dataToY(config, low, lo, hi);
             double highY = dataToY(config, high, lo, hi);
 
-            // 影线（上下须）
-            sb.append("<line x1=\"").append((int)(x + candleWidth / 2)).append("\" y1=\"").append((int)highY)
-              .append("\" x2=\"").append((int)(x + candleWidth / 2)).append("\" y2=\"").append((int)lowY)
-              .append("\" stroke=\"").append(color).append("\" stroke-width=\"1.15\"/>\n");
+            // Wick (high-low line)
+            svg.line(x + candleWidth / 2, highY, x + candleWidth / 2, lowY)
+               .stroke(color).strokeWidth(1.15).done();
 
-            // 实体
+            // Body
             double bodyTop = Math.min(openY, closeY);
             double bodyH = Math.max(3.0, Math.abs(closeY - openY));
-            sb.append("<rect x=\"").append((int) x).append("\" y=\"").append((int) Math.round(bodyTop))
-              .append("\" width=\"").append((int) Math.round(candleWidth)).append("\" height=\"").append((int) Math.round(bodyH))
-              .append("\" fill=\"").append(color).append("\" stroke=\"").append(color).append("\" stroke-width=\"1\"/>\n");
+            svg.rect(x, bodyTop, candleWidth, bodyH)
+               .fill(color).stroke(color).strokeWidth(1).done();
         }
     }
 

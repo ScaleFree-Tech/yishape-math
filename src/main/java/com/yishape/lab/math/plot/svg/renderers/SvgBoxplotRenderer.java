@@ -55,63 +55,51 @@ public class SvgBoxplotRenderer extends AbstractSvgChartRenderer {
         double whiskerBotY = dataToY(config, whiskerLo, displayMin, displayMax);
 
         // ── 坐标轴 ─────────────────────────────────────────
-        drawYAxisCartesianFrame(sb, config, displayMin, displayMax);
+        drawYAxisCartesianFrame(config, displayMin, displayMax);
 
         // ── 颜色 ───────────────────────────────────────────
         String primary = colorPalette != null && colorPalette.length > 0 ? colorPalette[0] : "#5470c6";
         String boxFill = hexWithAlpha(primary, 0.28);
         String boxStroke = primary;
 
-        // ── 绘制须线（垂直线从须端到箱体） ──────────────────
-        sb.append("<g stroke=\"").append(boxStroke).append("\" stroke-width=\"1.5\" fill=\"none\">\n");
-        // 上须
-        sb.append("  <line x1=\"").append((int) centerX).append("\" y1=\"").append((int) whiskerTopY)
-          .append("\" x2=\"").append((int) centerX).append("\" y2=\"").append((int) boxTopY).append("\"/>\n");
-        // 下须
-        sb.append("  <line x1=\"").append((int) centerX).append("\" y1=\"").append((int) boxBotY)
-          .append("\" x2=\"").append((int) centerX).append("\" y2=\"").append((int) whiskerBotY).append("\"/>\n");
-        sb.append("</g>\n");
+        // Whisker lines (vertical from whisker end to box)
+        svg.g().stroke(boxStroke).strokeWidth(1.5).fill("none").open();
+        svg.line(centerX, whiskerTopY, centerX, boxTopY).done();
+        svg.line(centerX, boxBotY, centerX, whiskerBotY).done();
+        svg.gEnd();
 
-        // ── Whisker caps（两端短横线） ──────────────────────
+        // Whisker caps (short horizontal lines)
         double capSpan = boxWidth * 0.32;
-        sb.append("<g stroke=\"").append(boxStroke).append("\" stroke-width=\"1.5\" fill=\"none\">\n");
-        sb.append("  <line x1=\"").append((int) (centerX - capSpan)).append("\" y1=\"").append((int) whiskerTopY)
-          .append("\" x2=\"").append((int) (centerX + capSpan)).append("\" y2=\"").append((int) whiskerTopY).append("\"/>\n");
-        sb.append("  <line x1=\"").append((int) (centerX - capSpan)).append("\" y1=\"").append((int) whiskerBotY)
-          .append("\" x2=\"").append((int) (centerX + capSpan)).append("\" y2=\"").append((int) whiskerBotY).append("\"/>\n");
-        sb.append("</g>\n");
+        svg.g().stroke(boxStroke).strokeWidth(1.5).fill("none").open();
+        svg.line(centerX - capSpan, whiskerTopY, centerX + capSpan, whiskerTopY).done();
+        svg.line(centerX - capSpan, whiskerBotY, centerX + capSpan, whiskerBotY).done();
+        svg.gEnd();
 
-        // ── 箱体 ───────────────────────────────────────────
+        // Box body
         double boxHeight = boxBotY - boxTopY;
-        sb.append("<rect x=\"").append((int) (centerX - boxWidth / 2)).append("\" y=\"").append((int) boxTopY)
-          .append("\" width=\"").append((int) boxWidth).append("\" height=\"").append((int) boxHeight)
-          .append("\" fill=\"").append(boxFill).append("\" stroke=\"").append(boxStroke)
-          .append("\" stroke-width=\"1.8\"/>\n");
+        svg.rect(centerX - boxWidth / 2, boxTopY, boxWidth, boxHeight)
+           .fill(boxFill).stroke(boxStroke).strokeWidth(1.8).done();
 
-        // ── 中位数线 ───────────────────────────────────────
-        sb.append("<line x1=\"").append((int) (centerX - boxWidth / 2)).append("\" y1=\"").append((int) medianY)
-          .append("\" x2=\"").append((int) (centerX + boxWidth / 2)).append("\" y2=\"").append((int) medianY)
-          .append("\" stroke=\"").append(boxStroke).append("\" stroke-width=\"2\"/>\n");
+        // Median line
+        svg.line(centerX - boxWidth / 2, medianY, centerX + boxWidth / 2, medianY)
+           .stroke(boxStroke).strokeWidth(2).done();
 
-        // ── 离群点 ─────────────────────────────────────────
-        sb.append("<g fill=\"").append(primary).append("\" opacity=\"0.55\">\n");
+        // Outliers
+        svg.g().fill(primary).opacity(0.55).open();
         for (double v : sorted) {
             if (v < whiskerLo || v > whiskerHi) {
                 double py = dataToY(config, v, displayMin, displayMax);
-                sb.append("  <circle cx=\"").append((int) centerX).append("\" cy=\"").append((int) py)
-                  .append("\" r=\"4\"/>\n");
+                svg.circle(centerX, py, 4).done();
             }
         }
-        sb.append("</g>\n");
+        svg.gEnd();
 
-        // ── X轴标签 ─────────────────────────────────────────
+        // X-axis label
         if (series.labels != null && !series.labels.isEmpty()) {
-            sb.append("<text x=\"").append((int) centerX).append("\" y=\"")
-              .append(config.height - config.paddingBottom + 34)
-              .append("\" text-anchor=\"middle\" class=\"tick-label\">")
-              .append(escXml(series.labels.get(0))).append("</text>\n");
+            svg.text(centerX, config.height - config.paddingBottom + 34, series.labels.get(0))
+               .textAnchor("middle").cssClass("tick-label").done();
         }
-        appendAxisTitleLabels(sb, config);
+        appendAxisTitleLabels(config);
     }
 
     private String hexWithAlpha(String hex, double alpha) {

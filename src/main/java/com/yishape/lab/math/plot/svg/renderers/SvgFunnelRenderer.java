@@ -33,16 +33,14 @@ public class SvgFunnelRenderer extends AbstractSvgChartRenderer {
             double x2n = i + 1 < n ? cx + (series.y.get(i + 1) / maxValue) * maxWidth / 2 : x2;
 
             String color = colorPalette[i % colorPalette.length];
-            sb.append("<polygon points=\"");
-            sb.append(String.format("%.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f",
-                x1, y, x2, y, x2n, y + sectionH, x1n, y + sectionH));
-            sb.append("\" fill=\"").append(color).append("\" opacity=\"0.85\" stroke=\"white\" stroke-width=\"1\"/>\n");
+            String pts = String.format("%.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f",
+                x1, y, x2, y, x2n, y + sectionH, x1n, y + sectionH);
+            svg.polygon(pts).fill(color).opacity(0.85).stroke("white").strokeWidth(1).done();
 
-            // 标签
+            // Label
             String label = series.labels != null && i < series.labels.size() ? series.labels.get(i) : String.format("%.0f", val);
-            sb.append("<text x=\"").append((int)cx).append("\" y=\"").append((int)(y + sectionH / 2 + 4))
-              .append("\" text-anchor=\"middle\" class=\"tick-label\" fill=\"white\" font-size=\"11\">")
-              .append(escXml(label)).append("</text>\n");
+            svg.text(cx, y + sectionH / 2 + 4, label)
+               .textAnchor("middle").cssClass("tick-label").fill("white").fontSize(11).done();
         }
     }
 }

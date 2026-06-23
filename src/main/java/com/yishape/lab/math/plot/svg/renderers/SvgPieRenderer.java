@@ -42,45 +42,36 @@ public class SvgPieRenderer extends AbstractSvgChartRenderer {
 
             String color = colorPalette[i % colorPalette.length];
             if (angle >= 360) {
-                sb.append("<circle cx=\"").append((int)cx).append("\" cy=\"").append((int)cy)
-                  .append("\" r=\"").append((int)radius).append("\" fill=\"").append(color).append("\"/>\n");
+                svg.circle(cx, cy, radius).fill(color).done();
             } else {
-                sb.append("<path d=\"M ").append((int)cx).append(" ").append((int)cy)
-                  .append(" L ").append((int)x1).append(" ").append((int)y1)
-                  .append(" A ").append((int)radius).append(" ").append((int)radius)
-                  .append(" 0 ").append(large).append(" 1 ")
-                  .append((int)x2).append(" ").append((int)y2).append(" Z\" fill=\"")
-                  .append(color).append("\" stroke=\"white\" stroke-width=\"2\"/>\n");
+                String d = String.format("M %.1f %.1f L %.1f %.1f A %.1f %.1f 0 %d 1 %.1f %.1f Z",
+                    cx, cy, x1, y1, radius, radius, large, x2, y2);
+                svg.path(d).fill(color).stroke("white").strokeWidth(2).done();
             }
 
-            // 百分比标签
+            // Percentage label
             if (angle > 10) {
                 double labelR = radius + 30;
                 double lx = cx + Math.cos(midAngle) * labelR;
                 double ly = cy + Math.sin(midAngle) * labelR;
-                sb.append("<text x=\"").append((int)lx).append("\" y=\"").append((int)ly)
-                  .append("\" text-anchor=\"middle\" class=\"tick-label\" fill=\"")
-                  .append(textColor).append("\">")
-                  .append(String.format("%.1f%%", (value / total) * 100))
-                  .append("</text>\n");
+                svg.text(lx, ly, String.format("%.1f%%", (value / total) * 100))
+                   .textAnchor("middle").cssClass("tick-label").fill(textColor).done();
             }
 
             startAngle += angle;
         }
 
-        // 图例 (per-slice, not per-series)
+        // Legend (per-slice, not per-series)
         double legendX = cx + radius + 60;
         double legendY = cy - n * 12;
         for (int i = 0; i < n; i++) {
             String label = series.labels != null && i < series.labels.size()
                 ? series.labels.get(i) : Messages.get("plot.renderer.pie.default_label") + " " + (i + 1);
             String color = colorPalette[i % colorPalette.length];
-            sb.append("<rect x=\"").append((int)legendX).append("\" y=\"")
-              .append((int)(legendY + i * 25)).append("\" width=\"15\" height=\"15\" fill=\"")
-              .append(color).append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"1\"/>\n");
-            sb.append("<text x=\"").append((int)(legendX + 25)).append("\" y=\"")
-              .append((int)(legendY + i * 25 + 12)).append("\" class=\"tick-label\" fill=\"")
-              .append(textColor).append("\">").append(escXml(label)).append("</text>\n");
+            svg.rect(legendX, legendY + i * 25, 15, 15)
+               .fill(color).stroke(axisColor).strokeWidth(1).done();
+            svg.text(legendX + 25, legendY + i * 25 + 12, label)
+               .cssClass("tick-label").fill(textColor).done();
         }
     }
 }

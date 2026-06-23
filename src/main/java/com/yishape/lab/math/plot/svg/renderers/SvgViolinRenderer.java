@@ -55,25 +55,25 @@ public class SvgViolinRenderer extends AbstractSvgChartRenderer {
         double chartHeight = config.height - config.paddingTop - config.paddingBottom;
 
         // Y轴
-        drawYAxisCartesianFrame(sb, config, kdeMin, kdeMax);
+        drawYAxisCartesianFrame(config, kdeMin, kdeMax);
 
-        // 小提琴填充
+        // Violin fill
         String violinFill = hexAlpha(colorPalette[0], 0.6);
-        sb.append("<path d=\"");
-        sb.append(String.format("M %.1f %.1f", centerX, py[0]));
+        StringBuilder pathD = new StringBuilder();
+        pathD.append(String.format("M %.1f %.1f", centerX, py[0]));
         for (int i = 1; i < numPoints; i++) {
             double w = (kdeValues[i] / maxKde) * maxViolinWidth;
-            sb.append(String.format(" L %.1f %.1f", centerX + w, py[i]));
+            pathD.append(String.format(" L %.1f %.1f", centerX + w, py[i]));
         }
-        sb.append(String.format(" L %.1f %.1f", centerX, py[numPoints - 1]));
+        pathD.append(String.format(" L %.1f %.1f", centerX, py[numPoints - 1]));
         for (int i = numPoints - 2; i >= 0; i--) {
             double w = (kdeValues[i] / maxKde) * maxViolinWidth;
-            sb.append(String.format(" L %.1f %.1f", centerX - w, py[i]));
+            pathD.append(String.format(" L %.1f %.1f", centerX - w, py[i]));
         }
-        sb.append(" Z\" fill=\"").append(violinFill).append("\" stroke=\"")
-          .append(colorPalette[0]).append("\" stroke-width=\"1.5\"/>\n");
+        pathD.append(" Z");
+        svg.path(pathD.toString()).fill(violinFill).stroke(colorPalette[0]).strokeWidth(1.5).done();
 
-        // 内部箱线图
+        // Inner box plot
         double boxW = maxViolinWidth * 0.15;
         double q1Y = dataToY(config, q1, kdeMin, kdeMax);
         double medY = dataToY(config, median, kdeMin, kdeMax);
@@ -83,28 +83,20 @@ public class SvgViolinRenderer extends AbstractSvgChartRenderer {
         double lwrY = dataToY(config, lwrW, kdeMin, kdeMax);
         double uprY = dataToY(config, uprW, kdeMin, kdeMax);
 
-        sb.append("<rect x=\"").append((int)(centerX - boxW / 2)).append("\" y=\"").append((int)q3Y)
-          .append("\" width=\"").append((int)boxW).append("\" height=\"").append((int)(q1Y - q3Y))
-          .append("\" fill=\"white\" fill-opacity=\"0.9\" stroke=\"").append(textColor).append("\" stroke-width=\"1.2\"/>\n");
-        sb.append("<line x1=\"").append((int)(centerX - boxW / 2 - 2)).append("\" y1=\"").append((int)medY)
-          .append("\" x2=\"").append((int)(centerX + boxW / 2 + 2)).append("\" y2=\"").append((int)medY)
-          .append("\" stroke=\"").append(textColor).append("\" stroke-width=\"2\"/>\n");
+        svg.rect(centerX - boxW / 2, q3Y, boxW, q1Y - q3Y)
+           .fill("white").fillOpacity(0.9).stroke(textColor).strokeWidth(1.2).done();
+        svg.line(centerX - boxW / 2 - 2, medY, centerX + boxW / 2 + 2, medY)
+           .stroke(textColor).strokeWidth(2).done();
 
-        // 须线
+        // Whiskers
         double whiskerW = boxW * 0.6;
-        sb.append("<line x1=\"").append((int)centerX).append("\" y1=\"").append((int)q3Y)
-          .append("\" x2=\"").append((int)centerX).append("\" y2=\"").append((int)uprY)
-          .append("\" stroke=\"").append(textColor).append("\" stroke-width=\"1\"/>\n");
-        sb.append("<line x1=\"").append((int)(centerX - whiskerW / 2)).append("\" y1=\"").append((int)uprY)
-          .append("\" x2=\"").append((int)(centerX + whiskerW / 2)).append("\" y2=\"").append((int)uprY)
-          .append("\" stroke=\"").append(textColor).append("\" stroke-width=\"1\"/>\n");
-        sb.append("<line x1=\"").append((int)centerX).append("\" y1=\"").append((int)q1Y)
-          .append("\" x2=\"").append((int)centerX).append("\" y2=\"").append((int)lwrY)
-          .append("\" stroke=\"").append(textColor).append("\" stroke-width=\"1\"/>\n");
-        sb.append("<line x1=\"").append((int)(centerX - whiskerW / 2)).append("\" y1=\"").append((int)lwrY)
-          .append("\" x2=\"").append((int)(centerX + whiskerW / 2)).append("\" y2=\"").append((int)lwrY)
-          .append("\" stroke=\"").append(textColor).append("\" stroke-width=\"1\"/>\n");
-        appendAxisTitleLabels(sb, config);
+        svg.line(centerX, q3Y, centerX, uprY).stroke(textColor).strokeWidth(1).done();
+        svg.line(centerX - whiskerW / 2, uprY, centerX + whiskerW / 2, uprY)
+           .stroke(textColor).strokeWidth(1).done();
+        svg.line(centerX, q1Y, centerX, lwrY).stroke(textColor).strokeWidth(1).done();
+        svg.line(centerX - whiskerW / 2, lwrY, centerX + whiskerW / 2, lwrY)
+           .stroke(textColor).strokeWidth(1).done();
+        appendAxisTitleLabels(config);
     }
 
     private double calculateStd(double[] data) {

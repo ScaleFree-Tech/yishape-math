@@ -5,6 +5,7 @@ import com.yishape.lab.math.plot.PlotAxisScale;
 import com.yishape.lab.math.plot.ChartConfig;
 import com.yishape.lab.math.plot.SeriesData;
 import com.yishape.lab.math.plot.ThemeManager;
+import com.yishape.lab.math.plot.svg.RereSvgBuilder;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -29,11 +30,12 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
     public String renderMulti(List<SeriesData> seriesList, ChartConfig config, String theme) {
         if (seriesList.isEmpty()) return "";
         StringBuilder sb = new StringBuilder();
+        this.svg = new RereSvgBuilder(sb);
         buildHeader(sb, config);
         themeManager = new ThemeManager(theme);
         applyTheme(themeManager);
-        renderBackground(sb, config);
-        renderTitle(sb, config);
+        renderBackground(config);
+        renderTitle(config);
         renderMultiSeries(sb, seriesList, config, themeManager);
         buildFooter(sb);
         return sb.toString();
@@ -49,10 +51,10 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
         double[] yRange = rangeY(dataList, 0);
         double[] y2Range = hasSecondaryY(dataList) ? rangeY(dataList, 1) : null;
 
-        drawBoxOnly(sb, config, xRange[0], xRange[1], yRange[0], yRange[1],
+        drawBoxOnly(config, xRange[0], xRange[1], yRange[0], yRange[1],
                  config.xlabel, config.ylabel);
         if (y2Range != null) {
-            drawRightYAxis(sb, config, y2Range[0], y2Range[1]);
+            drawRightYAxis(config, y2Range[0], y2Range[1]);
         }
 
         // 按层级顺序绘制
@@ -68,19 +70,19 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
             String color = palette[si % palette.length];
 
             if ("ci_band".equals(t)) {
-                drawCiBand(sb, s, config, xRange[0], xRange[1], yMin, yMax, yScale, color);
+                drawCiBand(s, config, xRange[0], xRange[1], yMin, yMax, yScale, color);
             } else if (isErrorBarType(t)) {
-                drawErrorBars(sb, s, config, xRange[0], xRange[1], yMin, yMax, yScale, color);
+                drawErrorBars(s, config, xRange[0], xRange[1], yMin, yMax, yScale, color);
             } else if ("scatter".equals(t)) {
-                drawScatter(sb, s, config, xRange[0], xRange[1], yMin, yMax, yScale, color);
+                drawScatter(s, config, xRange[0], xRange[1], yMin, yMax, yScale, color);
             } else if ("bubble".equals(t)) {
-                drawBubble(sb, s, config, xRange[0], xRange[1], yMin, yMax, yScale, color);
+                drawBubble(s, config, xRange[0], xRange[1], yMin, yMax, yScale, color);
             } else if ("area".equals(t)) {
-                drawArea(sb, s, config, xRange[0], xRange[1], yMin, yMax, yScale, color);
+                drawArea(s, config, xRange[0], xRange[1], yMin, yMax, yScale, color);
             } else if ("step".equals(t)) {
-                drawStep(sb, s, config, xRange[0], xRange[1], yMin, yMax, yScale, color);
+                drawStep(s, config, xRange[0], xRange[1], yMin, yMax, yScale, color);
             } else {
-                drawLine(sb, s, config, xRange[0], xRange[1], yMin, yMax, yScale, color);
+                drawLine(s, config, xRange[0], xRange[1], yMin, yMax, yScale, color);
             }
         }
     }
@@ -101,32 +103,26 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
     }
 
     /** 右侧 Y 轴刻度与标签（副轴） */
-    private void drawRightYAxis(StringBuilder sb, ChartConfig config, double yMin, double yMax) {
+    private void drawRightYAxis(ChartConfig config, double yMin, double yMax) {
         double cRight = config.width - config.paddingRight;
         double cTop = config.paddingTop;
         double cBottom = config.height - config.paddingBottom;
         double cHeight = cBottom - cTop;
         int yTicks = Math.min(axisTickCount(config.height), 8);
-        sb.append("<line x1=\"").append((int) cRight).append("\" y1=\"").append((int) cTop)
-          .append("\" x2=\"").append((int) cRight).append("\" y2=\"").append((int) cBottom)
-          .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"1\"/>\n");
+        svg.line(cRight, cTop, cRight, cBottom).stroke(axisColor).strokeWidth(1).done();
         for (int i = 0; i <= yTicks; i++) {
             double y = cBottom - i * cHeight / yTicks;
             double val = yMin + i * (yMax - yMin) / yTicks;
-            sb.append("<text x=\"").append((int) (cRight + 8)).append("\" y=\"").append((int) (y + 4))
-              .append("\" text-anchor=\"start\" class=\"tick-label\">")
-              .append(formatTickLabel(val)).append("</text>\n");
-            sb.append("<line x1=\"").append((int) cRight).append("\" y1=\"").append((int) y)
-              .append("\" x2=\"").append((int) (cRight + 4)).append("\" y2=\"").append((int) y)
-              .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"0.8\"/>\n");
+            svg.text(cRight + 8, y + 4, formatTickLabel(val))
+               .textAnchor("start").cssClass("tick-label").done();
+            svg.line(cRight, y, cRight + 4, y).stroke(axisColor).strokeWidth(0.8).done();
         }
         if (config.y2AxisLabel != null && !config.y2AxisLabel.isEmpty()) {
             int cy = (int) (cTop + cHeight / 2);
             int rx = config.width - 10;
-            sb.append("<text x=\"").append(rx).append("\" y=\"").append(cy)
-              .append("\" text-anchor=\"middle\" class=\"axis-label\" ")
-              .append("transform=\"rotate(90, ").append(rx).append(", ").append(cy).append(")\">")
-              .append(escXml(config.y2AxisLabel)).append("</text>\n");
+            svg.text(rx, cy, config.y2AxisLabel)
+               .textAnchor("middle").cssClass("axis-label")
+               .transform(String.format("rotate(90, %d, %d)", rx, cy)).done();
         }
     }
 
@@ -193,35 +189,36 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
         return ord;
     }
 
-    private void drawLine(StringBuilder sb, SeriesData s, ChartConfig config,
+    private void drawLine(SeriesData s, ChartConfig config,
                           double xMin, double xMax, double yMin, double yMax,
                           PlotAxisScale yScale, String color) {
         List<Integer> ord = sortedByX(s);
-        sb.append("<path d=\"");
+        StringBuilder d = new StringBuilder();
         for (int k = 0; k < ord.size(); k++) {
             int i = ord.get(k);
             double px = dataToX(config, s.x.get(i), xMin, xMax);
             double py = dataToY(config, s.y.get(i), yMin, yMax);
-            sb.append(k == 0 ? "M" : "L")
-              .append(String.format("%.1f %.1f", px, py));
+            d.append(k == 0 ? "M" : "L")
+             .append(String.format("%.1f %.1f", px, py));
         }
-        sb.append("\" stroke=\"").append(color).append("\" stroke-width=\"2\" fill=\"none\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n");
+        svg.path(d.toString()).stroke(color).strokeWidth(2)
+           .fill("none").strokeLinecap("round").strokeLinejoin("round").done();
     }
 
-    private void drawScatter(StringBuilder sb, SeriesData s, ChartConfig config,
+    private void drawScatter(SeriesData s, ChartConfig config,
                              double xMin, double xMax, double yMin, double yMax,
                              PlotAxisScale yScale, String color) {
-        sb.append("<g fill=\"").append(color).append("\">\n");
+        svg.g().fill(color).open();
         for (int i = 0; i < s.x.length(); i++) {
             double px = dataToX(config, s.x.get(i), xMin, xMax);
             double py = dataToY(config, s.y.get(i), yMin, yMax);
-            sb.append("  <circle cx=\"").append((int)px).append("\" cy=\"").append((int)py).append("\" r=\"4\"/>\n");
+            svg.circle(px, py, 4).done();
         }
-        sb.append("</g>\n");
+        svg.gEnd();
     }
 
     @SuppressWarnings("unchecked")
-    private void drawBubble(StringBuilder sb, SeriesData s, ChartConfig config,
+    private void drawBubble(SeriesData s, ChartConfig config,
                            double xMin, double xMax, double yMin, double yMax,
                            PlotAxisScale yScale, String color) {
         IVector<Double> sizes = (IVector<Double>) s.extraData.get("sizes");
@@ -229,19 +226,18 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
         if (sizes != null) {
             for (int i = 0; i < sizes.length(); i++) maxSize = Math.max(maxSize, sizes.get(i));
         }
-        sb.append("<g fill=\"").append(color).append("\" opacity=\"0.7\">\n");
+        svg.g().fill(color).opacity(0.7).open();
         for (int i = 0; i < s.x.length(); i++) {
             double px = dataToX(config, s.x.get(i), xMin, xMax);
             double py = dataToY(config, s.y.get(i), yMin, yMax);
             double r = sizes != null && i < sizes.length()
                 ? Math.max(4, (sizes.get(i) / maxSize) * 30) : 8;
-            sb.append("  <circle cx=\"").append((int)px).append("\" cy=\"").append((int)py)
-              .append("\" r=\"").append((int)r).append("\"/>\n");
+            svg.circle(px, py, r).done();
         }
-        sb.append("</g>\n");
+        svg.gEnd();
     }
 
-    private void drawArea(StringBuilder sb, SeriesData s, ChartConfig config,
+    private void drawArea(SeriesData s, ChartConfig config,
                            double xMin, double xMax, double yMin, double yMax,
                            PlotAxisScale yScale, String color) {
         List<Integer> ord = sortedByX(s);
@@ -257,32 +253,32 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
         int first = ord.get(0);
         path.append("L").append(String.format("%.1f %.1f", dataToX(config, s.x.get(last), xMin, xMax), baselineY));
         path.append("L").append(String.format("%.1f %.1f", dataToX(config, s.x.get(first), xMin, xMax), baselineY)).append(" Z");
-        sb.append("<path d=\"").append(path).append("\" fill=\"").append(color).append("\" opacity=\"0.35\"/>\n");
-        sb.append("<path d=\"").append(path).append("\" fill=\"none\" stroke=\"").append(color).append("\" stroke-width=\"2\"/>\n");
+        svg.path(path.toString()).fill(color).opacity(0.35).done();
+        svg.path(path.toString()).fill("none").stroke(color).strokeWidth(2).done();
     }
 
-    private void drawStep(StringBuilder sb, SeriesData s, ChartConfig config,
+    private void drawStep(SeriesData s, ChartConfig config,
                            double xMin, double xMax, double yMin, double yMax,
                            PlotAxisScale yScale, String color) {
         List<Integer> ord = sortedByX(s);
-        sb.append("<g stroke=\"").append(color).append("\" stroke-width=\"2\" fill=\"none\" stroke-linecap=\"round\">\n");
+        svg.g().stroke(color).strokeWidth(2).fill("none").strokeLinecap("round").open();
         for (int k = 0; k < ord.size(); k++) {
             int i = ord.get(k);
             double px = dataToX(config, s.x.get(i), xMin, xMax);
             double py = dataToY(config, s.y.get(i), yMin, yMax);
             if (k == 0) {
-                sb.append("  <path d=\"M").append(String.format("%.1f %.1f", px, py)).append("\"/>\n");
+                svg.path(String.format("M%.1f %.1f", px, py)).done();
             } else {
                 int ip = ord.get(k - 1);
                 double pxPrev = dataToX(config, s.x.get(ip), xMin, xMax);
                 double pyPrev = dataToY(config, s.y.get(ip), yMin, yMax);
-                sb.append("  <path d=\"M").append(String.format("%.1f %.1fH%.1fV%.1f", pxPrev, pyPrev, px, py)).append("\"/>\n");
+                svg.path(String.format("M%.1f %.1fH%.1fV%.1f", pxPrev, pyPrev, px, py)).done();
             }
         }
-        sb.append("</g>\n");
+        svg.gEnd();
     }
 
-    private void drawErrorBars(StringBuilder sb, SeriesData s, ChartConfig config,
+    private void drawErrorBars(SeriesData s, ChartConfig config,
                                 double xMin, double xMax, double yMin, double yMax,
                                 PlotAxisScale yScale, String color) {
         IVector<Double> err = errorVector(s);
@@ -292,14 +288,11 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
             double px = dataToX(config, s.x.get(i), xMin, xMax);
             double pyTop = dataToY(config, s.y.get(i) + err.get(i), yMin, yMax);
             double pyBot = dataToY(config, s.y.get(i) - err.get(i), yMin, yMax);
-            sb.append("<g stroke=\"").append(color).append("\" stroke-width=\"1.25\">\n");
-            sb.append("  <line x1=\"").append((int)px).append("\" y1=\"").append((int)pyTop)
-              .append("\" x2=\"").append((int)px).append("\" y2=\"").append((int)pyBot).append("\"/>\n");
-            sb.append("  <line x1=\"").append((int)(px-cap)).append("\" y1=\"").append((int)pyTop)
-              .append("\" x2=\"").append((int)(px+cap)).append("\" y2=\"").append((int)pyTop).append("\"/>\n");
-            sb.append("  <line x1=\"").append((int)(px-cap)).append("\" y1=\"").append((int)pyBot)
-              .append("\" x2=\"").append((int)(px+cap)).append("\" y2=\"").append((int)pyBot).append("\"/>\n");
-            sb.append("</g>\n");
+            svg.g().stroke(color).strokeWidth(1.25).open();
+            svg.line(px, pyTop, px, pyBot).done();
+            svg.line(px - cap, pyTop, px + cap, pyTop).done();
+            svg.line(px - cap, pyBot, px + cap, pyBot).done();
+            svg.gEnd();
         }
     }
 
@@ -323,7 +316,7 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
         return o instanceof IVector ? (IVector<Double>) o : null;
     }
 
-    private void drawCiBand(StringBuilder sb, SeriesData s, ChartConfig config,
+    private void drawCiBand(SeriesData s, ChartConfig config,
                              double xMin, double xMax, double yMin, double yMax,
                              PlotAxisScale yScale, String color) {
         IVector<Double> lo = ciLow(s), hi = ciHigh(s);
@@ -343,6 +336,6 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
             path.append("L").append(String.format("%.1f %.1f", px, pyLo));
         }
         path.append(" Z");
-        sb.append("<path d=\"").append(path).append("\" fill=\"").append(color).append("\" opacity=\"0.22\"/>\n");
+        svg.path(path.toString()).fill(color).opacity(0.22).done();
     }
 }

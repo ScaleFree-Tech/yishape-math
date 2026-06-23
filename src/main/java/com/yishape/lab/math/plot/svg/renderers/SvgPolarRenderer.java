@@ -87,27 +87,22 @@ public class SvgPolarRenderer extends AbstractSvgChartRenderer {
 
         double[] ang = sampleAngles(series);
 
-        // 同心圆 + 径向刻度（沿右侧水平方向标注）
+        // Concentric rings + radial scale labels
         int rings = 5;
         for (int level = 1; level <= rings; level++) {
             double r = maxR * level / rings;
-            sb.append("<circle cx=\"").append((int) cx).append("\" cy=\"").append((int) cy)
-              .append("\" r=\"").append((int) r).append("\" fill=\"none\" stroke=\"")
-              .append(gridColor).append("\" stroke-width=\"0.8\"/>\n");
+            svg.circle(cx, cy, r).fill("none").stroke(gridColor).strokeWidth(0.8).done();
             double rv = maxValue * level / rings;
-            sb.append("<text x=\"").append((int) (cx + r + 4)).append("\" y=\"").append((int) (cy + 4))
-              .append("\" class=\"tick-label\" font-size=\"9\" fill=\"").append(textColor)
-              .append("\">").append(formatTickLabel(rv)).append("</text>\n");
+            svg.text(cx + r + 4, cy + 4, formatTickLabel(rv))
+               .cssClass("tick-label").fontSize(9).fill(textColor).done();
         }
 
-        // 射线 + 角度刻度（外圈）
+        // Radial rays + angle labels (outer ring)
         for (int i = 0; i < n; i++) {
             double a = ang[i];
             double ex = cx + Math.cos(a) * maxR;
             double ey = cy + Math.sin(a) * maxR;
-            sb.append("<line x1=\"").append((int) cx).append("\" y1=\"").append((int) cy)
-              .append("\" x2=\"").append((int) ex).append("\" y2=\"").append((int) ey)
-              .append("\" stroke=\"").append(gridColor).append("\" stroke-width=\"0.8\"/>\n");
+            svg.line(cx, cy, ex, ey).stroke(gridColor).strokeWidth(0.8).done();
             double lx = cx + Math.cos(a) * (maxR + 12);
             double ly = cy + Math.sin(a) * (maxR + 12);
             String lab;
@@ -117,9 +112,8 @@ public class SvgPolarRenderer extends AbstractSvgChartRenderer {
             } else {
                 lab = String.valueOf(i);
             }
-            sb.append("<text x=\"").append((int) lx).append("\" y=\"").append((int) ly)
-              .append("\" text-anchor=\"middle\" class=\"tick-label\" font-size=\"8\" fill=\"")
-              .append(textColor).append("\" dy=\".3em\">").append(escXml(lab)).append("</text>\n");
+            svg.text(lx, ly, lab).textAnchor("middle").cssClass("tick-label")
+               .fontSize(8).fill(textColor).dy(".3em").done();
         }
 
         String color = colorPalette[0];
@@ -137,27 +131,25 @@ public class SvgPolarRenderer extends AbstractSvgChartRenderer {
                         cx + Math.cos(t) * r, cy + Math.sin(t) * r));
                 }
                 d.append(" Z");
-                sb.append("<path d=\"").append(d).append("\" fill=\"").append(color)
-                  .append("\" opacity=\"0.75\" stroke=\"").append(axisColor)
-                  .append("\" stroke-width=\"0.6\"/>\n");
+                svg.path(d.toString()).fill(color).opacity(0.75)
+                   .stroke(axisColor).strokeWidth(0.6).done();
             }
         } else if ("line".equals(polarType)) {
-            sb.append("<polyline points=\"");
+            StringBuilder pts = new StringBuilder();
             for (int i = 0; i < n; i++) {
                 double r = (series.y.get(i) / maxValue) * maxR;
                 double px = cx + Math.cos(ang[i]) * r;
                 double py = cy + Math.sin(ang[i]) * r;
-                if (i > 0) sb.append(" ");
-                sb.append(String.format("%.1f,%.1f", px, py));
+                if (i > 0) pts.append(" ");
+                pts.append(String.format("%.1f,%.1f", px, py));
             }
-            sb.append("\" fill=\"none\" stroke=\"").append(color).append("\" stroke-width=\"2\"/>\n");
+            svg.polyline(pts.toString()).fill("none").stroke(color).strokeWidth(2).done();
         } else {
             for (int i = 0; i < n; i++) {
                 double r = (series.y.get(i) / maxValue) * maxR;
                 double px = cx + Math.cos(ang[i]) * r;
                 double py = cy + Math.sin(ang[i]) * r;
-                sb.append("<circle cx=\"").append((int) px).append("\" cy=\"").append((int) py)
-                  .append("\" r=\"4\" fill=\"").append(color).append("\"/>\n");
+                svg.circle(px, py, 4).fill(color).done();
             }
         }
     }

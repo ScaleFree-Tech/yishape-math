@@ -25,8 +25,8 @@ public class SvgGraphRenderer extends AbstractSvgChartRenderer {
             ? (List<Map<String, Object>>) series.extraData.get("links") : null;
 
         if (nodes == null || links == null || nodes.isEmpty()) {
-            sb.append("<text x=\"50%\" y=\"50%\" text-anchor=\"middle\" fill=\"#9ca3af\" font-size=\"13\">")
-              .append(Messages.get("plot.renderer.graph.data_format")).append("</text>\n");
+            svg.text(50, 50, Messages.get("plot.renderer.graph.data_format"))
+               .textAnchor("middle").fill("#9ca3af").fontSize(13).done();
             return;
         }
 
@@ -80,29 +80,23 @@ public class SvgGraphRenderer extends AbstractSvgChartRenderer {
             }
         }
 
-        // 绘制链接
+        // Draw links
         for (Map<String, Object> link : links) {
             int s = toIndex(link.get("source"));
             int t2 = toIndex(link.get("target"));
             if (s < 0 || s >= n || t2 < 0 || t2 >= n || s == t2) continue;
             String color = colorPalette[Math.abs(s) % colorPalette.length];
-            sb.append("<line x1=\"").append((int)px[s]).append("\" y1=\"")
-              .append((int)py[s]).append("\" x2=\"").append((int)px[t2])
-              .append("\" y2=\"").append((int)py[t2])
-              .append("\" stroke=\"").append(color).append("\" stroke-width=\"1.5\" opacity=\"0.5\"/>\n");
+            svg.line(px[s], py[s], px[t2], py[t2])
+               .stroke(color).strokeWidth(1.5).opacity(0.5).done();
         }
 
-        // 绘制节点
+        // Draw nodes
         for (int i = 0; i < n; i++) {
             String name = nodes.get(i).getOrDefault("name", "Node " + i).toString();
             String color = colorPalette[i % colorPalette.length];
             double nodeR = 12;
-            sb.append("<circle cx=\"").append((int)px[i]).append("\" cy=\"").append((int)py[i])
-              .append("\" r=\"").append((int)nodeR).append("\" fill=\"").append(color)
-              .append("\" stroke=\"white\" stroke-width=\"2\"/>\n");
-            sb.append("<text x=\"").append((int)(px[i] + nodeR + 4)).append("\" y=\"")
-              .append((int)(py[i] + 4)).append("\" class=\"tick-label\">")
-              .append(escXml(name)).append("</text>\n");
+            svg.circle(px[i], py[i], nodeR).fill(color).stroke("white").strokeWidth(2).done();
+            svg.text(px[i] + nodeR + 4, py[i] + 4, name).cssClass("tick-label").done();
         }
     }
 

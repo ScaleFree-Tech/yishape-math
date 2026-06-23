@@ -141,6 +141,9 @@ public final class RereSvgBuilder {
      * places with trailing zeros stripped.
      */
     static String num(double v) {
+        if (!Double.isFinite(v)) {
+            return "0"; // NaN/Infinity → 0, matching (int) cast behavior
+        }
         if (Math.abs(v - Math.round(v)) < 0.0005) {
             return String.valueOf(Math.round(v));
         }
@@ -330,7 +333,7 @@ public final class RereSvgBuilder {
      */
     public final class PathBuilder {
         private final String d;
-        private String stroke, fill, strokeLinecap, strokeLinejoin;
+        private String stroke, fill, strokeLinecap, strokeLinejoin, strokeDasharray;
         private double strokeWidth = Double.NaN, fillOpacity = Double.NaN, opacity = Double.NaN;
 
         PathBuilder(String d) {
@@ -344,6 +347,7 @@ public final class RereSvgBuilder {
         public PathBuilder opacity(double v)          { this.opacity = v; return this; }
         public PathBuilder strokeLinecap(String v)    { this.strokeLinecap = v; return this; }
         public PathBuilder strokeLinejoin(String v)   { this.strokeLinejoin = v; return this; }
+        public PathBuilder strokeDasharray(String v) { this.strokeDasharray = v; return this; }
 
         public RereSvgBuilder done() {
             indent();
@@ -355,6 +359,7 @@ public final class RereSvgBuilder {
             if (!Double.isNaN(opacity)) sb.append("\" opacity=\"").append(num(opacity));
             if (strokeLinecap != null) sb.append("\" stroke-linecap=\"").append(esc(strokeLinecap));
             if (strokeLinejoin != null) sb.append("\" stroke-linejoin=\"").append(esc(strokeLinejoin));
+            if (strokeDasharray != null) sb.append("\" stroke-dasharray=\"").append(esc(strokeDasharray));
             sb.append("\"/>\n");
             return RereSvgBuilder.this;
         }

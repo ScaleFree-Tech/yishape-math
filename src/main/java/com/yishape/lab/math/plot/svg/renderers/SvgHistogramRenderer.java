@@ -65,22 +65,20 @@ public class SvgHistogramRenderer extends AbstractSvgChartRenderer {
         double barWidth = chartWidth / bins * 0.95;
 
         // ── 坐标轴（X 与 JavaFX 直方图一致：数据 min..max；Y 为频数）────────
-        drawAxes(sb, config, min, max, 0, maxCount * 1.05, config.xlabel, config.ylabel);
+        drawAxes(config, min, max, 0, maxCount * 1.05, config.xlabel, config.ylabel);
 
         // ── 颜色 ───────────────────────────────────────────
         String primary = colorPalette != null && colorPalette.length > 0 ? colorPalette[0] : "#5470c6";
 
-        // ── 柱状图 ──────────────────────────────────────────
-        sb.append("<g fill=\"").append(primary).append("\" stroke=\"")
-          .append(textColor).append("\" stroke-width=\"0.8\">\n");
+        // Bars
+        svg.g().fill(primary).stroke(textColor).strokeWidth(0.8).open();
         for (int i = 0; i < bins; i++) {
             double barHeight = (counts[i] / maxCount) * chartHeight * 0.9;
             double x = cLeft + i * (chartWidth / bins);
             double y = cBottom - barHeight;
-            sb.append("  <rect x=\"").append((int) x).append("\" y=\"").append((int) y)
-              .append("\" width=\"").append((int) barWidth).append("\" height=\"").append((int) barHeight).append("\"/>\n");
+            svg.rect(x, y, barWidth, barHeight).done();
         }
-        sb.append("</g>\n");
+        svg.gEnd();
 
         // ── KDE拟合曲线 ─────────────────────────────────────
         Boolean fittingLine = null;
@@ -91,11 +89,11 @@ public class SvgHistogramRenderer extends AbstractSvgChartRenderer {
             }
         }
         if (fittingLine != null && fittingLine) {
-            drawKdeCurve(sb, yData, min, max, config, chartHeight, maxCount);
+            drawKdeCurve(yData, min, max, config, chartHeight, maxCount);
         }
     }
 
-    private void drawKdeCurve(StringBuilder sb, IVector<Double> data,
+    private void drawKdeCurve(IVector<Double> data,
                               double min, double max,
                               ChartConfig config, double chartHeight, double maxCount) {
         int numPoints = 200;
@@ -124,32 +122,30 @@ public class SvgHistogramRenderer extends AbstractSvgChartRenderer {
         double scaleFactor = maxKde > 0 ? targetHeight / maxKde : 0;
         double chartWidth = config.width - config.paddingLeft - config.paddingRight;
 
-        // 面积填充
+        // Area fill
         String accent = colorPalette != null && colorPalette.length > 1
             ? colorPalette[1] : "#dd8452";
-        sb.append("<polygon fill=\"").append(accent).append("\" opacity=\"0.24\" points=\"");
+        StringBuilder polyPts = new StringBuilder();
+        polyPts.append(String.format(Locale.US, "%.1f,%.1f", config.paddingLeft + 0.0, baselineY));
         for (int i = 0; i < numPoints; i++) {
             double x = min + (max - min) * i / (numPoints - 1);
             double px = config.paddingLeft + (x - min) / (max - min) * chartWidth;
             double py = baselineY - kdeValues[i] * scaleFactor;
-            if (i == 0) sb.append(String.format(Locale.US, "%.1f,%.1f", px, baselineY));
-            sb.append(String.format(Locale.US, " %.1f,%.1f", px, py));
+            polyPts.append(String.format(Locale.US, " %.1f,%.1f", px, py));
         }
-        sb.append(String.format(Locale.US, " %.1f,%.1f",
-            config.paddingLeft + chartWidth, baselineY));
-        sb.append("\"/>\n");
+        polyPts.append(String.format(Locale.US, " %.1f,%.1f", config.paddingLeft + chartWidth, baselineY));
+        svg.polygon(polyPts.toString()).fill(accent).opacity(0.24).done();
 
-        // 描边线
-        sb.append("<polyline fill=\"none\" stroke=\"").append(accent)
-          .append("\" stroke-width=\"2.2\" points=\"");
+        // Contour line
+        StringBuilder linePts = new StringBuilder();
         for (int i = 0; i < numPoints; i++) {
             double x = min + (max - min) * i / (numPoints - 1);
             double px = config.paddingLeft + (x - min) / (max - min) * chartWidth;
             double py = baselineY - kdeValues[i] * scaleFactor;
-            if (i > 0) sb.append(" ");
-            sb.append(String.format(Locale.US, "%.1f,%.1f", px, py));
+            if (i > 0) linePts.append(" ");
+            linePts.append(String.format(Locale.US, "%.1f,%.1f", px, py));
         }
-        sb.append("\"/>\n");
+        svg.polyline(linePts.toString()).fill("none").stroke(accent).strokeWidth(2.2).done();
     }
 
     private double calculateStd(IVector<Double> data) {
