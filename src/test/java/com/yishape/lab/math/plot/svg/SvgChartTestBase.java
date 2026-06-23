@@ -1,4 +1,4 @@
-package com.yishape.lab.math.plot.javafx.base;
+package com.yishape.lab.math.plot.svg;
 
 import com.yishape.lab.math.plot.svg.SvgPlot;
 import org.junit.jupiter.api.*;

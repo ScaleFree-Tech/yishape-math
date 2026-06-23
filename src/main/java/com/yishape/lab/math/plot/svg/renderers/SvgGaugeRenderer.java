@@ -1,8 +1,8 @@
 package com.yishape.lab.math.plot.svg.renderers;
 
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.ChartConfig;
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.SeriesData;
-import com.yishape.lab.math.plot.javafx.JavaFxThemeManager;
+import com.yishape.lab.math.plot.ChartConfig;
+import com.yishape.lab.math.plot.SeriesData;
+import com.yishape.lab.math.plot.ThemeManager;
 
 /**
  * 仪表盘SVG渲染器。
@@ -11,7 +11,7 @@ public class SvgGaugeRenderer extends AbstractSvgChartRenderer {
 
     @Override
     protected void renderSvgContent(StringBuilder sb, SeriesData series,
-                                   ChartConfig config, JavaFxThemeManager themeManager) {
+                                   ChartConfig config, ThemeManager themeManager) {
         double value = 0.0, min = 0.0, max = 100.0;
         if (series.extraData != null) {
             value = ((Number) series.extraData.getOrDefault("value", 0.0)).doubleValue();

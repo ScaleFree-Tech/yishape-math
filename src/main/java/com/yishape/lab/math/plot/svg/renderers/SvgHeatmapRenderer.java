@@ -1,9 +1,10 @@
 package com.yishape.lab.math.plot.svg.renderers;
 
 import com.yishape.lab.math.linalg.IMatrix;
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.ChartConfig;
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.SeriesData;
-import com.yishape.lab.math.plot.javafx.JavaFxThemeManager;
+import com.yishape.lab.math.plot.ChartConfig;
+import com.yishape.lab.math.plot.SeriesData;
+import com.yishape.lab.math.plot.ThemeManager;
+import com.yishape.lab.util.Messages;
 
 import java.util.List;
 
@@ -18,16 +19,16 @@ public class SvgHeatmapRenderer extends AbstractSvgChartRenderer {
 
     @Override
     protected void renderSvgContent(StringBuilder sb, SeriesData series,
-                                   ChartConfig config, JavaFxThemeManager themeManager) {
+                                   ChartConfig config, ThemeManager themeManager) {
         if (series.extraData == null) {
             sb.append("<text x=\"50%\" y=\"50%\" text-anchor=\"middle\" fill=\"#9ca3af\" font-size=\"13\">")
-              .append("热力图需要 extraData").append("</text>\n");
+              .append(Messages.get("plot.renderer.heatmap.missing_extradata")).append("</text>\n");
             return;
         }
         Object matrixObj = series.extraData.get("matrixData");
         if (!(matrixObj instanceof IMatrix)) {
             sb.append("<text x=\"50%\" y=\"50%\" text-anchor=\"middle\" fill=\"#9ca3af\" font-size=\"13\">")
-              .append("热力图需要 extraData.matrixData (IMatrix)").append("</text>\n");
+              .append(Messages.get("plot.renderer.heatmap.missing_matrixdata")).append("</text>\n");
             return;
         }
         IMatrix<Double> matrix = (IMatrix<Double>) matrixObj;

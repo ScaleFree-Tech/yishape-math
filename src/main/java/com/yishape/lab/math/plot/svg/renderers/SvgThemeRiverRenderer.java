@@ -1,11 +1,13 @@
 package com.yishape.lab.math.plot.svg.renderers;
 
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.ChartConfig;
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.SeriesData;
-import com.yishape.lab.math.plot.javafx.JavaFxThemeManager;
+import com.yishape.lab.math.plot.ChartConfig;
+import com.yishape.lab.math.plot.SeriesData;
+import com.yishape.lab.math.plot.ThemeManager;
 
 import java.util.List;
 import java.util.Map;
+
+import com.yishape.lab.util.Messages;
 
 /**
  * 主题河流图SVG渲染器（堆叠面积图的时间演变）。
@@ -14,13 +16,13 @@ public class SvgThemeRiverRenderer extends AbstractSvgChartRenderer {
 
     @Override
     protected void renderSvgContent(StringBuilder sb, SeriesData series,
-                                   ChartConfig config, JavaFxThemeManager themeManager) {
+                                   ChartConfig config, ThemeManager themeManager) {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> data = series.extraData != null
             ? (List<Map<String, Object>>) series.extraData.get("riverData") : null;
         if (data == null || data.isEmpty()) {
             sb.append("<text x=\"50%\" y=\"50%\" text-anchor=\"middle\" fill=\"#9ca3af\" font-size=\"13\">")
-              .append("主题河流图需要 extraData.riverData").append("</text>\n");
+              .append(Messages.get("plot.renderer.themeriver.missing_data")).append("</text>\n");
             return;
         }
 
@@ -45,7 +47,7 @@ public class SvgThemeRiverRenderer extends AbstractSvgChartRenderer {
 
         if (n < 2 || tCount < 1) {
             sb.append("<text x=\"50%\" y=\"50%\" text-anchor=\"middle\" fill=\"#9ca3af\" font-size=\"13\">")
-              .append("数据不足").append("</text>\n");
+              .append(Messages.get("plot.renderer.themeriver.insufficient_data")).append("</text>\n");
             return;
         }
 

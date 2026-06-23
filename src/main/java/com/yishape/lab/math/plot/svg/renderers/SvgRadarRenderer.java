@@ -1,8 +1,8 @@
 package com.yishape.lab.math.plot.svg.renderers;
 
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.ChartConfig;
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.SeriesData;
-import com.yishape.lab.math.plot.javafx.JavaFxThemeManager;
+import com.yishape.lab.math.plot.ChartConfig;
+import com.yishape.lab.math.plot.SeriesData;
+import com.yishape.lab.math.plot.ThemeManager;
 
 /**
  * 雷达图SVG渲染器（网格 + 轴标签 + 多序列数据）。
@@ -11,7 +11,7 @@ public class SvgRadarRenderer extends AbstractSvgChartRenderer {
 
     @Override
     protected void renderSvgContent(StringBuilder sb, SeriesData series,
-                                   ChartConfig config, JavaFxThemeManager themeManager) {
+                                   ChartConfig config, ThemeManager themeManager) {
         if (series.y == null) return;
         int n = series.y.length();
         if (n < 3) n = 3;

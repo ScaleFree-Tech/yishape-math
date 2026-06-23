@@ -1,6 +1,5 @@
 package com.yishape.lab.math.plot;
 
-import com.yishape.lab.math.plot.echarts.EchartsThemeManager;
 import java.util.List;
 import java.util.Map;
 import com.yishape.lab.math.linalg.IMatrix;
@@ -719,15 +718,6 @@ public interface IPlot extends Serializable {
     IPlot applyTheme(String themeName);
 
     /**
-     * Registers a custom ECharts-side theme object under {@code themeName}.
-     *
-     * @param themeName key for later {@link #applyTheme(String)}
-     * @param theme custom theme definition
-     * @return this instance for chaining
-     */
-    IPlot registerTheme(String themeName, EchartsThemeManager.CustomTheme theme);
-
-    /**
      * Creates and registers a two-color gradient theme.
      *
      * @param themeName registration key
@@ -1056,7 +1046,7 @@ public interface IPlot extends Serializable {
      * 绘制热力图
      *
      * @param data 2D data matrix 二维数据矩阵
-     * @return IPlot instance 当前绘图实例（JavaFX 与 ECharts 实现均返回可链式调用的 this）
+     * @return IPlot instance for chaining 当前绘图实例，支持链式调用
      */
     IPlot heatmap(IMatrix data);
 

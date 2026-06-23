@@ -2,9 +2,9 @@ package com.yishape.lab.math.plot.svg.renderers;
 
 import com.yishape.lab.math.linalg.IVector;
 import com.yishape.lab.math.plot.PlotAxisScale;
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.ChartConfig;
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.SeriesData;
-import com.yishape.lab.math.plot.javafx.JavaFxThemeManager;
+import com.yishape.lab.math.plot.ChartConfig;
+import com.yishape.lab.math.plot.SeriesData;
+import com.yishape.lab.math.plot.ThemeManager;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -18,7 +18,7 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
 
     @Override
     protected void renderSvgContent(StringBuilder sb, SeriesData series,
-                                   ChartConfig config, JavaFxThemeManager themeManager) {
+                                   ChartConfig config, ThemeManager themeManager) {
         // 多序列委托给 renderMultiSeries，最终 dispatch 到各子方法
         List<SeriesData> allSeries = new ArrayList<>();
         allSeries.add(series);
@@ -30,7 +30,7 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
         if (seriesList.isEmpty()) return "";
         StringBuilder sb = new StringBuilder();
         buildHeader(sb, config);
-        themeManager = new JavaFxThemeManager(theme);
+        themeManager = new ThemeManager(theme);
         applyTheme(themeManager);
         renderBackground(sb, config);
         renderTitle(sb, config);
@@ -41,7 +41,7 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
 
     /** 完整渲染（支持多序列叠加） */
     public void renderMultiSeries(StringBuilder sb, List<SeriesData> dataList,
-                                  ChartConfig config, JavaFxThemeManager themeManager) {
+                                  ChartConfig config, ThemeManager themeManager) {
         if (dataList.isEmpty()) return;
         String[] palette = themeManager.getColorPalette();
 

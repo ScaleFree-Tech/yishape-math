@@ -5,5 +5,5 @@ package com.yishape.lab.math.plot;
  * @author lteb2
  */
 public enum PlotProvider {
-    JavaFx, Echarts, Svg
+    Svg
 }

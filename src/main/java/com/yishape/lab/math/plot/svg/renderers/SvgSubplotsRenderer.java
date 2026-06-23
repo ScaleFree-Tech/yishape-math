@@ -2,11 +2,13 @@ package com.yishape.lab.math.plot.svg.renderers;
 
 import com.yishape.lab.math.linalg.IVector;
 import com.yishape.lab.math.plot.PlotStyle;
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.ChartConfig;
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.SeriesData;
-import com.yishape.lab.math.plot.javafx.JavaFxThemeManager;
+import com.yishape.lab.math.plot.ChartConfig;
+import com.yishape.lab.math.plot.SeriesData;
+import com.yishape.lab.math.plot.ThemeManager;
 
 import java.util.List;
+
+import com.yishape.lab.util.Messages;
 
 /**
  * 子图网格 SVG：普通笛卡尔格子、pairplot（p×p 与 JavaFx facet 同构）、jointplot（委托 {@link SvgJointplotRenderer}）。
@@ -20,7 +22,7 @@ public class SvgSubplotsRenderer extends AbstractSvgChartRenderer {
 
     @Override
     protected void renderSvgContent(StringBuilder sb, SeriesData series,
-                                   ChartConfig config, JavaFxThemeManager themeManager) {
+                                   ChartConfig config, ThemeManager themeManager) {
         String facetLayout = series.extraData != null
             ? (String) series.extraData.get("facetLayout") : null;
         if ("jointplot".equals(facetLayout)) {
@@ -35,7 +37,7 @@ public class SvgSubplotsRenderer extends AbstractSvgChartRenderer {
     }
 
     private void renderJointplotDelegate(StringBuilder sb, SeriesData series, ChartConfig config,
-                                        JavaFxThemeManager themeManager) {
+                                        ThemeManager themeManager) {
         SeriesData syn = new SeriesData("_joint", null, null, new PlotStyle(), "jointplot");
         syn.extraData.put("xData", series.extraData.get("xData"));
         syn.extraData.put("yData", series.extraData.get("yData"));
@@ -47,7 +49,7 @@ public class SvgSubplotsRenderer extends AbstractSvgChartRenderer {
 
     @SuppressWarnings("unchecked")
     private void renderPairplotFacetGrid(StringBuilder sb, SeriesData series, ChartConfig config,
-                                         JavaFxThemeManager themeManager) {
+                                         ThemeManager themeManager) {
         List<SeriesData> subplotSeries = series.extraData != null
             ? (List<SeriesData>) series.extraData.get("subplotSeries") : null;
         List<String> columnNames = series.extraData != null
@@ -60,7 +62,7 @@ public class SvgSubplotsRenderer extends AbstractSvgChartRenderer {
         if (cols <= 0) cols = 1;
         if (subplotSeries == null || subplotSeries.isEmpty()) {
             sb.append("<text x=\"50%\" y=\"50%\" text-anchor=\"middle\" fill=\"#9ca3af\" font-size=\"13\">")
-              .append("pairplot: 无格子数据").append("</text>\n");
+              .append(Messages.get("plot.renderer.pairplot.no_grid_data")).append("</text>\n");
             return;
         }
 
@@ -308,7 +310,7 @@ public class SvgSubplotsRenderer extends AbstractSvgChartRenderer {
 
     @SuppressWarnings("unchecked")
     private void renderCartesianFacetGrid(StringBuilder sb, SeriesData series, ChartConfig config,
-                                          JavaFxThemeManager themeManager) {
+                                          ThemeManager themeManager) {
         List<SeriesData> subplotSeries = series.extraData != null
             ? (List<SeriesData>) series.extraData.get("subplotSeries") : null;
         int[] grid = series.extraData != null

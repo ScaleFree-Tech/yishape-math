@@ -1,10 +1,12 @@
 package com.yishape.lab.math.plot.svg.renderers;
 
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.ChartConfig;
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.SeriesData;
-import com.yishape.lab.math.plot.javafx.JavaFxThemeManager;
+import com.yishape.lab.math.plot.ChartConfig;
+import com.yishape.lab.math.plot.SeriesData;
+import com.yishape.lab.math.plot.ThemeManager;
 
 import java.util.List;
+
+import com.yishape.lab.util.Messages;
 
 /**
  * 饼图SVG渲染器（SVG扇形路径 + 图例）。
@@ -13,7 +15,7 @@ public class SvgPieRenderer extends AbstractSvgChartRenderer {
 
     @Override
     protected void renderSvgContent(StringBuilder sb, SeriesData series,
-                                   ChartConfig config, JavaFxThemeManager themeManager) {
+                                   ChartConfig config, ThemeManager themeManager) {
         if (series.y == null) return;
 
         int n = series.y.length();
@@ -71,7 +73,7 @@ public class SvgPieRenderer extends AbstractSvgChartRenderer {
         double legendY = cy - n * 12;
         for (int i = 0; i < n; i++) {
             String label = series.labels != null && i < series.labels.size()
-                ? series.labels.get(i) : "Item " + (i + 1);
+                ? series.labels.get(i) : Messages.get("plot.renderer.pie.default_label") + " " + (i + 1);
             String color = colorPalette[i % colorPalette.length];
             sb.append("<rect x=\"").append((int)legendX).append("\" y=\"")
               .append((int)(legendY + i * 25)).append("\" width=\"15\" height=\"15\" fill=\"")

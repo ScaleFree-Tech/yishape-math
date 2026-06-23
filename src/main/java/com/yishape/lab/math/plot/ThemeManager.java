@@ -1,10 +1,4 @@
-package com.yishape.lab.math.plot.javafx;
-
-import com.yishape.lab.math.plot.ColorPalette;
-import com.yishape.lab.math.plot.PlotStyle;
-import javafx.scene.paint.Color;
-import javafx.scene.text.Font;
-import javafx.scene.text.FontWeight;
+package com.yishape.lab.math.plot;
 
 import java.io.Serializable;
 import java.util.ArrayList;
@@ -13,16 +7,18 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * JavaFX图表主题管理器
- * 提供多种主题和调色板，支持自定义主题
- * 
+ * Platform-neutral chart theme manager providing color palettes and theme configuration.
+ * Extracted from {@code JavaFxThemeManager} to serve as shared infrastructure
+ * for all plotting backends. JavaFX-specific color/font methods have been removed;
+ * theme values are accessed as strings via the configuration map.
+ *
  * @author lteb2
  */
-public class JavaFxThemeManager implements Serializable {
-    
+public class ThemeManager implements Serializable {
+
     private static final long serialVersionUID = 1L;
-    
-    // ========== 内置主题常量 ==========
+
+    // ========== Built-in theme constants ==========
     public static final String THEME_DEFAULT = "default";
     public static final String THEME_LIGHT = "light";
     public static final String THEME_DARK = "dark";
@@ -34,25 +30,25 @@ public class JavaFxThemeManager implements Serializable {
     public static final String THEME_FUTURISTIC = "futuristic";
     public static final String THEME_SEABORN = "seaborn";
     public static final String THEME_COLORBLIND = "colorblind";
-    
-    // ========== 主题注册表 ==========
+
+    // ========== Theme registry ==========
     private static final Map<String, Theme> CUSTOM_THEMES = new HashMap<>();
-    
-    // ========== 主题配置 ==========
+
+    // ========== Instance state ==========
     private String currentTheme = THEME_DEFAULT;
     private Map<String, Object> themeConfig;
-    
-    public JavaFxThemeManager() {
+
+    public ThemeManager() {
         this.themeConfig = getBuiltinTheme(THEME_DEFAULT);
     }
-    
-    public JavaFxThemeManager(String theme) {
+
+    public ThemeManager(String theme) {
         setTheme(theme);
     }
-    
+
     /**
-     * 设置当前主题
-     * @param themeName 主题名称
+     * Set the current theme by name.
+     * @param themeName theme name
      */
     public void setTheme(String themeName) {
         this.currentTheme = themeName;
@@ -62,37 +58,23 @@ public class JavaFxThemeManager implements Serializable {
             this.themeConfig = getBuiltinTheme(themeName);
         }
     }
-    
+
     /**
-     * 获取当前主题名称
-     * @return 主题名称
+     * @return current theme name
      */
     public String getCurrentTheme() {
         return currentTheme;
     }
-    
+
     /**
-     * 获取当前主题配置
-     * @return 主题配置
+     * @return current theme configuration map
      */
     public Map<String, Object> getCurrentConfig() {
         return themeConfig;
     }
-    
+
     /**
-     * 获取背景色
-     * @return 背景色
-     */
-    public Color getBackgroundColor() {
-        if (themeConfig.containsKey("backgroundColor")) {
-            return Color.web((String) themeConfig.get("backgroundColor"));
-        }
-        return Color.WHITE;
-    }
-    
-    /**
-     * 获取调色板
-     * @return 颜色数组
+     * @return color palette as hex string array
      */
     public String[] getColorPalette() {
         if (themeConfig.containsKey("color")) {
@@ -100,88 +82,30 @@ public class JavaFxThemeManager implements Serializable {
         }
         return ColorPalette.PREMIUM_CHART_COLORS;
     }
-    
-    /**
-     * 获取文本颜色
-     * @return 文本颜色
-     */
-    public Color getTextColor() {
-        if (themeConfig.containsKey("textColor")) {
-            return Color.web((String) themeConfig.get("textColor"));
-        }
-        return Color.web("#0f172a");
-    }
 
     /**
-     * 副标题、坐标辅助文字等次要文本颜色
+     * Convenience: read a hex color string from the theme config.
+     * @param key config key (e.g. "backgroundColor", "textColor")
+     * @param defaultHex fallback hex string
+     * @return hex color string
      */
-    public Color getMutedTextColor() {
-        if (themeConfig.containsKey("mutedTextColor")) {
-            return Color.web((String) themeConfig.get("mutedTextColor"));
+    public String getColorHex(String key, String defaultHex) {
+        if (themeConfig.containsKey(key)) {
+            return (String) themeConfig.get(key);
         }
-        Color t = getTextColor();
-        return new Color(t.getRed(), t.getGreen(), t.getBlue(), Math.min(1.0, t.getOpacity() * 0.68));
+        return defaultHex;
     }
-    
+
+    // ========== Static: built-in themes ==========
+
     /**
-     * 获取标题字体
-     * @return 标题字体
-     */
-    public Font getTitleFont() {
-        String fontFamily = "Arial";
-        double fontSize = 18;
-        if (themeConfig.containsKey("titleFontFamily")) {
-            fontFamily = (String) themeConfig.get("titleFontFamily");
-        }
-        if (themeConfig.containsKey("titleFontSize")) {
-            fontSize = ((Number) themeConfig.get("titleFontSize")).doubleValue();
-        }
-        return Font.font(fontFamily, FontWeight.BOLD, fontSize);
-    }
-    
-    /**
-     * 获取标签字体
-     * @return 标签字体
-     */
-    public Font getLabelFont() {
-        String fontFamily = "Arial";
-        double fontSize = 12;
-        if (themeConfig.containsKey("labelFontFamily")) {
-            fontFamily = (String) themeConfig.get("labelFontFamily");
-        }
-        if (themeConfig.containsKey("labelFontSize")) {
-            fontSize = ((Number) themeConfig.get("labelFontSize")).doubleValue();
-        }
-        return Font.font(fontFamily, fontSize);
-    }
-    
-    /**
-     * 应用主题到样式
-     * @param style 原始样式
-     * @return 应用主题后的样式
-     */
-    public PlotStyle applyThemeToStyle(PlotStyle style) {
-        PlotStyle themedStyle = new PlotStyle(style);
-        
-        String[] colors = getColorPalette();
-        if (colors.length > 0 && themedStyle.getColor().equals(PlotStyle.defaultStyle().getColor())) {
-            themedStyle.setColor(colors[0]);
-        }
-        
-        // 应用主题特定的样式调整
-        applyThemeSpecificStyles(themedStyle, currentTheme);
-        
-        return themedStyle;
-    }
-    
-    /**
-     * 获取内置主题配置
-     * @param themeName 主题名称
-     * @return 主题配置
+     * Get built-in theme configuration.
+     * @param themeName theme name
+     * @return theme configuration map
      */
     public static Map<String, Object> getBuiltinTheme(String themeName) {
         Map<String, Object> theme = new HashMap<>();
-        
+
         switch (themeName.toLowerCase()) {
             case "dark":
                 theme.put("backgroundColor", "#0f172a");
@@ -198,7 +122,7 @@ public class JavaFxThemeManager implements Serializable {
                 theme.put("gridColor", "#1e293b");
                 theme.put("axisColor", "#475569");
                 break;
-                
+
             case "light":
                 theme.put("backgroundColor", "#ffffff");
                 theme.put("textColor", "#111827");
@@ -211,7 +135,7 @@ public class JavaFxThemeManager implements Serializable {
                 theme.put("gridColor", "#f1f5f9");
                 theme.put("axisColor", "#cbd5e1");
                 break;
-                
+
             case "academic":
                 theme.put("backgroundColor", "#fafaf9");
                 theme.put("textColor", "#1c1917");
@@ -228,7 +152,7 @@ public class JavaFxThemeManager implements Serializable {
                 theme.put("axisColor", "#a8a29e");
                 theme.put("showGrid", true);
                 break;
-                
+
             case "business":
                 theme.put("backgroundColor", "#f8fafc");
                 theme.put("textColor", "#0f172a");
@@ -244,7 +168,7 @@ public class JavaFxThemeManager implements Serializable {
                 theme.put("gridColor", "#e2e8f0");
                 theme.put("axisColor", "#94a3b8");
                 break;
-                
+
             case "minimal":
                 theme.put("backgroundColor", "#ffffff");
                 theme.put("textColor", "#1f2937");
@@ -260,7 +184,7 @@ public class JavaFxThemeManager implements Serializable {
                 theme.put("showGrid", false);
                 theme.put("axisColor", "#d1d5db");
                 break;
-                
+
             case "rainbow":
                 theme.put("backgroundColor", "#fafafa");
                 theme.put("textColor", "#262626");
@@ -276,7 +200,7 @@ public class JavaFxThemeManager implements Serializable {
                 theme.put("gridColor", "#f5f5f5");
                 theme.put("axisColor", "#d4d4d4");
                 break;
-                
+
             case "vintage":
                 theme.put("backgroundColor", "#faf8f3");
                 theme.put("textColor", "#3f372c");
@@ -292,7 +216,7 @@ public class JavaFxThemeManager implements Serializable {
                 theme.put("gridColor", "#ebe4d7");
                 theme.put("axisColor", "#c9b89a");
                 break;
-                
+
             case "futuristic":
                 theme.put("backgroundColor", "#0b1020");
                 theme.put("textColor", "#e2e8f0");
@@ -308,7 +232,7 @@ public class JavaFxThemeManager implements Serializable {
                 theme.put("gridColor", "#1e293b");
                 theme.put("axisColor", "#475569");
                 break;
-                
+
             case "seaborn":
                 theme.put("backgroundColor", "#f4f6f9");
                 theme.put("textColor", "#1e293b");
@@ -321,7 +245,7 @@ public class JavaFxThemeManager implements Serializable {
                 theme.put("gridColor", "#e2e8f0");
                 theme.put("axisColor", "#cbd5e1");
                 break;
-                
+
             case "colorblind":
                 theme.put("backgroundColor", "#ffffff");
                 theme.put("textColor", "#0a0a0a");
@@ -334,8 +258,8 @@ public class JavaFxThemeManager implements Serializable {
                 theme.put("gridColor", "#e5e5e5");
                 theme.put("axisColor", "#a3a3a3");
                 break;
-                
-            default: // default — 浅色报告风
+
+            default: // default — light report style
                 theme.put("backgroundColor", "#f8fafc");
                 theme.put("textColor", "#0f172a");
                 theme.put("mutedTextColor", "#64748b");
@@ -348,59 +272,22 @@ public class JavaFxThemeManager implements Serializable {
                 theme.put("axisColor", "#94a3b8");
                 break;
         }
-        
+
         return theme;
     }
-    
+
     /**
-     * 应用主题特定样式
-     * @param style 样式对象
-     * @param themeName 主题名称
-     */
-    private void applyThemeSpecificStyles(PlotStyle style, String themeName) {
-        switch (themeName.toLowerCase()) {
-            case THEME_ACADEMIC:
-                style.setLineWidth(1.5);
-                style.setMarkerSize(4);
-                break;
-            case THEME_BUSINESS:
-                style.setLineWidth(2.5);
-                style.setMarkerSize(6);
-                break;
-            case THEME_MINIMAL:
-                style.setLineWidth(1);
-                style.setMarkerSize(3);
-                style.setAlpha(0.9);
-                break;
-            case THEME_RAINBOW:
-                style.setLineWidth(3);
-                style.setMarkerSize(8);
-                break;
-            case THEME_VINTAGE:
-                style.setLineWidth(2);
-                style.setMarkerSize(5);
-                style.setAlpha(0.85);
-                break;
-            case THEME_FUTURISTIC:
-                style.setLineWidth(2);
-                style.setMarkerSize(6);
-                break;
-        }
-    }
-    
-    /**
-     * 注册自定义主题
-     * @param name 主题名称
-     * @param theme 主题对象
+     * Register a custom theme.
+     * @param name theme name
+     * @param theme theme object
      */
     public static void registerCustomTheme(String name, Theme theme) {
         CUSTOM_THEMES.put(name, theme);
     }
 
     /**
-     * 内置主题名（与 {@link #getBuiltinTheme(String)} 中 {@code switch} 分支一致）。
-     *
-     * @return 内置主题标识列表
+     * Built-in theme names (matching {@link #getBuiltinTheme(String)} switch branches).
+     * @return list of built-in theme identifiers
      */
     public static List<String> getBuiltinThemeNames() {
         List<String> names = new ArrayList<>();
@@ -419,64 +306,66 @@ public class JavaFxThemeManager implements Serializable {
     }
 
     /**
-     * 内置主题名以及通过 {@link #registerCustomTheme(String, Theme)} 注册的自定义主题名。
-     *
-     * @return 全部可用主题名（内置在前，注册的键紧随其后；不排除与内置重名的注册项）
+     * Built-in theme names plus any custom themes registered via
+     * {@link #registerCustomTheme(String, Theme)}.
+     * @return all available theme names (built-in first, then registered keys)
      */
     public static List<String> getRegisteredThemeNames() {
         List<String> names = new ArrayList<>(getBuiltinThemeNames());
         names.addAll(CUSTOM_THEMES.keySet());
         return names;
     }
-    
+
     /**
-     * 创建渐变主题
-     * @param name 主题名称
-     * @param startColor 起始颜色
-     * @param endColor 结束颜色
-     * @param backgroundColor 背景颜色
-     * @return 主题对象
+     * Create a gradient theme.
+     * @param name theme name
+     * @param startColor start color hex
+     * @param endColor end color hex
+     * @param backgroundColor background color hex
+     * @return theme object
      */
-    public static Theme createGradientTheme(String name, String startColor, 
-                                           String endColor, String backgroundColor) {
+    public static Theme createGradientTheme(String name, String startColor,
+                                            String endColor, String backgroundColor) {
         String[] gradientColors = ColorPalette.generateAdvancedGradient(
             startColor, endColor, 10, "linear");
-        
+
         Map<String, Object> config = new HashMap<>();
         config.put("backgroundColor", backgroundColor);
         config.put("textColor", getContrastColor(backgroundColor));
         config.put("color", gradientColors);
-        
+
         return new Theme(name, config);
     }
-    
+
     /**
-     * 获取对比色
-     * @param backgroundColor 背景颜色
-     * @return 对比色
+     * Get a contrast color (black or white) for the given background hex.
+     * @param backgroundColor background color hex
+     * @return contrast color hex
      */
     private static String getContrastColor(String backgroundColor) {
         return ColorPalette.getContrastColor(backgroundColor);
     }
-    
+
+    // ========== Theme value object ==========
+
     /**
-     * 主题类
+     * Immutable theme descriptor holding a name and configuration map.
      */
     public static class Theme implements Serializable {
         private static final long serialVersionUID = 1L;
-        
+
         private final String name;
         private final Map<String, Object> config;
-        
+
         public Theme(String name, Map<String, Object> config) {
             this.name = name;
             this.config = config;
         }
-        
+
         public String getName() {
             return name;
         }
-        
+
         public Map<String, Object> getConfig() {
             return config;
         }

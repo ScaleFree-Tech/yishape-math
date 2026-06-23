@@ -1,10 +1,12 @@
 package com.yishape.lab.math.plot.svg.renderers;
 
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.ChartConfig;
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.SeriesData;
-import com.yishape.lab.math.plot.javafx.JavaFxThemeManager;
+import com.yishape.lab.math.plot.ChartConfig;
+import com.yishape.lab.math.plot.SeriesData;
+import com.yishape.lab.math.plot.ThemeManager;
 
 import java.util.*;
+
+import com.yishape.lab.util.Messages;
 
 /**
  * 矩形树图SVG渲染器（Bruls Squarify 算法）。
@@ -13,13 +15,13 @@ public class SvgTreemapRenderer extends AbstractSvgChartRenderer {
 
     @Override
     protected void renderSvgContent(StringBuilder sb, SeriesData series,
-                                   ChartConfig config, JavaFxThemeManager themeManager) {
+                                   ChartConfig config, ThemeManager themeManager) {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> data = series.extraData != null
             ? (List<Map<String, Object>>) series.extraData.get("treeData") : null;
         if (data == null || data.isEmpty()) {
             sb.append("<text x=\"50%\" y=\"50%\" text-anchor=\"middle\" fill=\"#9ca3af\" font-size=\"13\">")
-              .append("矩形树图需要 extraData.treeData=[{name,value}]").append("</text>\n");
+              .append(Messages.get("plot.renderer.treemap.missing_treedata")).append("</text>\n");
             return;
         }
 

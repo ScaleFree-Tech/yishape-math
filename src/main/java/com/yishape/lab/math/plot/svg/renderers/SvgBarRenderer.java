@@ -1,8 +1,8 @@
 package com.yishape.lab.math.plot.svg.renderers;
 
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.ChartConfig;
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.SeriesData;
-import com.yishape.lab.math.plot.javafx.JavaFxThemeManager;
+import com.yishape.lab.math.plot.ChartConfig;
+import com.yishape.lab.math.plot.SeriesData;
+import com.yishape.lab.math.plot.ThemeManager;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -17,7 +17,7 @@ public class SvgBarRenderer extends AbstractSvgChartRenderer {
         if (dataList.isEmpty()) return "";
         StringBuilder sb = new StringBuilder();
         buildHeader(sb, config);
-        themeManager = new JavaFxThemeManager(theme);
+        themeManager = new ThemeManager(theme);
         applyTheme(themeManager);
         renderBackground(sb, config);
         renderTitle(sb, config);
@@ -27,7 +27,7 @@ public class SvgBarRenderer extends AbstractSvgChartRenderer {
     }
 
     private void renderMultiSeries(StringBuilder sb, List<SeriesData> dataList,
-                                  ChartConfig config, JavaFxThemeManager themeManager) {
+                                  ChartConfig config, ThemeManager themeManager) {
         if (dataList.isEmpty()) return;
         boolean horizontal = Boolean.TRUE.equals(dataList.get(0).extraData.get("horizontal"));
         boolean stacked = Boolean.TRUE.equals(dataList.get(0).extraData.get("stacked"));
@@ -106,7 +106,7 @@ public class SvgBarRenderer extends AbstractSvgChartRenderer {
 
     @Override
     protected void renderSvgContent(StringBuilder sb, SeriesData series,
-                                   ChartConfig config, JavaFxThemeManager themeManager) {
+                                   ChartConfig config, ThemeManager themeManager) {
         List<SeriesData> data = new ArrayList<>();
         data.add(series);
         renderMultiSeries(sb, data, config, themeManager);

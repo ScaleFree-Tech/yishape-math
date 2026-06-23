@@ -278,7 +278,11 @@ public class RereDiffSparseMatrix implements IDiffSparseMatrix {
     public IDiffTensor matmul(IDiffTensor dense) {
         RereDiffTensor h = (RereDiffTensor) dense;
         int N = value.cols();   // H rows
-        int K = (int) (h.value.totalSize() / N);
+        long totalSize = h.value.totalSize();
+        if (N <= 0) throw new IllegalArgumentException("Sparse matrix has zero columns");
+        if (totalSize % N != 0) throw new IllegalArgumentException(
+            "Dense tensor total size " + totalSize + " not divisible by sparse cols " + N);
+        int K = (int) (totalSize / N);
         int M = value.rows();   // output rows
 
         // Read CSR components of A

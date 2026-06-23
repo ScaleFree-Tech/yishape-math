@@ -1,16 +1,17 @@
 package com.yishape.lab.math.plot.svg.renderers;
 
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.ChartConfig;
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.SeriesData;
-import com.yishape.lab.math.plot.javafx.JavaFxThemeManager;
+import com.yishape.lab.math.plot.ChartConfig;
+import com.yishape.lab.math.plot.SeriesData;
+import com.yishape.lab.math.plot.ThemeManager;
 import com.yishape.lab.math.plot.LegendPositions;
+import com.yishape.lab.math.plot.svg.RereSvgBuilder;
 
 import java.util.List;
 import java.util.Locale;
 
 /**
  * SVG渲染器基类：复用JavaFX渲染器的计算逻辑，输出SVG文本。
- * 每个具体渲染器只需实现 {@link #renderSvgContent(StringBuilder, SeriesData, ChartConfig, JavaFxThemeManager)}。
+ * 每个具体渲染器只需实现 {@link #renderSvgContent(StringBuilder, SeriesData, ChartConfig, ThemeManager)}。
  */
 public abstract class AbstractSvgChartRenderer {
 
@@ -28,7 +29,9 @@ public abstract class AbstractSvgChartRenderer {
     protected String labelFontFamily = "Arial, sans-serif";
     protected double labelFontSize = 12;
     /** 当前主题管理器（供子类在 renderSvgContent 中使用） */
-    protected JavaFxThemeManager themeManager;
+    protected ThemeManager themeManager;
+    /** SVG DSL instance (thread-safe, wraps the render-pass StringBuilder). */
+    protected RereSvgBuilder svg;
 
     // ==================== 公开方法 ====================
 
@@ -40,8 +43,9 @@ public abstract class AbstractSvgChartRenderer {
     public String renderMulti(List<SeriesData> seriesList, ChartConfig config, String theme) {
         if (seriesList.isEmpty()) return "";
         StringBuilder sb = new StringBuilder();
+        this.svg = new RereSvgBuilder(sb);
         buildHeader(sb, config);
-        themeManager = new JavaFxThemeManager(theme);
+        themeManager = new ThemeManager(theme);
         applyTheme(themeManager);
         renderBackground(sb, config);
         renderTitle(sb, config);
@@ -57,7 +61,7 @@ public abstract class AbstractSvgChartRenderer {
 
     /** 渲染图表具体内容（柱、线、点等） */
     protected abstract void renderSvgContent(StringBuilder sb, SeriesData series,
-                                             ChartConfig config, JavaFxThemeManager theme);
+                                             ChartConfig config, ThemeManager theme);
 
     // ==================== 通用SVG构建工具 ====================
 
@@ -86,21 +90,16 @@ public abstract class AbstractSvgChartRenderer {
     }
 
     protected void renderBackground(StringBuilder sb, ChartConfig config) {
-        sb.append("<rect width=\"").append(config.width).append("\" height=\"").append(config.height)
-          .append("\" fill=\"").append(backgroundColor).append("\"/>\n");
+        svg.rect(0, 0, config.width, config.height).fill(backgroundColor).done();
     }
 
     protected void renderTitle(StringBuilder sb, ChartConfig config) {
         double cx = config.width / 2.0;
         if (config.title != null && !config.title.isEmpty()) {
-            sb.append("<text x=\"").append((int) cx).append("\" y=\"30\" ")
-              .append("text-anchor=\"middle\" class=\"title\">")
-              .append(escXml(config.title)).append("</text>\n");
+            svg.text(cx, 30, config.title).textAnchor("middle").cssClass("title").done();
         }
         if (config.subtitle != null && !config.subtitle.isEmpty()) {
-            sb.append("<text x=\"").append((int) cx).append("\" y=\"48\" ")
-              .append("text-anchor=\"middle\" class=\"subtitle\">")
-              .append(escXml(config.subtitle)).append("</text>\n");
+            svg.text(cx, 48, config.subtitle).textAnchor("middle").cssClass("subtitle").done();
         }
     }
 
@@ -108,7 +107,7 @@ public abstract class AbstractSvgChartRenderer {
      * Render legend as inline SVG elements. Position is controlled by {@code config.legendPosition}.
      */
     protected void renderLegend(StringBuilder sb, List<SeriesData> seriesList,
-                                ChartConfig config, JavaFxThemeManager theme) {
+                                ChartConfig config, ThemeManager theme) {
         if (!config.showLegend || seriesList.size() <= 1) return;
         // Per-slice legends are handled inline by pie/themeRiver renderers
         String type = seriesList.get(0).type;
@@ -165,26 +164,22 @@ public abstract class AbstractSvgChartRenderer {
         ly = Math.max(2, Math.min(ly, Math.max(3, config.height - boxH - 2)));
 
         String bg = backgroundColor;
-        sb.append("<g class=\"legend\">\n");
-        sb.append("<rect x=\"").append((int)(lx - 8)).append("\" y=\"").append((int)(ly - 8))
-          .append("\" width=\"").append((int)boxW).append("\" height=\"").append((int)boxH)
-          .append("\" rx=\"6\" fill=\"").append(bg).append("\" fill-opacity=\"0.94\"")
-          .append(" stroke=\"").append(axisColor).append("\" stroke-width=\"0.9\"/>\n");
+        svg.g().cssClass("legend").open();
+        svg.rect(lx - 8, ly - 8, boxW, boxH).fill(bg).fillOpacity(0.94).rx(6)
+           .stroke(axisColor).strokeWidth(0.9).done();
 
         for (int i = 0; i < n; i++) {
             SeriesData s = seriesList.get(i);
             String color = s.style != null && s.style.getColor() != null
                 ? s.style.getColor() : colorPalette[i % colorPalette.length];
             double yRow = ly + i * itemH;
-            sb.append("<rect x=\"").append((int)lx).append("\" y=\"").append((int)(yRow + 5))
-              .append("\" width=\"14\" height=\"14\" fill=\"").append(color)
-              .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"0.8\" rx=\"2\"/>\n");
-            sb.append("<text x=\"").append((int)(lx + 22)).append("\" y=\"").append((int)(yRow + 14))
-              .append("\" class=\"tick-label\" font-size=\"11\">")
-              .append(escXml(s.name != null ? s.name : "Series " + (i + 1)))
-              .append("</text>\n");
+            svg.rect(lx, yRow + 5, 14, 14).fill(color)
+               .stroke(axisColor).strokeWidth(0.8).rx(2).done();
+            String name = s.name != null ? s.name : "Series " + (i + 1);
+            svg.text(lx + 22, yRow + 14, name)
+               .cssClass("tick-label").fontSize(11).done();
         }
-        sb.append("</g>\n");
+        svg.gEnd();
     }
 
     /**
@@ -205,64 +200,51 @@ public abstract class AbstractSvgChartRenderer {
         int xTicks = Math.min(axisTickCount(config.width), 10);
         int yTicks = Math.min(axisTickCount(config.height), 8);
         if (config.showGrid) {
-            sb.append("<g stroke=\"").append(gridColor).append("\" stroke-width=\"0.8\" opacity=\"0.7\">\n");
+            svg.g().stroke(gridColor).strokeWidth(0.8).opacity(0.7).open();
             for (int i = 0; i <= yTicks; i++) {
                 double y = cTop + i * cHeight / yTicks;
-                sb.append("  <line x1=\"").append((int) cLeft).append("\" y1=\"").append((int) y)
-                  .append("\" x2=\"").append((int) cRight).append("\" y2=\"").append((int) y).append("\"/>\n");
+                svg.line(cLeft, y, cRight, y).done();
             }
             for (int i = 0; i <= xTicks; i++) {
                 double x = cLeft + i * cWidth / xTicks;
-                sb.append("  <line x1=\"").append((int) x).append("\" y1=\"").append((int) cTop)
-                  .append("\" x2=\"").append((int) x).append("\" y2=\"").append((int) cBottom).append("\"/>\n");
+                svg.line(x, cTop, x, cBottom).done();
             }
-            sb.append("</g>\n");
+            svg.gEnd();
         }
 
         // X axis (bottom only)
-        sb.append("<line x1=\"").append((int) cLeft).append("\" y1=\"").append((int) cBottom)
-          .append("\" x2=\"").append((int) cRight).append("\" y2=\"").append((int) cBottom)
-          .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"1\"/>\n");
+        svg.line(cLeft, cBottom, cRight, cBottom).stroke(axisColor).strokeWidth(1).done();
         // Y axis (left only)
-        sb.append("<line x1=\"").append((int) cLeft).append("\" y1=\"").append((int) cTop)
-          .append("\" x2=\"").append((int) cLeft).append("\" y2=\"").append((int) cBottom)
-          .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"1\"/>\n");
+        svg.line(cLeft, cTop, cLeft, cBottom).stroke(axisColor).strokeWidth(1).done();
 
         // X axis tick labels
         for (int i = 0; i <= xTicks; i++) {
             double x = cLeft + i * cWidth / xTicks;
             double val = xMin + i * (xMax - xMin) / xTicks;
-            sb.append("<text x=\"").append((int) x).append("\" y=\"").append((int) (cBottom + 16))
-              .append("\" text-anchor=\"middle\" class=\"tick-label\">")
-              .append(formatTickLabel(val)).append("</text>\n");
-            sb.append("<line x1=\"").append((int) x).append("\" y1=\"").append((int) cBottom)
-              .append("\" x2=\"").append((int) x).append("\" y2=\"").append((int) (cBottom + 4))
-              .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"0.8\"/>\n");
+            svg.text(x, cBottom + 16, formatTickLabel(val))
+               .textAnchor("middle").cssClass("tick-label").done();
+            svg.line(x, cBottom, x, cBottom + 4).stroke(axisColor).strokeWidth(0.8).done();
         }
 
         // Y axis tick labels
         for (int i = 0; i <= yTicks; i++) {
             double y = cBottom - i * cHeight / yTicks;
             double val = yMin + i * (yMax - yMin) / yTicks;
-            sb.append("<text x=\"").append((int) (cLeft - 6)).append("\" y=\"").append((int) (y + 4))
-              .append("\" text-anchor=\"end\" class=\"tick-label\">")
-              .append(formatTickLabel(val)).append("</text>\n");
-            sb.append("<line x1=\"").append((int) cLeft).append("\" y1=\"").append((int) y)
-              .append("\" x2=\"").append((int) (cLeft - 4)).append("\" y2=\"").append((int) y)
-              .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"0.8\"/>\n");
+            svg.text(cLeft - 6, y + 4, formatTickLabel(val))
+               .textAnchor("end").cssClass("tick-label").done();
+            svg.line(cLeft, y, cLeft - 4, y).stroke(axisColor).strokeWidth(0.8).done();
         }
 
         // Axis labels
         if (xLabel != null && !xLabel.isEmpty()) {
-            sb.append("<text x=\"").append((int) (cLeft + cWidth / 2)).append("\" y=\"")
-              .append(config.height - 8).append("\" text-anchor=\"middle\" class=\"axis-label\">")
-              .append(escXml(xLabel)).append("</text>\n");
+            svg.text(cLeft + cWidth / 2, config.height - 8, xLabel)
+               .textAnchor("middle").cssClass("axis-label").done();
         }
         if (yLabel != null && !yLabel.isEmpty()) {
-            sb.append("<text x=\"14\" y=\"").append((int) (cTop + cHeight / 2))
-              .append("\" text-anchor=\"middle\" class=\"axis-label\" ")
-              .append("transform=\"rotate(-90, 14, ").append((int) (cTop + cHeight / 2)).append(")\">")
-              .append(escXml(yLabel)).append("</text>\n");
+            double cy = cTop + cHeight / 2;
+            svg.text(14, cy, yLabel)
+               .textAnchor("middle").cssClass("axis-label")
+               .transform("rotate(-90, 14, " + (int) cy + ")").done();
         }
     }
 
@@ -279,31 +261,23 @@ public abstract class AbstractSvgChartRenderer {
         int yTicks = 5;
 
         if (config.showGrid) {
-            sb.append("<g stroke=\"").append(gridColor).append("\" stroke-width=\"0.8\" opacity=\"0.7\">\n");
+            svg.g().stroke(gridColor).strokeWidth(0.8).opacity(0.7).open();
             for (int i = 0; i <= yTicks; i++) {
                 double y = cBottom - i * cHeight / yTicks;
-                sb.append("  <line x1=\"").append((int) cLeft).append("\" y1=\"").append((int) y)
-                  .append("\" x2=\"").append((int) cRight).append("\" y2=\"").append((int) y).append("\"/>\n");
+                svg.line(cLeft, y, cRight, y).done();
             }
-            sb.append("</g>\n");
+            svg.gEnd();
         }
 
-        sb.append("<line x1=\"").append((int) cLeft).append("\" y1=\"").append((int) cBottom)
-          .append("\" x2=\"").append((int) cRight).append("\" y2=\"").append((int) cBottom)
-          .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"1\"/>\n");
-        sb.append("<line x1=\"").append((int) cLeft).append("\" y1=\"").append((int) cTop)
-          .append("\" x2=\"").append((int) cLeft).append("\" y2=\"").append((int) cBottom)
-          .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"1\"/>\n");
+        svg.line(cLeft, cBottom, cRight, cBottom).stroke(axisColor).strokeWidth(1).done();
+        svg.line(cLeft, cTop, cLeft, cBottom).stroke(axisColor).strokeWidth(1).done();
 
         for (int i = 0; i <= yTicks; i++) {
             double value = yMin + (yMax - yMin) * i / yTicks;
             double y = cBottom - i * cHeight / yTicks;
-            sb.append("<text x=\"").append((int) (cLeft - 6)).append("\" y=\"").append((int) (y + 4))
-              .append("\" text-anchor=\"end\" class=\"tick-label\">")
-              .append(formatTickLabel(value)).append("</text>\n");
-            sb.append("<line x1=\"").append((int) cLeft).append("\" y1=\"").append((int) y)
-              .append("\" x2=\"").append((int) (cLeft - 4)).append("\" y2=\"").append((int) y)
-              .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"0.8\"/>\n");
+            svg.text(cLeft - 6, y + 4, formatTickLabel(value))
+               .textAnchor("end").cssClass("tick-label").done();
+            svg.line(cLeft, y, cLeft - 4, y).stroke(axisColor).strokeWidth(0.8).done();
         }
     }
 
@@ -323,16 +297,14 @@ public abstract class AbstractSvgChartRenderer {
         double cWidth = cRight - cLeft;
         double cHeight = cBottom - cTop;
         if (xn != null && !xn.isEmpty()) {
-            sb.append("<text x=\"").append((int) (cLeft + cWidth / 2)).append("\" y=\"")
-              .append(config.height - 8).append("\" text-anchor=\"middle\" class=\"axis-label\">")
-              .append(escXml(xn)).append("</text>\n");
+            svg.text(cLeft + cWidth / 2, config.height - 8, xn)
+               .textAnchor("middle").cssClass("axis-label").done();
         }
         if (yn != null && !yn.isEmpty()) {
-            int cy = (int) (cTop + cHeight / 2);
-            sb.append("<text x=\"14\" y=\"").append(cy)
-              .append("\" text-anchor=\"middle\" class=\"axis-label\" ")
-              .append("transform=\"rotate(-90, 14, ").append(cy).append(")\">")
-              .append(escXml(yn)).append("</text>\n");
+            double cy = cTop + cHeight / 2;
+            svg.text(14, cy, yn)
+               .textAnchor("middle").cssClass("axis-label")
+               .transform("rotate(-90, 14, " + (int) cy + ")").done();
         }
     }
 
@@ -369,30 +341,24 @@ public abstract class AbstractSvgChartRenderer {
         double cellW = cellRight - cellLeft;
         double cellH = cellBottom - cellTop;
 
-        // X axis (bottom only)
-        sb.append("<line x1=\"").append((int)cellLeft).append("\" y1=\"").append((int)cellBottom)
-          .append("\" x2=\"").append((int)cellRight).append("\" y2=\"").append((int)cellBottom)
-          .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"0.5\"/>\n");
-        // Y axis (left only)
-        sb.append("<line x1=\"").append((int)cellLeft).append("\" y1=\"").append((int)cellTop)
-          .append("\" x2=\"").append((int)cellLeft).append("\" y2=\"").append((int)cellBottom)
-          .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"0.5\"/>\n");
+        // Axes
+        svg.line(cellLeft, cellBottom, cellRight, cellBottom).stroke(axisColor).strokeWidth(0.5).done();
+        svg.line(cellLeft, cellTop, cellLeft, cellBottom).stroke(axisColor).strokeWidth(0.5).done();
 
         // X tick labels
         for (int t = 0; t <= numXTicks; t++) {
             double tfrac = (double) t / numXTicks;
             double tx = cellLeft + pad + tfrac * (cellW - 2 * pad);
             double tickVal = xMin + tfrac * (xMax - xMin);
-            int tickY2 = xTickLabelsInside ? (int) (cellBottom - 3) : (int) (cellBottom + 3);
-            sb.append("<line x1=\"").append((int) tx).append("\" y1=\"").append((int) cellBottom)
-              .append("\" x2=\"").append((int) tx).append("\" y2=\"").append(tickY2)
-              .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"0.7\"/>\n");
-            int textY = xTickLabelsInside ? (int) (cellBottom - 5) : (int) (cellBottom + 10);
-            sb.append("<text x=\"").append((int)tx).append("\" y=\"").append(textY)
-              .append("\" text-anchor=\"middle\" class=\"tick-label\" font-size=\"8\"")
-              .append(xTickLabelsInside ? " dominant-baseline=\"ideographic\"" : "")
-              .append(">")
-              .append(formatTickLabel(tickVal)).append("</text>\n");
+            double tickY2 = xTickLabelsInside ? cellBottom - 3 : cellBottom + 3;
+            svg.line(tx, cellBottom, tx, tickY2).stroke(axisColor).strokeWidth(0.7).done();
+            double textY = xTickLabelsInside ? cellBottom - 5 : cellBottom + 10;
+            RereSvgBuilder.TextBuilder tb = svg.text(tx, textY, formatTickLabel(tickVal))
+                .textAnchor("middle").cssClass("tick-label").fontSize(8);
+            if (xTickLabelsInside) {
+                tb.dominantBaseline("ideographic");
+            }
+            tb.done();
         }
 
         // Y tick labels
@@ -400,9 +366,8 @@ public abstract class AbstractSvgChartRenderer {
             double tfrac = (double) t / numYTicks;
             double ty = cellBottom - pad - tfrac * (cellH - 2 * pad);
             double tickVal = yMax - tfrac * (yMax - yMin);
-            sb.append("<text x=\"").append((int)(cellLeft - 3)).append("\" y=\"").append((int)ty)
-              .append("\" text-anchor=\"end\" class=\"tick-label\" font-size=\"8\" dy=\".3em\">")
-              .append(formatTickLabel(tickVal)).append("</text>\n");
+            svg.text(cellLeft - 3, ty, formatTickLabel(tickVal))
+               .textAnchor("end").cssClass("tick-label").fontSize(8).dy(".3em").done();
         }
     }
 
@@ -420,12 +385,10 @@ public abstract class AbstractSvgChartRenderer {
             double frac = t / (double) numTicks;
             double tx = plotLeft + pad + frac * span;
             double val = xMin + frac * (xMax - xMin);
-            sb.append("<line x1=\"").append((int) tx).append("\" y1=\"").append((int) axisY)
-              .append("\" x2=\"").append((int) tx).append("\" y2=\"").append((int) (axisY - 3))
-              .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"0.6\"/>\n");
-            sb.append("<text x=\"").append((int) tx).append("\" y=\"").append((int) labelBaselineY)
-              .append("\" text-anchor=\"middle\" class=\"tick-label\" font-size=\"7\" dominant-baseline=\"ideographic\">")
-              .append(formatTickLabel(val)).append("</text>\n");
+            svg.line(tx, axisY, tx, axisY - 3).stroke(axisColor).strokeWidth(0.6).done();
+            svg.text(tx, labelBaselineY, formatTickLabel(val))
+               .textAnchor("middle").cssClass("tick-label")
+               .fontSize(7).dominantBaseline("ideographic").done();
         }
     }
 
@@ -443,12 +406,9 @@ public abstract class AbstractSvgChartRenderer {
             double frac = t / (double) numTicks;
             double ty = plotBottom - pad - frac * span;
             double val = yMax - frac * (yMax - yMin);
-            sb.append("<line x1=\"").append((int) axisX).append("\" y1=\"").append((int) ty)
-              .append("\" x2=\"").append((int) (axisX + 3)).append("\" y2=\"").append((int) ty)
-              .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"0.6\"/>\n");
-            sb.append("<text x=\"").append((int) labelX).append("\" y=\"").append((int) (ty + 3))
-              .append("\" text-anchor=\"start\" class=\"tick-label\" font-size=\"7\" dy=\".3em\">")
-              .append(formatTickLabel(val)).append("</text>\n");
+            svg.line(axisX, ty, axisX + 3, ty).stroke(axisColor).strokeWidth(0.6).done();
+            svg.text(labelX, ty + 3, formatTickLabel(val))
+               .textAnchor("start").cssClass("tick-label").fontSize(7).dy(".3em").done();
         }
     }
 
@@ -464,12 +424,9 @@ public abstract class AbstractSvgChartRenderer {
             double frac = t / (double) numTicks;
             double tx = cellLeft + pad + frac * iw;
             double val = xMin + frac * (xMax - xMin);
-            sb.append("<line x1=\"").append((int) tx).append("\" y1=\"").append((int) cellBottom)
-              .append("\" x2=\"").append((int) tx).append("\" y2=\"").append((int) (cellBottom + 3))
-              .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"0.7\"/>\n");
-            sb.append("<text x=\"").append((int) tx).append("\" y=\"").append((int) (cellBottom + 11))
-              .append("\" text-anchor=\"middle\" class=\"tick-label\" font-size=\"7\">")
-              .append(formatTickLabel(val)).append("</text>\n");
+            svg.line(tx, cellBottom, tx, cellBottom + 3).stroke(axisColor).strokeWidth(0.7).done();
+            svg.text(tx, cellBottom + 11, formatTickLabel(val))
+               .textAnchor("middle").cssClass("tick-label").fontSize(7).done();
         }
     }
 
@@ -485,12 +442,9 @@ public abstract class AbstractSvgChartRenderer {
             double frac = t / (double) numTicks;
             double ty = cellBottom - pad - frac * ih;
             double val = yMax - frac * (yMax - yMin);
-            sb.append("<line x1=\"").append((int) cellLeft).append("\" y1=\"").append((int) ty)
-              .append("\" x2=\"").append((int) (cellLeft - 3)).append("\" y2=\"").append((int) ty)
-              .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"0.7\"/>\n");
-            sb.append("<text x=\"").append((int) (cellLeft - 5)).append("\" y=\"").append((int) (ty + 3))
-              .append("\" text-anchor=\"end\" class=\"tick-label\" font-size=\"7\" dy=\".3em\">")
-              .append(formatTickLabel(val)).append("</text>\n");
+            svg.line(cellLeft, ty, cellLeft - 3, ty).stroke(axisColor).strokeWidth(0.7).done();
+            svg.text(cellLeft - 5, ty + 3, formatTickLabel(val))
+               .textAnchor("end").cssClass("tick-label").fontSize(7).dy(".3em").done();
         }
     }
 
@@ -509,69 +463,54 @@ public abstract class AbstractSvgChartRenderer {
         double cWidth = cRight - cLeft;
         double cHeight = cBottom - cTop;
 
-        // 网格线
+        // Grid lines
         int xTicks = Math.min(axisTickCount(config.width), 10);
         int yTicks = Math.min(axisTickCount(config.height), 8);
         if (config.showGrid) {
-            sb.append("<g stroke=\"").append(gridColor).append("\" stroke-width=\"0.8\" opacity=\"0.7\">\n");
+            svg.g().stroke(gridColor).strokeWidth(0.8).opacity(0.7).open();
             for (int i = 0; i <= yTicks; i++) {
                 double y = cTop + i * cHeight / yTicks;
-                sb.append("  <line x1=\"").append((int) cLeft).append("\" y1=\"").append((int) y)
-                  .append("\" x2=\"").append((int) cRight).append("\" y2=\"").append((int) y).append("\"/>\n");
+                svg.line(cLeft, y, cRight, y).done();
             }
             for (int i = 0; i <= xTicks; i++) {
                 double x = cLeft + i * cWidth / xTicks;
-                sb.append("  <line x1=\"").append((int) x).append("\" y1=\"").append((int) cTop)
-                  .append("\" x2=\"").append((int) x).append("\" y2=\"").append((int) cBottom).append("\"/>\n");
+                svg.line(x, cTop, x, cBottom).done();
             }
-            sb.append("</g>\n");
+            svg.gEnd();
         }
 
-        // X轴
-        sb.append("<line x1=\"").append((int) cLeft).append("\" y1=\"").append((int) cBottom)
-          .append("\" x2=\"").append((int) cRight).append("\" y2=\"").append((int) cBottom)
-          .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"1\"/>\n");
-        // Y轴
-        sb.append("<line x1=\"").append((int) cLeft).append("\" y1=\"").append((int) cTop)
-          .append("\" x2=\"").append((int) cLeft).append("\" y2=\"").append((int) cBottom)
-          .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"1\"/>\n");
+        // Axes
+        svg.line(cLeft, cBottom, cRight, cBottom).stroke(axisColor).strokeWidth(1).done();
+        svg.line(cLeft, cTop, cLeft, cBottom).stroke(axisColor).strokeWidth(1).done();
 
-        // X轴刻度标签
+        // X axis tick labels
         for (int i = 0; i <= xTicks; i++) {
             double x = cLeft + i * cWidth / xTicks;
             double val = xMin + i * (xMax - xMin) / xTicks;
-            sb.append("<text x=\"").append((int) x).append("\" y=\"").append((int) (cBottom + 16))
-              .append("\" text-anchor=\"middle\" class=\"tick-label\">")
-              .append(formatTickLabel(val)).append("</text>\n");
-            // 小刻度
-            sb.append("<line x1=\"").append((int) x).append("\" y1=\"").append((int) cBottom)
-              .append("\" x2=\"").append((int) x).append("\" y2=\"").append((int) (cBottom + 4))
-              .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"0.8\"/>\n");
+            svg.text(x, cBottom + 16, formatTickLabel(val))
+               .textAnchor("middle").cssClass("tick-label").done();
+            svg.line(x, cBottom, x, cBottom + 4).stroke(axisColor).strokeWidth(0.8).done();
         }
 
-        // Y轴刻度标签
+        // Y axis tick labels
         for (int i = 0; i <= yTicks; i++) {
             double y = cBottom - i * cHeight / yTicks;
             double val = yMin + i * (yMax - yMin) / yTicks;
-            sb.append("<text x=\"").append((int) (cLeft - 6)).append("\" y=\"").append((int) (y + 4))
-              .append("\" text-anchor=\"end\" class=\"tick-label\">")
-              .append(formatTickLabel(val)).append("</text>\n");
-            sb.append("<line x1=\"").append((int) cLeft).append("\" y1=\"").append((int) y)
-              .append("\" x2=\"").append((int) (cLeft - 4)).append("\" y2=\"").append((int) y)
-              .append("\" stroke=\"").append(axisColor).append("\" stroke-width=\"0.8\"/>\n");
+            svg.text(cLeft - 6, y + 4, formatTickLabel(val))
+               .textAnchor("end").cssClass("tick-label").done();
+            svg.line(cLeft, y, cLeft - 4, y).stroke(axisColor).strokeWidth(0.8).done();
         }
 
-        // 轴标签
+        // Axis labels
         if (xLabel != null && !xLabel.isEmpty()) {
-            sb.append("<text x=\"").append((int) (cLeft + cWidth / 2)).append("\" y=\"")
-              .append(config.height - 8).append("\" text-anchor=\"middle\" class=\"axis-label\">")
-              .append(escXml(xLabel)).append("</text>\n");
+            svg.text(cLeft + cWidth / 2, config.height - 8, xLabel)
+               .textAnchor("middle").cssClass("axis-label").done();
         }
         if (yLabel != null && !yLabel.isEmpty()) {
-            sb.append("<text x=\"14\" y=\"").append((int) (cTop + cHeight / 2))
-              .append("\" text-anchor=\"middle\" class=\"axis-label\" ")
-              .append("transform=\"rotate(-90, 14, ").append((int) (cTop + cHeight / 2)).append(")\">")
-              .append(escXml(yLabel)).append("</text>\n");
+            double cy = cTop + cHeight / 2;
+            svg.text(14, cy, yLabel)
+               .textAnchor("middle").cssClass("axis-label")
+               .transform("rotate(-90, 14, " + (int) cy + ")").done();
         }
     }
 
@@ -619,7 +558,7 @@ public abstract class AbstractSvgChartRenderer {
 
     // ==================== 主题 ====================
 
-    public void applyTheme(JavaFxThemeManager tm) {
+    public void applyTheme(ThemeManager tm) {
         var cfg = tm.getCurrentConfig();
         colorPalette = tm.getColorPalette();
         backgroundColor = str(cfg.get("backgroundColor"), "#ffffff");

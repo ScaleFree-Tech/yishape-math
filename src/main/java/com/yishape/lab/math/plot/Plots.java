@@ -1,24 +1,16 @@
 package com.yishape.lab.math.plot;
 
-import com.yishape.lab.math.plot.echarts.EchartsPlot;
-import com.yishape.lab.math.plot.echarts.j3d.Echarts3dPlot;
-import com.yishape.lab.math.plot.echarts.EchartsThemeManager;
-import com.yishape.lab.math.plot.javafx.JavaFxThemeManager;
-
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
 import com.yishape.lab.math.linalg.IMatrix;
 import com.yishape.lab.math.linalg.IVector;
-import com.yishape.lab.math.plot.I3dPlot;
-import com.yishape.lab.math.plot.javafx.j3d.JavaFx3dPlot;
-import com.yishape.lab.math.plot.javafx.JavaFxPlot;
 import com.yishape.lab.math.plot.svg.SvgPlot;
 
 /**
  * 绘图静态工厂：通过 {@link #of()}、{@link #theme(String)} 等入口创建 {@link IPlot}， 具体渲染后端由
- * {@link PlotProvider} 决定（默认 {@link PlotProvider#JavaFx}，可切换为 ECharts）。
+ * {@link PlotProvider} 决定（当前为 SVG 矢量后端）。
  * <p>
  * Static entry points for charts; each method delegates to {@link IPlot} on a
  * fresh plot instance. Use {@link IPlot} for the complete method list; this
@@ -31,22 +23,7 @@ import com.yishape.lab.math.plot.svg.SvgPlot;
  */
 public final class Plots {
 
-    private static volatile PlotProvider provider = PlotProvider.JavaFx;
-    private static volatile PlotProvider3d provider3d = PlotProvider3d.EchartsGL; // 默认使用ECharts 3D
-
-    /**
-     * 3D绘图后端枚举
-     */
-    public enum PlotProvider3d {
-        /**
-         * JavaFX 3D (桌面应用)
-         */
-        JavaFx,
-        /**
-         * ECharts GL (Web/交互式)
-         */
-        EchartsGL
-    }
+    private static volatile PlotProvider provider = PlotProvider.Svg;
 
     /**
      * 设置全局默认绘图后端（影响后续所有 {@link #of()} 及基于 {@code of()} 的静态工厂方法）。
@@ -55,15 +32,6 @@ public final class Plots {
      */
     public static void setProvider(PlotProvider provider) {
         Plots.provider = provider;
-    }
-
-    /**
-     * 设置全局默认3D绘图后端（影响后续所有 {@link #of3d()} 方法）。
-     *
-     * @param provider3d 3D后端枚举，不可为 {@code null}
-     */
-    public static void setProvider3d(PlotProvider3d provider3d) {
-        Plots.provider3d = provider3d;
     }
 
 //    private Plots() {
@@ -77,52 +45,22 @@ public final class Plots {
      * @return 可链式调用的 {@link IPlot}（实现由当前 {@link PlotProvider} 决定）
      */
     public static IPlot of() {
-        return switch (provider) {
-            case PlotProvider.JavaFx ->
-                new JavaFxPlot();
-            case PlotProvider.Echarts ->
-                new EchartsPlot();
-            case PlotProvider.Svg ->
-                new SvgPlot();
-            default ->
-                new JavaFxPlot();
-        };
+        return new SvgPlot();
     }
-    
+
     public static IPlot of(PlotProvider provider) {
-        return switch (provider) {
-            case PlotProvider.JavaFx ->
-                new JavaFxPlot();
-            case PlotProvider.Echarts ->
-                new EchartsPlot();
-            case PlotProvider.Svg ->
-                new SvgPlot();
-            default ->
-                new JavaFxPlot();
-        };
+        return new SvgPlot();
     }
 
     /**
      * Create a plot object with specified dimensions 创建指定尺寸的绘图对象
-     * <p>
-     * JavaFX 实现：默认使用 {@code seaborn} 报告风主题（muted 调色与浅底网格）， 序列线色/标记色随主题调色板对齐。显式
-     * {@link #of(int, int, String)} 可改用其它内置主题。</p>
      *
      * @param width Chart width 图表宽度
      * @param height Chart height 图表高度
-     * @return 可链式调用的 {@link IPlot}（实现由当前 {@link PlotProvider} 决定）
+     * @return 可链式调用的 {@link IPlot}
      */
     public static IPlot of(int width, int height) {
-        return switch (provider) {
-            case PlotProvider.JavaFx ->
-                new JavaFxPlot(width, height);
-            case PlotProvider.Echarts ->
-                new EchartsPlot(width, height);
-            case PlotProvider.Svg ->
-                new SvgPlot(width, height);
-            default ->
-                new JavaFxPlot(width, height);
-        };
+        return new SvgPlot(width, height);
     }
 
     /**
@@ -131,73 +69,10 @@ public final class Plots {
      * @param width Chart width 图表宽度
      * @param height Chart height 图表高度
      * @param theme Theme name 主题名称
-     * @return 可链式调用的 {@link IPlot}（实现由当前 {@link PlotProvider} 决定）
+     * @return 可链式调用的 {@link IPlot}
      */
     public static IPlot of(int width, int height, String theme) {
-        return switch (provider) {
-            case PlotProvider.JavaFx ->
-                new JavaFxPlot(width, height, theme);
-            case PlotProvider.Echarts ->
-                new EchartsPlot(width, height, theme);
-            case PlotProvider.Svg ->
-                new SvgPlot(width, height, theme);
-            default ->
-                new JavaFxPlot(width, height, theme);
-        };
-    }
-
-    /**
-     * 创建三维绘图实例。与 {@link #of()} 的二维后端选择无关： 3D后端由
-     * {@link #setProvider3d(PlotProvider3d)} 决定（默认 ECharts GL）。
-     *
-     * @return 可链式调用的 {@link I3dPlot}
-     */
-    public static I3dPlot of3d() {
-        return switch (provider3d) {
-            case PlotProvider3d.JavaFx ->
-                new JavaFx3dPlot();
-            case PlotProvider3d.EchartsGL ->
-                new Echarts3dPlot();
-            default ->
-                new Echarts3dPlot();
-        };
-    }
-
-    /**
-     * 创建指定画布尺寸的三维绘图实例。
-     *
-     * @param width 宽度（像素）
-     * @param height 高度（像素）
-     * @return 可链式调用的 {@link I3dPlot}
-     */
-    public static I3dPlot of3d(int width, int height) {
-        return switch (provider3d) {
-            case PlotProvider3d.JavaFx ->
-                new JavaFx3dPlot(width, height);
-            case PlotProvider3d.EchartsGL ->
-                new Echarts3dPlot(width, height);
-            default ->
-                new Echarts3dPlot(width, height);
-        };
-    }
-
-    /**
-     * 创建指定尺寸与主题的三维绘图实例。
-     *
-     * @param width 宽度（像素）
-     * @param height 高度（像素）
-     * @param theme 主题名
-     * @return 可链式调用的 {@link I3dPlot}
-     */
-    public static I3dPlot of3d(int width, int height, String theme) {
-        return switch (provider3d) {
-            case PlotProvider3d.JavaFx ->
-                new JavaFx3dPlot(width, height, theme);
-            case PlotProvider3d.EchartsGL ->
-                new Echarts3dPlot(width, height, theme);
-            default ->
-                new Echarts3dPlot(width, height, theme);
-        };
+        return new SvgPlot(width, height, theme);
     }
 
     /**
@@ -218,70 +93,6 @@ public final class Plots {
      */
     public static IPlot setTheme(String theme) {
         return of().theme(theme);
-    }
-
-    /**
-     * 新建矢量SVG绘图实例（支持箱线图、直方图等，输出真正矢量SVG）。 与 {@link #of()} 的后端实现无关，始终生成SVG文件。
-     *
-     * @return 可链式调用的 {@link SvgPlot}
-     */
-    public static IPlot ofJavaFx() {
-        return new JavaFxPlot();
-    }
-
-    /**
-     * 新建指定尺寸的矢量SVG绘图实例。
-     *
-     * @param width 宽度
-     * @param height 高度
-     * @return 可链式调用的 {@link SvgPlot}
-     */
-    public static IPlot ofJavaFx(int width, int height) {
-        return new JavaFxPlot(width, height);
-    }
-
-    /**
-     * 新建指定尺寸和主题的矢量SVG绘图实例。
-     *
-     * @param width 宽度
-     * @param height 高度
-     * @param theme 主题名
-     * @return 可链式调用的 {@link SvgPlot}
-     */
-    public static IPlot ofJavaFx(int width, int height, String theme) {
-        return new JavaFxPlot(width, height, theme);
-    }
-
-    /**
-     * 新建矢量SVG绘图实例（支持箱线图、直方图等，输出真正矢量SVG）。 与 {@link #of()} 的后端实现无关，始终生成SVG文件。
-     *
-     * @return 可链式调用的 {@link SvgPlot}
-     */
-    public static IPlot ofEcharts() {
-        return new EchartsPlot();
-    }
-
-    /**
-     * 新建指定尺寸的矢量SVG绘图实例。
-     *
-     * @param width 宽度
-     * @param height 高度
-     * @return 可链式调用的 {@link SvgPlot}
-     */
-    public static IPlot ofEcharts(int width, int height) {
-        return new EchartsPlot(width, height);
-    }
-
-    /**
-     * 新建指定尺寸和主题的矢量SVG绘图实例。
-     *
-     * @param width 宽度
-     * @param height 高度
-     * @param theme 主题名
-     * @return 可链式调用的 {@link SvgPlot}
-     */
-    public static IPlot ofEcharts(int width, int height, String theme) {
-        return new EchartsPlot(width, height, theme);
     }
 
     //
@@ -1203,14 +1014,13 @@ public final class Plots {
     }
 
     /**
-     * 注册自定义 ECharts 主题配置（部分实现会同步到 JavaFX 主题注册表，见各 {@link IPlot} 实现）。
+     * 注册自定义主题配置。
      *
      * @param themeName 主题名
-     * @param theme ECharts 侧主题定义
+     * @param theme 主题定义
      */
-    public static IPlot registerTheme(String themeName,
-            com.yishape.lab.math.plot.echarts.EchartsThemeManager.CustomTheme theme) {
-        return of().registerTheme(themeName, theme);
+    public static void registerTheme(String themeName, ThemeManager.Theme theme) {
+        ThemeManager.registerCustomTheme(themeName, theme);
     }
 
     /**
@@ -1230,8 +1040,7 @@ public final class Plots {
 
     /**
      * 分面子图网格：创建 {@code rows}×{@code cols} 个格子，后续用
-     * {@link IPlot#subplot(int, int)} 选择当前格再绘图。 JavaFX 与 ECharts
-     * 实现均实现该流程；未选格时的默认行为见各实现类说明。
+     * {@link IPlot#subplot(int, int)} 选择当前格再绘图。
      */
     public static IPlot subplots(int rows, int cols) {
         return of().subplots(rows, cols);
@@ -1282,28 +1091,13 @@ public final class Plots {
     }
 
     /**
-     * 列出当前 {@link PlotProvider} 下二维绘图后端可用的主题名（内置 + 运行时注册）。
-     * <p>
-     * JavaFX：见
-     * {@link com.yishape.lab.math.plot.javafx.JavaFxThemeManager#getRegisteredThemeNames()}；
-     * ECharts：见
-     * {@link EchartsThemeManager#getRegisteredThemeNames()}。名称按字典序排序、大小写不敏感去重。</p>
-     * <p>
-     * 三维 {@link #of3d()} 固定为 JavaFX，若仅需 3D 主题列表可使用
-     * {@link com.yishape.lab.math.plot.javafx.JavaFxThemeManager#getRegisteredThemeNames()}
-     * 或通过 {@link #setProvider} 切换到 JavaFx 后再调用本方法。</p>
+     * 列出当前绘图后端可用的主题名（内置 + 运行时注册）。
+     * 名称按字典序排序、大小写不敏感去重。
      *
      * @return 可用主题名称的不可修改列表（已排序）
      */
     public static List<String> listThemes() {
-        List<String> raw = switch (provider) {
-            case PlotProvider.JavaFx ->
-                JavaFxThemeManager.getRegisteredThemeNames();
-            case PlotProvider.Echarts ->
-                EchartsThemeManager.getRegisteredThemeNames();
-            default ->
-                JavaFxThemeManager.getRegisteredThemeNames();
-        };
+        List<String> raw = ThemeManager.getRegisteredThemeNames();
         TreeSet<String> sorted = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         sorted.addAll(raw);
         return List.copyOf(new ArrayList<>(sorted));

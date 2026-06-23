@@ -1,0 +1,67 @@
+package com.yishape.lab.math.plot;
+
+/**
+ * Chart configuration value object holding layout, axis, and display settings.
+ * Extracted from {@code JavaFxChartRenderer.ChartConfig} to serve as shared infrastructure
+ * for all plotting backends. JavaFX-specific fields ({@code backgroundColor} as
+ * {@code javafx.scene.paint.Color}, {@code hitTestHandler}) have been removed or
+ * converted to platform-neutral types.
+ *
+ * @author lteb2
+ */
+public class ChartConfig {
+    public int width;
+    public int height;
+    public int paddingLeft = 80;
+    public int paddingRight = 50;
+    public int paddingTop = 80;
+    public int paddingBottom = 80;
+    public String title = "";
+    public String subtitle = "";
+    public String xlabel = "";
+    public String ylabel = "";
+    /** Background color as hex string (e.g. "#f8fafc"). */
+    public String backgroundColor = "#f8fafc";
+    public String theme = "default";
+    public boolean showLegend = true;
+    /** Legend position string (see {@link LegendPositions}). */
+    public String legendPosition = LegendPositions.TOP_RIGHT;
+    /** Pixel offset for legend relative to auto-layout position. */
+    public double legendOffsetX = 0;
+    public double legendOffsetY = 0;
+    public boolean showGrid = true;
+    public boolean enableAnimation = true;
+    public int animationDuration = 1000;
+
+    // Axis ranges
+    public double[] xRange;
+    public double[] yRange;
+
+    /**
+     * For jointplot etc. aligning with main chart: length=2 forces Cartesian axis range.
+     */
+    public double[] axisLockX;
+    public double[] axisLockY;
+    /** >0 limits X/Y tick count to reduce label overlap in small panes. */
+    public int maxAxisTicks;
+
+    /** Custom X-axis ticks; non-null takes priority in axis rendering. */
+    public AxisTicks xAxisTicks;
+    /**
+     * When true, {@link #xAxisTicks} labels are drawn at slot centers
+     * {@code (i+0.5)/n} (e.g. candlestick, categorical X axis).
+     */
+    public boolean centerCategoryXLabels = false;
+    /** Custom Y-axis ticks. */
+    public AxisTicks yAxisTicks;
+
+    public PlotAxisScale xAxisScale = PlotAxisScale.LINEAR;
+    public PlotAxisScale yAxisScale = PlotAxisScale.LINEAR;
+    /** Optional label for secondary Y axis (when any series has yAxisIndex == 1). */
+    public String y2AxisLabel = "";
+
+    public ChartConfig(int width, int height) {
+        this.width = width;
+        this.height = height;
+    }
+}

@@ -32,17 +32,17 @@ import com.yishape.lab.math.plot.PlotAxisScale;
 import com.yishape.lab.math.plot.IPlot;
 import com.yishape.lab.math.plot.PlotException;
 import com.yishape.lab.math.plot.PlotHostBridge;
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.ChartConfig;
-import com.yishape.lab.math.plot.javafx.JavaFxThemeManager;
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.SeriesData;
-import com.yishape.lab.math.plot.javafx.JavaFxPlot.ChartType;
-import com.yishape.lab.math.plot.javafx.SvgPlotFigureWindow;
+import com.yishape.lab.math.plot.ChartConfig;
+import com.yishape.lab.math.plot.ThemeManager;
+import com.yishape.lab.math.plot.SeriesData;
+import com.yishape.lab.math.plot.ChartType;
 import com.yishape.lab.math.plot.PlotStyle;
 import com.yishape.lab.math.plot.PlotKde;
 import com.yishape.lab.math.plot.PairplotDiagonal;
 import com.yishape.lab.math.plot.JointplotMarginal;
 import com.yishape.lab.math.plot.LegendPositions;
 
+import java.awt.Desktop;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -78,7 +78,7 @@ public class SvgPlot implements IPlot {
 
     /**
      * 在 {@link #finalizeFacetSubplotsIfNeeded()} 写入 subplots 持有者的 extraData：
-     * {@code facetLayout}=pairplot 时附 {@code columnNames}；与 JavaFx 的 facet 网格约定一致。
+     * {@code facetLayout}=pairplot 时附 {@code columnNames}。
      */
     private String pendingFacetLayout;
     private List<String> pendingFacetColumnNames;
@@ -134,7 +134,7 @@ public class SvgPlot implements IPlot {
     public ChartConfig getChartConfig() { return chartConfig; }
 
     /**
-     * 供 {@link SvgPlotFigureWindow} 等就地编辑序列展示名；与内部 {@link #seriesList} 为同一列表。
+     * 供交互式预览等场景就地编辑序列展示名；与内部 {@link #seriesList} 为同一列表。
      */
     public List<SeriesData> mutableSeriesListForFigureUi() {
         finalizeFacetSubplotsIfNeeded();
@@ -606,7 +606,13 @@ public class SvgPlot implements IPlot {
         if (PlotHostBridge.trySendToIde(this)) {
             return this;
         }
-        SvgPlotFigureWindow.open(this);
+        try {
+            Path tmp = Files.createTempFile("yishape-chart-", ".svg");
+            Files.writeString(tmp, toSvgString(), StandardCharsets.UTF_8);
+            Desktop.getDesktop().browse(tmp.toUri());
+        } catch (Exception ignored) {
+            // Headless environment or no default browser — show() is best-effort
+        }
         return this;
     }
 
@@ -856,7 +862,6 @@ public class SvgPlot implements IPlot {
     @Override public IPlot enableStyleSystem(boolean enabled) { return this; }
     @Override public IPlot enableThemeSystem(boolean enabled) { return this; }
     @Override public IPlot applyTheme(String themeName) { this.theme = themeName; return this; }
-    @Override public IPlot registerTheme(String themeName, com.yishape.lab.math.plot.echarts.EchartsThemeManager.CustomTheme theme) { return this; }
     @Override public IPlot createGradientTheme(String themeName, String startColor, String endColor, String backgroundColor) { return this; }
     @Override public IPlot createMonochromeTheme(String themeName, String baseColor, String backgroundColor) { return this; }
 
@@ -889,7 +894,7 @@ public class SvgPlot implements IPlot {
         if (cols != categories.size()) {
             throw new PlotException("类别数量必须与矩阵列数一致");
         }
-        String[] palette = new JavaFxThemeManager(theme).getColorPalette();
+        String[] palette = new ThemeManager(theme).getColorPalette();
         currentChartType = ChartType.BAR;
         seriesList.clear();
         for (int r = 0; r < rows; r++) {
@@ -1078,7 +1083,7 @@ public class SvgPlot implements IPlot {
             names.add(columnNames != null && j < columnNames.size()
                 ? columnNames.get(j) : ("x" + j));
         }
-        String[] palette = new JavaFxThemeManager(theme).getColorPalette();
+        String[] palette = new ThemeManager(theme).getColorPalette();
         facetMode = true;
         facetRows = p;
         facetCols = p;
@@ -1214,7 +1219,7 @@ public class SvgPlot implements IPlot {
     @Override
     public IPlot saveAsPdf(String filename) {
         throw new PlotException(
-            "SvgPlot 未实现编程式 saveAsPdf；请使用 show() 窗口中「导出 → PDF（视图快照）」，或使用 saveAsSvg() 获得矢量图后再转换。");
+            "SvgPlot 暂不支持 PDF 导出；请使用 saveAsSvg() 获得矢量图后再转换。");
     }
 
     @Override public String toBase64Svg() {

@@ -2,7 +2,6 @@ package com.yishape.lab.math.plot;
 
 import com.yishape.lab.math.linalg.IMatrix;
 import com.yishape.lab.math.linalg.IVector;
-import com.yishape.lab.math.plot.echarts.EchartsThemeManager;
 import java.io.Serializable;
 import java.util.List;
 import java.util.Map;
@@ -979,14 +978,13 @@ public interface I3dPlot extends Serializable {
     I3dPlot applyTheme(String themeName);
 
     /**
-     * Register extra ECharts theme assets for HTML export backends.
-     * 注册自定义 ECharts 主题。
+     * Register a custom theme under the given name.
      *
      * @param themeName lookup key used by {@link #applyTheme(String)}
-     * @param theme serializer-friendly theme blob
+     * @param theme custom theme definition
      * @return this instance for chaining
      */
-    I3dPlot registerTheme(String themeName, EchartsThemeManager.CustomTheme theme);
+    I3dPlot registerTheme(String themeName, ThemeManager.Theme theme);
 
     /**
      * Create a linear-gradient palette theme and register it for reuse.
@@ -1087,7 +1085,7 @@ public interface I3dPlot extends Serializable {
     I3dPlot show();
 
     /**
-     * Serialises the current scene to HTML (ECharts) or a scene description (JavaFX snapshot host).
+     * Serialises the current scene to HTML.
      * 导出 HTML。
      *
      * @param filename destination path

@@ -1,10 +1,10 @@
-package com.yishape.lab.math.plot.javafx;
+package com.yishape.lab.math.plot.svg;
 
 import com.yishape.lab.math.linalg.IMatrix;
 import com.yishape.lab.math.linalg.IVector;
 import com.yishape.lab.math.linalg.Linalg;
 import com.yishape.lab.math.plot.Plots;
-import com.yishape.lab.math.plot.javafx.base.SvgChartTestBase;
+// SvgChartTestBase now in same package; no import needed
 import org.junit.jupiter.api.*;
 
 import java.io.File;

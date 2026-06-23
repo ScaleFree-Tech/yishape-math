@@ -1,8 +1,8 @@
 package com.yishape.lab.math.plot.svg.renderers;
 
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.ChartConfig;
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.SeriesData;
-import com.yishape.lab.math.plot.javafx.JavaFxThemeManager;
+import com.yishape.lab.math.plot.ChartConfig;
+import com.yishape.lab.math.plot.SeriesData;
+import com.yishape.lab.math.plot.ThemeManager;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -12,6 +12,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import com.yishape.lab.util.Messages;
+
 /**
  * 桑基图 SVG：按有向边迭代松弛得到分层（左→右），层内按流量堆叠节点，曲线连接层间。
  */
@@ -19,7 +21,7 @@ public class SvgSankeyRenderer extends AbstractSvgChartRenderer {
 
     @Override
     protected void renderSvgContent(StringBuilder sb, SeriesData series,
-                                   ChartConfig config, JavaFxThemeManager themeManager) {
+                                   ChartConfig config, ThemeManager themeManager) {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> nodes = series.extraData != null
             ? (List<Map<String, Object>>) series.extraData.get("nodes") : null;
@@ -29,7 +31,7 @@ public class SvgSankeyRenderer extends AbstractSvgChartRenderer {
 
         if (nodes == null || links == null || nodes.isEmpty()) {
             sb.append("<text x=\"50%\" y=\"50%\" text-anchor=\"middle\" fill=\"#9ca3af\" font-size=\"13\">")
-              .append("桑基图数据格式：nodes=[{name}], links=[{source,target,value}]").append("</text>\n");
+              .append(Messages.get("plot.renderer.sankey.data_format")).append("</text>\n");
             return;
         }
 

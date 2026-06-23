@@ -99,41 +99,6 @@
             <artifactId>snakeyaml</artifactId>
             <version>2.2</version>
         </dependency>
-        <!-- Support for ECharts.js plotting -->
-        <dependency>
-            <groupId>org.icepear.echarts</groupId>
-            <artifactId>echarts-java</artifactId>
-            <version>1.1.0</version>
-        </dependency>
-        
-        <!-- JavaFX dependencies for plotting -->
-        <dependency>
-            <groupId>org.openjfx</groupId>
-            <artifactId>javafx-controls</artifactId>
-            <version>26.0.1</version>
-        </dependency>
-        <dependency>
-            <groupId>org.openjfx</groupId>
-            <artifactId>javafx-swing</artifactId>
-            <version>26.0.1</version>
-        </dependency>
-        <!-- SvgPlot 窗口内预览：SVG→位图（不引入 javafx-web / WebKit） -->
-        <dependency>
-            <groupId>org.apache.xmlgraphics</groupId>
-            <artifactId>batik-transcoder</artifactId>
-            <version>1.17</version>
-        </dependency>
-        <!-- PNGTranscoder 写出 PNG 依赖 codec 模块注册的 WriteAdapter，否则运行时报 no WriteAdapter is available -->
-        <dependency>
-            <groupId>org.apache.xmlgraphics</groupId>
-            <artifactId>batik-codec</artifactId>
-            <version>1.17</version>
-        </dependency>
-        <dependency>
-            <groupId>org.apache.pdfbox</groupId>
-            <artifactId>pdfbox</artifactId>
-            <version>3.0.4</version>
-        </dependency>
 
         <!-- SLF4J API：库内记录日志，由应用提供绑定实现 -->
         <dependency>

@@ -54,7 +54,24 @@ public class SparseTensorMatmulTest {
         assertEquals(6.0, vals[2], 1e-12);
     }
 
-    @Test void gradientCheckerStyle() {
+    @Test void matmulSparseGradientToSparse() {
+        // Assert sparse matrix gradient dA from matmul backward
+        // A = [[0,2],[3,0]] @ H = [[1,0],[0,1]] → result = [[0,2],[3,0]]
+        // dA[i,j] = sum_k gradOut[i,k] * H[j,k]; gradOut is all ones (from sum backward)
+        // For edge (0,1): gradOut[0,:].H[1,:] = [1,1].[0,1] = 1
+        // For edge (1,0): gradOut[1,:].H[0,:] = [1,1].[1,0] = 1
+        int[] r = {0, 1}, c = {1, 0};
+        double[] v = {2.0, 3.0};
+        IDiffSparseMatrix A = AD.sparse(ISparseMatrix.fromCOO(r, c, v, 2, 2));
+        IDiffTensor H = AD.tensor(new double[]{1,0, 0,1}, 2, 2);
+        IDiffTensor result = A.matmul(H);
+        result.flattenValue().sum().backward();
+        double[] dA = A.getGradient().csrValues();
+        assertEquals(1.0, dA[0], 1e-10);
+        assertEquals(1.0, dA[1], 1e-10);
+    }
+
+    @Test void matmulSparseTimesDenseBackwardGradToDenseTwoNonzeros() {
         // Numerical gradient check: perturb H, verify dH matches finite diff
         int[] r = {0, 1}, c = {1, 0};
         double[] v = {0.5, 1.0};

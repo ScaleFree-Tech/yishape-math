@@ -1,15 +1,15 @@
 package com.yishape.lab.math.plot.svg.renderers;
 
 import com.yishape.lab.math.linalg.IMatrix;
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.ChartConfig;
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.SeriesData;
-import com.yishape.lab.math.plot.javafx.JavaFxThemeManager;
+import com.yishape.lab.math.plot.ChartConfig;
+import com.yishape.lab.math.plot.SeriesData;
+import com.yishape.lab.math.plot.ThemeManager;
 
 import java.util.*;
 
 /**
- * Pairplot SVG：p×p 格子与 {@link com.yishape.lab.math.plot.javafx.JavaFxPlot#renderMiniPane} 一致思路
- *（左/下内边距放刻度、无格子描边；JavaFx 仅 clip 不画矩形框）。
+ * Pairplot SVG：p×p 格子散点矩阵与直方图对角线
+ *（左/下内边距放刻度、无格子描边）。
  */
 public class SvgPairplotRenderer extends AbstractSvgChartRenderer {
 
@@ -22,7 +22,7 @@ public class SvgPairplotRenderer extends AbstractSvgChartRenderer {
 
     @Override
     protected void renderSvgContent(StringBuilder sb, SeriesData series,
-                                   ChartConfig config, JavaFxThemeManager themeManager) {
+                                   ChartConfig config, ThemeManager themeManager) {
         @SuppressWarnings("unchecked")
         IMatrix matrix = series.extraData != null
             ? (IMatrix) series.extraData.get("matrixData") : null;

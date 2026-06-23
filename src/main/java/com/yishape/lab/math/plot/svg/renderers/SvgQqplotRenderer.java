@@ -1,9 +1,9 @@
 package com.yishape.lab.math.plot.svg.renderers;
 
 import com.yishape.lab.math.linalg.IVector;
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.ChartConfig;
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.SeriesData;
-import com.yishape.lab.math.plot.javafx.JavaFxThemeManager;
+import com.yishape.lab.math.plot.ChartConfig;
+import com.yishape.lab.math.plot.SeriesData;
+import com.yishape.lab.math.plot.ThemeManager;
 
 import java.util.*;
 
@@ -14,7 +14,7 @@ public class SvgQqplotRenderer extends AbstractSvgChartRenderer {
 
     @Override
     protected void renderSvgContent(StringBuilder sb, SeriesData series,
-                                   ChartConfig config, JavaFxThemeManager themeManager) {
+                                   ChartConfig config, ThemeManager themeManager) {
         @SuppressWarnings("unchecked")
         double[] sorted = series.extraData != null
             ? (double[]) series.extraData.get("sortedData") : null;

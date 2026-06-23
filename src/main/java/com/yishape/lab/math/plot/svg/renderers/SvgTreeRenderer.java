@@ -1,10 +1,12 @@
 package com.yishape.lab.math.plot.svg.renderers;
 
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.ChartConfig;
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.SeriesData;
-import com.yishape.lab.math.plot.javafx.JavaFxThemeManager;
+import com.yishape.lab.math.plot.ChartConfig;
+import com.yishape.lab.math.plot.SeriesData;
+import com.yishape.lab.math.plot.ThemeManager;
 
 import java.util.*;
+
+import com.yishape.lab.util.Messages;
 
 /**
  * 树图SVG渲染器（水平层次布局，深度优先定位）。
@@ -13,13 +15,13 @@ public class SvgTreeRenderer extends AbstractSvgChartRenderer {
 
     @Override
     protected void renderSvgContent(StringBuilder sb, SeriesData series,
-                                   ChartConfig config, JavaFxThemeManager themeManager) {
+                                   ChartConfig config, ThemeManager themeManager) {
         @SuppressWarnings("unchecked")
         Map<String, Object> tree = series.extraData != null
             ? (Map<String, Object>) series.extraData.get("treeData") : null;
         if (tree == null) {
             sb.append("<text x=\"50%\" y=\"50%\" text-anchor=\"middle\" fill=\"#9ca3af\" font-size=\"13\">")
-              .append("树图需要 extraData.treeData（{name, children}）").append("</text>\n");
+              .append(Messages.get("plot.renderer.tree.missing_treedata")).append("</text>\n");
             return;
         }
 

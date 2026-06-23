@@ -1,12 +1,14 @@
 package com.yishape.lab.math.plot.svg.renderers;
 
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.ChartConfig;
-import com.yishape.lab.math.plot.javafx.JavaFxChartRenderer.SeriesData;
-import com.yishape.lab.math.plot.javafx.JavaFxThemeManager;
+import com.yishape.lab.math.plot.ChartConfig;
+import com.yishape.lab.math.plot.SeriesData;
+import com.yishape.lab.math.plot.ThemeManager;
 
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+
+import com.yishape.lab.util.Messages;
 
 /**
  * 旭日图 SVG：按子树权重递归划分整圆心角，每层为同心圆环上的扇区（多边形近似，避免弧方向错误）。
@@ -15,13 +17,13 @@ public class SvgSunburstRenderer extends AbstractSvgChartRenderer {
 
     @Override
     protected void renderSvgContent(StringBuilder sb, SeriesData series,
-                                   ChartConfig config, JavaFxThemeManager themeManager) {
+                                   ChartConfig config, ThemeManager themeManager) {
         @SuppressWarnings("unchecked")
         Map<String, Object> tree = series.extraData != null
             ? (Map<String, Object>) series.extraData.get("treeData") : null;
         if (tree == null) {
             sb.append("<text x=\"50%\" y=\"50%\" text-anchor=\"middle\" fill=\"#9ca3af\" font-size=\"13\">")
-              .append("旭日图需要 extraData.treeData（层级数据）").append("</text>\n");
+              .append(Messages.get("plot.renderer.sunburst.missing_treedata")).append("</text>\n");
             return;
         }
 
@@ -36,7 +38,7 @@ public class SvgSunburstRenderer extends AbstractSvgChartRenderer {
         int dMax = maxDepth(tree);
         if (dMax <= 0) {
             sb.append("<text x=\"50%\" y=\"50%\" text-anchor=\"middle\" fill=\"#9ca3af\" font-size=\"13\">")
-              .append("旭日图需要含 children 的树").append("</text>\n");
+              .append(Messages.get("plot.renderer.sunburst.no_children")).append("</text>\n");
             return;
         }
 
@@ -44,7 +46,7 @@ public class SvgSunburstRenderer extends AbstractSvgChartRenderer {
         List<Map<String, Object>> children = (List<Map<String, Object>>) tree.get("children");
         if (children == null || children.isEmpty()) {
             sb.append("<text x=\"50%\" y=\"50%\" text-anchor=\"middle\" fill=\"#9ca3af\" font-size=\"13\">")
-              .append("旭日图根节点无 children").append("</text>\n");
+              .append(Messages.get("plot.renderer.sunburst.root_no_children")).append("</text>\n");
             return;
         }
 
