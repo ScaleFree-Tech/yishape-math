@@ -143,11 +143,12 @@ public class RereDiffTensor implements IDiffTensor {
     /**
      * Returns the shape for backend serialization (JSON / binary protocol).
      *
-     * <p>Prefers {@link #exportShape()} when it carries extra metadata dimensions
-     * beyond the mathematical output shape (e.g. maxpool2d uses
+     * <p>Prefers {@link #exportShape()} whenever it is set — the module author
+     * explicitly declares the logical shape for backend execution. This covers
+     * both extra-dimensional metadata (e.g. maxpool2d uses
      * {@code [B,C,inH,inW,outH,outW]} 6D while {@link #shape()} is
-     * {@code [B,C,outH,outW]} 4D). Backend executors need the extra dimensions
-     * to correctly resolve input layout when stride doesn't divide evenly.</p>
+     * {@code [B,C,outH,outW]} 4D) and dimensionality reduction (e.g. LayerNorm
+     * reshapes {@code [B,seq,F]} 3D → {@code [B*seq,F]} 2D).</p>
      *
      * <p>All graph serializers ({@code TensorGraphExporter},
      * {@code TensorBinaryProtocol}, {@code ExportShapeValidator}) MUST use this
@@ -158,7 +159,7 @@ public class RereDiffTensor implements IDiffTensor {
      */
     public int[] serializationShape() {
         int[] raw = shape();
-        if (exportShape != null && exportShape.length > raw.length) {
+        if (exportShape != null) {
             return exportShape;
         }
         return raw;
