@@ -89,7 +89,7 @@ public class DoubleVectorComputer implements IDoubleVectorComputer,Serializable 
     private IDoubleVectorComputer fetchComputer(long size) {
         // Fast path: return cached base computer for non-GPU operations
         IDoubleVectorComputer base = resolvedBase;
-        if (base != null && !(ComputerConfig.USE_GPU && checkIfGPUSupported()
+        if (base != null && !(ComputerConfig.useGpu() && checkIfGPUSupported()
                 && size > ComputerConfig.GPU_VECTOR_THRESHOLD)) {
             return base;
         }
@@ -99,12 +99,12 @@ public class DoubleVectorComputer implements IDoubleVectorComputer,Serializable 
         synchronized (INIT_LOCK) {
             // Re-check after acquiring lock — another thread may have initialized
             IDoubleVectorComputer baseComputer = resolvedBase;
-            if (baseComputer != null && !(ComputerConfig.USE_GPU && checkIfGPUSupported()
+            if (baseComputer != null && !(ComputerConfig.useGpu() && checkIfGPUSupported()
                     && size > ComputerConfig.GPU_VECTOR_THRESHOLD)) {
                 return baseComputer;
             }
 
-            if (ComputerConfig.USE_SIMD && checkIfSIMDSupported()) {
+            if (ComputerConfig.useSimd() && checkIfSIMDSupported()) {
                 if (simd == null) {
                     try {
                         Class<?> simdClass = Class.forName("com.yishape.lab.math.compute.SIMDDoubleComputer");
@@ -133,7 +133,7 @@ public class DoubleVectorComputer implements IDoubleVectorComputer,Serializable 
             resolvedBase = baseComputer;
 
             // Step 2: wrap with GPU if available and enabled
-            if (ComputerConfig.USE_GPU && checkIfGPUSupported() && size > ComputerConfig.GPU_VECTOR_THRESHOLD) {
+            if (ComputerConfig.useGpu() && checkIfGPUSupported() && size > ComputerConfig.GPU_VECTOR_THRESHOLD) {
                 if (gpu == null) {
                     try {
                         Class<?> gpuClass = Class.forName("com.yishape.lab.math.compute.GPUDoubleComputer");

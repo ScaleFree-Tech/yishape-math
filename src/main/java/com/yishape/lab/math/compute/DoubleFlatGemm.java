@@ -60,6 +60,11 @@ public final class DoubleFlatGemm {
     }
 
     /**
+     * ╔══════════════════════════════════════════════════════════════════╗
+     * ║  PERF-CRITICAL: 5-tier dispatch (GPU→HPC→SIMD→scalar).         ║
+     * ║  DO NOT REPLACE with hand-written Java loops.                   ║
+     * ║  This is the SINGLE entry point for ALL f64 GEMM in training.   ║
+     * ╚══════════════════════════════════════════════════════════════════╝
      * C[m×n] = A[m×k] @ B[k×n], all row-major flat arrays.
      * Dispatch: GPU → HPC → SIMD → scalar.
      */
@@ -109,7 +114,7 @@ public final class DoubleFlatGemm {
             if (logFine) log.debug("flatMmulTransp GPU [{},{}]@[{},{}] transp={}", m, k, k, n, transp);
             return c;
         }
-        // 1. If no transpose needed, use full HPC → SIMD → scalar dispatch
+        // 1. If no transpose needed, use full GPU → HPC → SIMD → scalar dispatch
         if (transp == 0) {
             return flatMmul(a, m, k, b, n);
         }
@@ -182,7 +187,6 @@ public final class DoubleFlatGemm {
                 }
             }
             if (allGpu) return c;
-            // GPU failed mid-batch — reset and fall through to next backend
             java.util.Arrays.fill(c, 0.0);
         }
         // 1. Try HPC batch native

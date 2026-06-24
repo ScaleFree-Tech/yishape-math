@@ -2,10 +2,12 @@ package com.yishape.lab.math.optimize.autodiff;
 
 import com.yishape.lab.math.autodiff.AD;
 import com.yishape.lab.math.autodiff.IDiffVector;
+import com.yishape.lab.math.autodiff.graph.GpuGraphExecutor;
 import com.yishape.lab.math.compute.gpu.GpuOptionalRuntime;
 import com.yishape.lab.math.linalg.IDoubleVector;
 import com.yishape.lab.math.optimize.IOptimizer;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -33,7 +35,13 @@ public class ADGpuIntegrationTest {
         // Disable minElements threshold so GPU path is exercised even for tiny test graphs
         System.setProperty("yishape.gpu.minElements", "0");
         gpuPresent = GpuOptionalRuntime.isGpuAvailable();
+        GpuGraphExecutor.resetCooldown();
         System.out.println("GPU available: " + gpuPresent);
+    }
+
+    @BeforeEach
+    void resetGpuCooldown() {
+        GpuGraphExecutor.resetCooldown();
     }
 
     // ==================== Helper ====================

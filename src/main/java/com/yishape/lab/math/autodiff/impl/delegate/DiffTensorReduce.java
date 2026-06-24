@@ -412,12 +412,14 @@ public static IDiffTensor dot(RereDiffTensor a, IDiffTensor other) {
         double g = self.grad[0];
         double[] daBuf = AutodiffBufferPool.acquire(m);
         double[] dbBuf = AutodiffBufferPool.acquire(m);
-        double[] gb = vc.binaryOperate(bCopy, g,
+        // ∂a = g·b (grad of A comes from B's data); ∂b = g·a (grad of B from A's data).
+        // Names encode direction to prevent future transposition bugs.
+        double[] gradAfromB = vc.binaryOperate(bCopy, g,
             com.yishape.lab.math.compute.ops.BinaryOperation.MULTIPLY);
-        double[] ga = vc.binaryOperate(aCopy, g,
+        double[] gradBfromA = vc.binaryOperate(aCopy, g,
             com.yishape.lab.math.compute.ops.BinaryOperation.MULTIPLY);
-        System.arraycopy(gb, 0, daBuf, 0, m);
-        System.arraycopy(ga, 0, dbBuf, 0, m);
+        System.arraycopy(gradAfromB, 0, daBuf, 0, m);
+        System.arraycopy(gradBfromA, 0, dbBuf, 0, m);
         a.accGradFromPooled(daBuf, m);
         b.accGradFromPooled(dbBuf, m);
     };

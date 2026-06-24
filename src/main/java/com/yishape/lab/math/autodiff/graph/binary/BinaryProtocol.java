@@ -53,11 +53,12 @@ public final class BinaryProtocol {
     public static final int MIN_SUPPORTED_VERSION = 1;
 
     /**
-     * Wire format version actually written. Default is 1 for backward
-     * compatibility with existing Rust binaries (GPU/HPC). Opt into V2
-     * (TLV extension blocks) via {@code -Dyishape.ysgp.version=2}.
+     * Wire format version actually written. Fixed at 1 (GPU/HPC Rust parsers
+     * reject version != 1; the V2 opt-in was a dead path — see
+     * {@link TensorBinaryProtocol#WIRE_VERSION}). Retained as a constant for
+     * callers that read it.
      */
-    public static volatile int WIRE_VERSION = Integer.getInteger("yishape.ysgp.version", 1);
+    public static final int WIRE_VERSION = 1;
 
     // Flag bits
     public static final int FLAG_HAS_DATA    = 1 << 0;
@@ -128,11 +129,28 @@ public final class BinaryProtocol {
      */
     public static GraphResult deserializeResult(ByteBuffer buf) {
         buf.order(ByteOrder.LITTLE_ENDIAN);
+        // M1: bound-check before any allocation. A malformed/hostile buffer (or a
+        // truncated native result) must not trigger OOM via new double[hugeLen] nor
+        // throw a raw BufferUnderflowException. Minimum valid payload = loss(8)+numGrads(4).
+        // On any violation return a NaN-loss empty result so callers' NaN fallback fires.
+        if (buf.remaining() < 12) {
+            return new GraphResult(Double.NaN, List.of());
+        }
         double loss = buf.getDouble();
         int numGrads = buf.getInt();
-        List<double[]> grads = new ArrayList<>(numGrads);
+        if (numGrads < 0 || (long) numGrads * 4L > buf.remaining()) {
+            // Each grad needs at least its 4-byte length field; reject absurd counts.
+            return new GraphResult(Double.NaN, List.of());
+        }
+        List<double[]> grads = new ArrayList<>(Math.min(numGrads, 1024));
         for (int i = 0; i < numGrads; i++) {
+            if (buf.remaining() < 4) {
+                return new GraphResult(Double.NaN, List.of());
+            }
             int len = buf.getInt();
+            if (len < 0 || (long) len * 8L > buf.remaining()) {
+                return new GraphResult(Double.NaN, List.of());
+            }
             double[] g = new double[len];
             for (int j = 0; j < len; j++) g[j] = buf.getDouble();
             grads.add(g);

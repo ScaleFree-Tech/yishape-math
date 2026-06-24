@@ -12,6 +12,7 @@ import com.yishape.lab.math.compute.gpu.GpuSwitch;
 import com.yishape.lab.gpu.YishapeGpu;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
@@ -48,6 +49,11 @@ public class ProtocolContractTest {
         gpuPresent = GpuOptionalRuntime.isGpuAvailable();
         GpuGraphExecutor.resetCooldown();
         System.out.println("[Protocol] GPU " + (gpuPresent ? "present" : "absent"));
+    }
+
+    @BeforeEach
+    void resetGpuCooldown() {
+        GpuGraphExecutor.resetCooldown();
     }
 
     @AfterEach
@@ -681,52 +687,9 @@ public class ProtocolContractTest {
         }
     }
 
-    @Test void testV2WireFormat_byteIdenticalToV1() {
-        // V2 with no extensions adds 2 bytes per node for extension_block_len=0,
-        // plus the header version field changes from 1 to 2
-        double[] d1 = rand(8);
-        RereDiffTensor a = (RereDiffTensor) AD.tensor(d1, 8);
-        a.setRequiresGrad(true);
-        RereDiffTensor root = (RereDiffTensor) a.pow(2.0).sum();
-
-        ArrayList<RereDiffTensor> order = new ArrayList<>();
-        HashSet<RereDiffTensor> visited = new HashSet<>();
-        root.buildTopo(order, visited);
-
-        int savedWire = TensorBinaryProtocol.WIRE_VERSION;
-        TensorBinaryProtocol.WIRE_VERSION = 1;
-        try {
-            byte[] v1Bytes = TensorBinaryProtocol.toByteArray(
-                TensorBinaryProtocol.serializeGraph(root, order));
-
-            TensorBinaryProtocol.WIRE_VERSION = 2;
-            byte[] v2Bytes = TensorBinaryProtocol.toByteArray(
-                TensorBinaryProtocol.serializeGraph(root, order));
-
-            // V2 adds 2 bytes per node (u16 extension_block_len=0)
-            assertEquals(v1Bytes.length + order.size() * 2, v2Bytes.length,
-                "V2 should be exactly " + (order.size() * 2) + " bytes larger than V1");
-
-            // Verify prefix is identical EXCEPT the version field (bytes 4-7)
-            for (int j = 0; j < 4; j++) { // magic only
-                final int idx = j;
-                assertEquals(v1Bytes[idx], v2Bytes[idx],
-                    () -> "Magic byte mismatch at offset " + idx);
-            }
-            for (int j = 8; j < 12; j++) { // num_nodes
-                final int idx = j;
-                assertEquals(v1Bytes[idx], v2Bytes[idx],
-                    () -> "Header byte mismatch at offset " + idx);
-            }
-
-            // Scan V2 buffer with CachedGraph — should not throw
-            TensorBinaryProtocol.CachedGraph cg =
-                TensorBinaryProtocol.serializeGraphCached(root, order, 42);
-            assertNotNull(cg);
-        } finally {
-            TensorBinaryProtocol.WIRE_VERSION = savedWire;
-        }
-    }
+    // V2 wire format removed (L1): the GPU/HPC Rust parsers reject version != 1,
+    // so the V2 opt-in was a dead path that produced unparseable output. The former
+    // testV2WireFormat_byteIdenticalToV1 asserted that dead V2 byte layout.
 
     @Test void testValidateHeader_rejectsBadMagic() {
         java.nio.ByteBuffer buf = java.nio.ByteBuffer.allocate(12)

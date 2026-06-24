@@ -26,17 +26,38 @@ public final class GpuGraphExecutor {
     public static final int BINARY_THRESHOLD = 500;
 
     /**
-     * Minimum total element count for GPU execution. Graphs with fewer total elements
-     * skip GPU to avoid kernel launch overhead dominating compute time.
-     * Configurable via {@code -Dyishape.gpu.minElements=N}.
+     * Default minimum total element count for GPU execution. Graphs with fewer total
+     * elements skip GPU to avoid kernel launch overhead dominating compute time.
+     *
+     * <p>The <strong>live</strong> threshold is read dynamically from the
+     * {@code yishape.gpu.minElements} system property on each call via
+     * {@link #minElements()}, so it can be changed at runtime (e.g. by tests via
+     * {@code System.setProperty}) regardless of when this class is first loaded.
+     * This constant is retained as the documented default value.
      */
-    public static final int MIN_ELEMENTS = Integer.getInteger("yishape.gpu.minElements", 1000);
+    public static final int MIN_ELEMENTS = 1000;
+
+    /**
+     * Live GPU min-elements threshold, read from {@code yishape.gpu.minElements}
+     * on every call (default {@link #MIN_ELEMENTS}). Reading dynamically — rather
+     * than baking the value into a {@code static final} field at class-load time —
+     * ensures that runtime {@code System.setProperty} calls take effect even when
+     * another class triggered this class's initialization first. (Baking the value
+     * caused cross-test-class failures: a test's {@code @BeforeAll} that set the
+     * property was silently ignored if the class had already loaded.)
+     */
+    public static int minElements() {
+        return Math.max(0, Integer.getInteger("yishape.gpu.minElements", MIN_ELEMENTS));
+    }
 
     /**
      * Enables verbose graph-level debug output (ops, shapes, params per node).
-     * Set via {@code -Dyishape.gpu.verbose=true}.
+     * Read dynamically from {@code -Dyishape.gpu.verbose=true} so runtime changes
+     * take effect regardless of class-load order.
      */
-    private static final boolean VERBOSE = Boolean.getBoolean("yishape.gpu.verbose");
+    private static boolean isVerbose() {
+        return Boolean.getBoolean("yishape.gpu.verbose");
+    }
 
     // --- GPU failure cooldown (per-thread, prevents cross-thread pollution) ---
     private static final int COOLDOWN_THRESHOLD = 3;
@@ -66,10 +87,12 @@ public final class GpuGraphExecutor {
 
     static final class GpuCacheEntry {
         int structureHash = 0;
+        long structureHash64 = 0L; // M2: authoritative key — guards the int hash against collisions
         TensorBinaryProtocol.CachedGraph cachedGraph = null;
 
         void invalidate() {
             structureHash = 0;
+            structureHash64 = 0L;
             cachedGraph = null;
         }
     }
@@ -83,32 +106,85 @@ public final class GpuGraphExecutor {
     private GpuGraphExecutor() {}
 
     /**
+     * Attempt GPU graph execution for a tensor-based computation graph, returning
+     * the loss and per-leaf gradients WITHOUT mutating the live graph — the
+     * pure (copy-on-execute) entry point. The native run snapshots the graph and
+     * is a pure function of it; applying the returned gradients is a separate,
+     * explicit step ({@link RereDiffTensor#applyNativeGrads}).
+     *
+     * <p>Because the live graph is left intact, a {@code null} return (native
+     * unavailable or failed) lets the caller fall back to {@code loss.backward()}
+     * on the very same graph, and shared/reused leaves are never polluted by a
+     * detach side-effect. This is the contract that makes native graph execution
+     * safe to leave ON in training.
+     *
+     * @param root the tensor graph root node
+     * @return the loss + aligned per-leaf gradients, or {@code null} if GPU is
+     *         unavailable or execution failed (caller falls back to CPU backward)
+     */
+    public static NativeGraphResult tryExecutePure(RereDiffTensor root) {
+        return tryExecutePureInternal(root);
+    }
+
+    /** Vector overload — delegates to the tensor via {@link RereDiffVector#tensor}. */
+    public static NativeGraphResult tryExecutePure(RereDiffVector root) {
+        return tryExecutePure(root.tensor);
+    }
+
+    /**
+     * Attempt GPU graph execution — <strong>deprecated</strong> apply-and-detach
+     * wrapper retained for migration. Returns the loss and, as a side effect,
+     * accumulates the native grads onto the live leaves via {@code accGrad} and
+     * detaches non-leaf nodes (nulls {@code inputs}/{@code backwardFn}).
+     *
+     * <p>Prefer {@link #tryExecutePure} + {@link RereDiffTensor#applyNativeGrads}:
+     * that path does not mutate the live graph and is safe for training loops.
+     * This wrapper exists so single-shot callers (optimization tests that rebuild
+     * a throwaway graph each eval) are unaffected during migration.
+     *
+     * @return loss value, or {@link Double#NaN} if GPU is unavailable or fails
+     */
+    public static double tryExecute(RereDiffTensor root) {
+        NativeGraphResult r = tryExecutePureInternal(root);
+        if (r == null) return Double.NaN;
+        RereDiffTensor.applyNativeGrads(r.leaves(), r.grads());
+        // Detach + sync the (still-intact) live graph for backward compatibility.
+        // tryExecutePureInternal leaves the per-thread topo populated with `order`.
+        ArrayList<RereDiffTensor> order = TENSOR_TOPO.get();
+        detachGraphAfterNativeExecution(order);
+        com.yishape.lab.math.autodiff.impl.FloatDiffTensor.syncDoubleLeaves(order);
+        return r.loss();
+    }
+
+    /**
      * Attempt GPU graph execution for a vector-based graph.
      * Delegates to the tensor-native path via {@link RereDiffVector#tensor}.
+     * @deprecated use {@link #tryExecutePure(RereDiffVector)}
      */
+    @Deprecated
     public static double tryExecute(RereDiffVector root) {
         return tryExecute(root.tensor);
     }
 
     /**
-     * Attempt GPU graph execution for a tensor-based computation graph.
-     * Exports via {@link TensorGraphExporter} and delegates to the GPU bridge.
-     *
-     * @param root the tensor graph root node
-     * @return loss value, or {@link Double#NaN} if GPU is unavailable or fails
+     * Pure native run: does all the orchestration (cooldown, min-elements gate,
+     * shape validation, supported-op check, binary path with skeleton cache, JSON
+     * fallback) but returns the parsed gradients instead of applying+detaching.
+     * The live {@code RereDiffTensor} tree is left byte-for-byte unchanged.
+     * Returns {@code null} when GPU is unavailable or every path failed.
      */
-    public static double tryExecute(RereDiffTensor root) {
+    private static NativeGraphResult tryExecutePureInternal(RereDiffTensor root) {
         if (log.isDebugEnabled()) {
-            log.debug("tryExecute called for op={} shape={}", root.opTag(), java.util.Arrays.toString(root.shape()));
+            log.debug("tryExecutePure called for op={} shape={}", root.opTag(), java.util.Arrays.toString(root.shape()));
         }
-        if (!GpuConfig.allowAttempts()) { return Double.NaN; }
-        if (!GpuOptionalRuntime.isGpuAvailable()) { return Double.NaN; }
+        if (!GpuConfig.allowAttempts()) { return null; }
+        if (!GpuOptionalRuntime.isGpuAvailable()) { return null; }
 
         // GPU cooldown: skip after repeated consecutive failures (per-thread)
         int[] cd = GPU_COOLDOWN.get();
         if (cd[1] > 0) {
             cd[1]--;
-            return Double.NaN;
+            return null;
         }
 
         ArrayList<RereDiffTensor> order = TENSOR_TOPO.get();
@@ -127,29 +203,35 @@ public final class GpuGraphExecutor {
         for (RereDiffTensor v : order) {
             totalElements += v.totalSize();
         }
-        if (totalElements < MIN_ELEMENTS) {
+        int minElements = minElements();
+        if (totalElements < minElements) {
             if (log.isDebugEnabled()) {
                 log.debug("GPU skipped: graph has {} total elements (<{} threshold)",
-                    totalElements, MIN_ELEMENTS);
+                    totalElements, minElements);
             }
-            return Double.NaN;
+            return null;
         }
 
         // Shape validation (per-thread cached: skip when topology unchanged).
         GpuCacheEntry cacheEntry = GPU_CACHE.get();
         int structureHash = ExportShapeValidator.computeStructureHash(order);
-        if (structureHash != cacheEntry.structureHash) {
+        long structureHash64 = ExportShapeValidator.computeStructureHash64(order);
+        // M2: only treat topology as unchanged when BOTH the 32-bit and 64-bit hashes
+        // match the cached values. The 32-bit hash alone collides too easily across
+        // real graphs and would skip validation on a genuinely new topology.
+        if (structureHash != cacheEntry.structureHash || structureHash64 != cacheEntry.structureHash64) {
             ExportShapeValidator.Result validation = ExportShapeValidator.validate(order);
             if (validation.hasErrors()) {
                 log.error("GPU graph export BLOCKED: shape validation failed:\n{}", validation);
-                return Double.NaN;
+                return null;
             }
-            if (validation.hasWarnings() && VERBOSE) {
+            if (validation.hasWarnings() && isVerbose()) {
                 log.debug("GPU shape validation warning: {}", validation);
             }
             cacheEntry.structureHash = structureHash;
+            cacheEntry.structureHash64 = structureHash64;
         }
-        if (VERBOSE && log.isDebugEnabled()) {
+        if (isVerbose() && log.isDebugEnabled()) {
             java.util.LinkedHashSet<String> seenOps = new java.util.LinkedHashSet<>();
             for (RereDiffTensor v : order) {
                 if (v.opTag() != null) seenOps.add(v.opTag());
@@ -208,7 +290,7 @@ public final class GpuGraphExecutor {
             if (v.totalSize() == 0 && !v.isLeaf()) {
                 log.warn("GPU skipped: zero-size node op='{}' shape={} — would crash wgpu",
                     v.opTag(), java.util.Arrays.toString(v.shape()));
-                return Double.NaN;
+                return null;
             }
         }
         for (RereDiffTensor v : order) {
@@ -218,7 +300,7 @@ public final class GpuGraphExecutor {
                 if (REPORTED_UNSUPPORTED_OPS.add(v.opTag())) {
                     log.warn("GPU tensor graph fallback: {}", msg);
                 }
-                return NativeStrictMode.failOrNaN("GPU", msg);
+                return null;
             }
         }
 
@@ -228,28 +310,29 @@ public final class GpuGraphExecutor {
             if (v.isLeaf()) leaves.add(v);
         }
 
-        // Try binary path first (use cached graph when topology unchanged)
+        // Try binary path first (use cached graph when topology unchanged).
+        // M2: gate on the 64-bit hash (not just the 32-bit one) — a 32-bit collision
+        // across two topologies would otherwise reuse graph A's skeleton for graph B,
+        // writing graph B's leaf data at graph A's offsets → silently corrupt serialization.
         TensorBinaryProtocol.CachedGraph cached = cacheEntry.cachedGraph;
-        double binaryResult;
-        if (cached != null && cacheEntry.structureHash == cached.structureHash()) {
+        NativeGraphResult binaryResult;
+        if (cached != null && cacheEntry.structureHash64 == cached.structureHash64()) {
             binaryResult = tryExecuteTensorBinaryIncremental(order, leaves, cached, cacheEntry);
         } else {
             binaryResult = tryExecuteTensorBinaryFull(root, order, leaves, cacheEntry);
         }
-        if (!Double.isNaN(binaryResult)) {
+        if (binaryResult != null) {
             GPU_COOLDOWN.get()[0] = 0; // reset on success
-            // Build cache skeleton AFTER successful execution but BEFORE detach,
-            // so the graph structure is still intact for serialization.
+            // Build cache skeleton AFTER successful execution. The pure path does NOT
+            // detach, so the graph structure is intact for serialization regardless.
             if (cacheEntry.cachedGraph == null) {
                 try {
                     cacheEntry.cachedGraph = TensorBinaryProtocol.serializeGraphCached(
-                        root, order, cacheEntry.structureHash);
+                        root, order, cacheEntry.structureHash, cacheEntry.structureHash64);
                 } catch (Exception e) {
                     if (log.isDebugEnabled()) log.debug("GPU cache build failed (non-fatal)", e);
                 }
             }
-            detachGraphAfterNativeExecution(order);
-            com.yishape.lab.math.autodiff.impl.FloatDiffTensor.syncDoubleLeaves(order);
             return binaryResult;
         }
         // In strict mode, binary path failure is a bug — surface it immediately
@@ -259,7 +342,7 @@ public final class GpuGraphExecutor {
                 + "' — likely unsupported op, protocol mismatch, or Rust bug. "
                 + "Run without -Dyishape.strictNative to fall back to JSON.");
         }
-        log.debug("GPU binary path returned NaN for op={}, trying JSON fallback", root.opTag());
+        log.debug("GPU binary path returned null for op={}, trying JSON fallback", root.opTag());
 
         // NOTE: The isolated worker guard that blocked JSON fallback has been REMOVED.
         // Previously, when an isolated worker existed and binary path failed, the guard
@@ -273,21 +356,21 @@ public final class GpuGraphExecutor {
         if (Boolean.getBoolean("yishape.gpu.blockJsonFallback")) {
             log.warn("GPU binary path failed, blockJsonFallback=true blocks JSON fallback. "
                 + "Remove -Dyishape.gpu.blockJsonFallback to permit in-process fallback.");
-            return Double.NaN;
+            return null;
         }
 
-        if (VERBOSE && log.isDebugEnabled()) {
-            log.debug("GPU binary path returned NaN for op={}, trying JSON fallback", root.opTag());
+        if (isVerbose() && log.isDebugEnabled()) {
+            log.debug("GPU binary path returned null for op={}, trying JSON fallback", root.opTag());
         }
 
         // Export and execute (JSON fallback, leaves already collected above)
         String json = TensorGraphExporter.toJson(root);
-        if (VERBOSE && log.isDebugEnabled()) {
+        if (isVerbose() && log.isDebugEnabled()) {
             log.debug("GPU toJson returned {} chars", json != null ? json.length() : 0);
         }
         if (json == null) {
             log.debug("GPU tensor graph fallback: JSON export failed");
-            return NativeStrictMode.failOrNaN("GPU", "JSON export failed for op='%s'", root.opTag());
+            return null;
         }
         if (order.size() > BINARY_THRESHOLD) {
             log.warn("GPU graph has {} nodes (>{}); JSON path should be avoided — "
@@ -296,13 +379,11 @@ public final class GpuGraphExecutor {
 
         String resultJson = GpuOptionalRuntime.tryExecuteGraph(json);
         if (resultJson == null) {
-            if (VERBOSE && log.isDebugEnabled()) {
+            if (isVerbose() && log.isDebugEnabled()) {
                 log.debug("GPU Rust execution returned null, nodes={} leaves={}", order.size(), leaves.size());
             }
             trackGpuFailure();
-            return NativeStrictMode.failOrNaN("GPU",
-                "Rust execution returned null (nodes=%d, leaves=%d) — likely wgpu crash or unsupported op",
-                order.size(), leaves.size());
+            return null;
         }
 
         try {
@@ -311,40 +392,38 @@ public final class GpuGraphExecutor {
             //   exponent for pow/powSum, divisor n for mean/div, alpha for activations.
             // Treating it as batchSize would incorrectly divide loss/grads (e.g. powSum
             // with scalarParam=2 gives halved results). Each GPU op must be self-contained.
-            double loss = applyTensorGradientsFromJson(root, leaves, resultJson);
-            if (!Double.isNaN(loss)) {
+            NativeGraphResult r = parseTensorGradientsFromJson(leaves, resultJson);
+            if (r != null) {
                 GPU_COOLDOWN.get()[0] = 0; // reset cooldown on success
-                detachGraphAfterNativeExecution(order);
-                com.yishape.lab.math.autodiff.impl.FloatDiffTensor.syncDoubleLeaves(order);
             }
-            return loss;
+            return r;
         } catch (Exception e) {
             trackGpuFailure();
             log.debug("GPU graph execution failed", e);
-            return NativeStrictMode.failOrNaN("GPU",
-                "JSON result parsing failed: %s", e.getMessage());
+            return null;
         }
     }
 
-    /** Parse JSON result and apply gradients to tensor leaves. */
-    private static double applyTensorGradientsFromJson(RereDiffTensor root,
+    /**
+     * Parse JSON result into a {@link NativeGraphResult} — pure: does NOT call
+     * {@code accGrad} and does NOT mutate the live graph. The caller applies the
+     * returned gradients explicitly via {@link RereDiffTensor#applyNativeGrads}.
+     * Returns {@code null} on any parse/validation failure (count or length
+     * mismatch); no partial result is returned.
+     */
+    private static NativeGraphResult parseTensorGradientsFromJson(
             ArrayList<RereDiffTensor> leaves, String resultJson) {
         double loss = extractDoubleField(resultJson, "loss");
-        if (Double.isNaN(loss)) return Double.NaN;
+        if (Double.isNaN(loss)) return null;
 
         int gradStart = resultJson.indexOf("\"grads\"");
         if (gradStart < 0) gradStart = resultJson.indexOf("\"gradients\"");
-        if (gradStart < 0) return Double.NaN;
+        if (gradStart < 0) return null;
         int arrStart = resultJson.indexOf('[', gradStart);
-        if (arrStart < 0) return Double.NaN;
+        if (arrStart < 0) return null;
         int arrEnd = findMatchingBracket(resultJson, arrStart);
-        if (arrEnd < 0) return Double.NaN;
+        if (arrEnd < 0) return null;
 
-        // Two-pass: parse + validate ALL gradients first, then accGrad. A failure
-        // (count or length mismatch) must return NaN WITHOUT having written any
-        // leaf gradient — otherwise the caller's CPU-fallback backward() would
-        // accumulate on top of the partial GPU grads, silently doubling them.
-        // (Phase 4.3 §7f root cause: accGrad-in-loop before full validation.)
         int pos = arrStart + 1;
         java.util.List<double[]> parsed = new java.util.ArrayList<>();
         while (pos < arrEnd) {
@@ -357,7 +436,6 @@ public final class GpuGraphExecutor {
 
             String inner = resultJson.substring(pos + 1, innerEnd);
             String[] rawTokens = inner.split(",");
-            // Count valid (non-empty) tokens to handle trailing commas or sparse arrays
             int validCount = 0;
             for (String t : rawTokens) {
                 if (!t.trim().isEmpty()) validCount++;
@@ -377,23 +455,18 @@ public final class GpuGraphExecutor {
             log.warn("GPU tensor returned {} gradients, expected {} leaves — falling back to CPU (no grads written)",
                 parsed.size(), leaves.size());
             trackGpuFailure();
-            return Double.NaN;
+            return null;
         }
-        // C23: verify every gradient length matches its leaf BEFORE any accGrad.
         for (int i = 0; i < parsed.size(); i++) {
             long leafSize = leaves.get(i).totalSize();
             if (parsed.get(i).length != leafSize) {
                 log.warn("GPU tensor gradient length mismatch at leaf {}: got {} expected {} — falling back to CPU (no grads written)",
                     i, parsed.get(i).length, leafSize);
                 trackGpuFailure();
-                return Double.NaN;
+                return null;
             }
         }
-        // All validated — safe to accumulate.
-        for (int i = 0; i < parsed.size(); i++) {
-            leaves.get(i).accGrad(parsed.get(i));
-        }
-        return loss;
+        return new NativeGraphResult(loss, new java.util.ArrayList<>(leaves), parsed);
     }
 
     /**
@@ -444,39 +517,44 @@ public final class GpuGraphExecutor {
      * Cache skeleton is built AFTER successful GPU execution (not here) to avoid
      * side-effects from {@code serializeGraphCached} during the critical path.
      */
-    private static double tryExecuteTensorBinaryFull(RereDiffTensor root,
+    private static NativeGraphResult tryExecuteTensorBinaryFull(RereDiffTensor root,
             ArrayList<RereDiffTensor> order, ArrayList<RereDiffTensor> leaves,
             GpuCacheEntry cacheEntry) {
         try {
             java.nio.ByteBuffer buf = TensorBinaryProtocol.serializeGraph(root, order);
             byte[] data = new byte[buf.remaining()];
             buf.get(data);
-            return executeBinaryAndApplyGrads(order, leaves, data, cacheEntry);
+            return executeBinaryAndCollectGrads(order, leaves, data, cacheEntry);
         } catch (Exception e) {
             if (log.isDebugEnabled()) log.debug("GPU full binary execution failed", e);
             trackGpuFailure();
             cacheEntry.invalidate();
-            return Double.NaN;
+            return null;
         }
     }
 
     /** Incremental: clone cached skeleton, overwrite leaf data, execute. */
-    private static double tryExecuteTensorBinaryIncremental(
+    private static NativeGraphResult tryExecuteTensorBinaryIncremental(
             ArrayList<RereDiffTensor> order, ArrayList<RereDiffTensor> leaves,
             TensorBinaryProtocol.CachedGraph cached, GpuCacheEntry cacheEntry) {
         try {
             byte[] data = cached.updateLeafData(order);
-            return executeBinaryAndApplyGrads(order, leaves, data, cacheEntry);
+            return executeBinaryAndCollectGrads(order, leaves, data, cacheEntry);
         } catch (Exception e) {
             if (log.isDebugEnabled()) log.debug("GPU incremental binary execution failed", e);
             trackGpuFailure();
             cacheEntry.invalidate();
-            return Double.NaN;
+            return null;
         }
     }
 
-    /** Send binary data to GPU, parse result, apply gradients to leaves. */
-    private static double executeBinaryAndApplyGrads(
+    /**
+     * Send binary data to GPU, parse result into a {@link NativeGraphResult} — pure:
+     * does NOT call {@code accGrad} and does NOT mutate the live graph. Returns
+     * {@code null} on any failure (null result, NaN loss, count/length mismatch);
+     * on a mid-loop length mismatch no partial result is returned.
+     */
+    private static NativeGraphResult executeBinaryAndCollectGrads(
             ArrayList<RereDiffTensor> order, ArrayList<RereDiffTensor> leaves,
             byte[] data, GpuCacheEntry cacheEntry) {
         if (log.isDebugEnabled()) {
@@ -487,7 +565,7 @@ public final class GpuGraphExecutor {
         if (resultBytes == null || resultBytes.length == 0) {
             log.debug("GPU binary execution returned null/empty result");
             cacheEntry.invalidate();
-            return Double.NaN;
+            return null;
         }
         if (log.isDebugEnabled()) {
             log.debug("GPU binary execution returned {} bytes", resultBytes.length);
@@ -500,7 +578,7 @@ public final class GpuGraphExecutor {
         double loss = parsed.loss();
         if (Double.isNaN(loss)) {
             cacheEntry.invalidate();
-            return Double.NaN;
+            return null;
         }
 
         // NOTE: no batchSize normalization. root.scalarParam stores op-specific
@@ -510,8 +588,9 @@ public final class GpuGraphExecutor {
         if (grads.size() != leaves.size()) {
             log.warn("GPU binary grad count mismatch: got {} leaves, expected {}",
                 grads.size(), leaves.size());
+            trackGpuFailure();
             cacheEntry.invalidate();
-            return Double.NaN;
+            return null;
         }
 
         if (log.isDebugEnabled()) {
@@ -519,9 +598,6 @@ public final class GpuGraphExecutor {
                 loss, grads.size(), order.size());
         }
 
-        // Two-pass: validate every gradient length BEFORE any accGrad. A mid-loop
-        // mismatch must not leave partial grads on earlier leaves — the caller's
-        // CPU-fallback backward() would accumulate on top, silently doubling them.
         for (int i = 0; i < grads.size(); i++) {
             long leafSize = leaves.get(i).totalSize();
             if (grads.get(i).length != leafSize) {
@@ -529,13 +605,10 @@ public final class GpuGraphExecutor {
                     i, grads.get(i).length, leafSize);
                 trackGpuFailure();
                 cacheEntry.invalidate();
-                return Double.NaN;
+                return null;
             }
         }
-        for (int i = 0; i < grads.size(); i++) {
-            leaves.get(i).accGrad(grads.get(i));
-        }
-        return loss;
+        return new NativeGraphResult(loss, new java.util.ArrayList<>(leaves), grads);
     }
 
     private static double extractDoubleField(String json, String field) {

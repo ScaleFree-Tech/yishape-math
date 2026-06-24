@@ -189,6 +189,29 @@ public class Phase2_5OpsTest {
         assertNotNull(logits.grad());
     }
 
+    /**
+     * H8 regression: when logits do NOT require grad but the target DOES, the
+     * BCE-with-logits loss must still route a gradient to the target. The old
+     * guard {@code !tensor.requiresGrad} short-circuited to a ConstantDiffTensor,
+     * silently dropping the target gradient.
+     */
+    @Test public void testBceWithLogitsLoss_targetGradRouted_whenLogitsDoNotRequireGrad() {
+        // logits all nonzero so dt = -scale·logits is nonzero at every element
+        // (a zero logit legitimately yields dt=0, which would mask the assertion).
+        IDiffTensor logits = AD.constantTensor(new double[]{5, -5, 2}, 3);   // requiresGrad = false
+        IDiffTensor target = AD.leafTensor(new double[]{1, 0, 1}, 3);
+        target.setRequiresGrad(true);
+        IDiffTensor loss = logits.bceWithLogitsLoss(target);
+        loss.backward();
+        assertNotNull(target.grad(), "target grad dropped by narrow requiresGrad guard (H8)");
+        double[] tg = target.grad().toDoubleArray();
+        assertEquals(3, tg.length);
+        for (double v : tg) {
+            assertTrue(Double.isFinite(v), "target grad finite");
+            assertNotEquals(0.0, v, 1e-15, "target grad nonzero (silently dropped pre-fix)");
+        }
+    }
+
     @Test public void testNllLoss() {
         IDiffTensor logProbs = AD.leafTensor(new double[]{
             Math.log(0.9), Math.log(0.1),

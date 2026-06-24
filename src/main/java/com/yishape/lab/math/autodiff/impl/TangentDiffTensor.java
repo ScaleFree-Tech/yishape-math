@@ -662,7 +662,17 @@ public class TangentDiffTensor implements IDiffTensor {
             double[] t = COMPUTER.binaryOperate(dta, adta, BinaryOperation.ADD);
             return new TangentDiffTensor(p, new RereDoubleTensor(t, p.shape()), List.of(this, o), p);
         }
-        // other is constant: JVP = dA * B (∂other = 0)
+        // other is constant: JVP = dA * B (∂other = 0). This is only valid when
+        // other genuinely carries no tangent. A plain differentiable operand here
+        // (a RereDiffTensor leaf with requiresGrad=true but no tangent) means the
+        // user mixed a reverse-mode leaf into a forward-mode JVP — its derivative
+        // w.r.t. the seed would be silently dropped (∂other=0). Refuse rather than
+        // return a wrong JVP (M16).
+        if (other instanceof IDiffTensor dt && dt.requiresGrad()) {
+            throw new UnsupportedOperationException(
+                "TangentDiffTensor.mmul: constant-branch operand requires grad but has no tangent; "
+                + "wrap it in a TangentDiffTensor to track its derivative, or mark it requiresGrad=false");
+        }
         RereDiffTensor p = (RereDiffTensor) primal.mmul(other);
         IDoubleTensor t = this.tangent.mmul(other);
         return new TangentDiffTensor(p, (RereDoubleTensor) (t instanceof RereDoubleTensor rt ? rt : new RereDoubleTensor(t.toDoubleArray(), t.shape())), List.of(this), p);
@@ -710,6 +720,12 @@ public class TangentDiffTensor implements IDiffTensor {
         RereDiffTensor p = (RereDiffTensor) primal.indexSelect(dim, index);
         return new TangentDiffTensor(p, this.tangent.gather(dim, index), List.of(this), p);
     }
+    /**
+     * Non-differentiable terminal op (M16): returns the sort permutation of the
+     * primal only. The tangent is NOT propagated — argsort's output is integer
+     * indices with no meaningful derivative. Do not chain differentiable ops off
+     * the result expecting a JVP.
+     */
     @Override public IDiffTensor argsort(int dim, boolean descending) { return (IDiffTensor) primal.argsort(dim, descending); }
     @Override public IDiffTensor scatter(int dim, IDoubleTensor index, IDoubleTensor source) {
         RereDiffTensor p = (RereDiffTensor) primal.scatter(dim, index, source instanceof TangentDiffTensor s ? s.primal : source);
@@ -752,6 +768,12 @@ public class TangentDiffTensor implements IDiffTensor {
         RereDiffTensor p = (RereDiffTensor) primal.unfold(dim, size, stride, dilation);
         return new TangentDiffTensor(p, this.tangent.unfold(dim, size, stride, dilation), List.of(this), p);
     }
+    /**
+     * Non-differentiable terminal op (M16): returns the indices of nonzero
+     * elements of the primal only. The tangent is NOT propagated — the output is
+     * integer indices with no meaningful derivative. Do not chain differentiable
+     * ops off the result expecting a JVP.
+     */
     @Override public IDiffTensor nonzero() { return (IDiffTensor) primal.nonzero(); }
     @Override public IDiffTensor maskedSelect(IDoubleTensor mask) {
         RereDiffTensor p = (RereDiffTensor) primal.maskedSelect(mask);
@@ -1515,6 +1537,20 @@ public class TangentDiffTensor implements IDiffTensor {
         TangentDiffTensor k = (TangentDiffTensor) key;
         TangentDiffTensor v = (TangentDiffTensor) vTensor;
         TangentDiffTensor m = (TangentDiffTensor) mask;
+        // M16: the JVP below only propagates V's tangent — the softmax derivative
+        // w.r.t. Q and K (dQ, dK) is NOT implemented and is dropped. If Q or K
+        // carry a nonzero tangent, the result would be a silently-wrong JVP; refuse
+        // rather than return bad values. Use abs-max (accelerated) to detect.
+        DoubleVectorComputer vcChk = COMPUTER;
+        double[] qTan = this.tangent.toDoubleArray();
+        double[] kTan = k.tangent.toDoubleArray();
+        double qMaxAbs = vcChk.reduceOperate(vcChk.universalOperate(qTan, UniversalOperation.ABS, 0.0), ReduceOperation.MAX);
+        double kMaxAbs = vcChk.reduceOperate(vcChk.universalOperate(kTan, UniversalOperation.ABS, 0.0), ReduceOperation.MAX);
+        if (qMaxAbs != 0.0 || kMaxAbs != 0.0) {
+            throw new UnsupportedOperationException(
+                "TangentDiffTensor.scaledDotProductAttention: JVP only supports a nonzero V tangent; "
+                + "Q/K tangents must be zero (their softmax derivative is not implemented).");
+        }
         RereDiffTensor p = (RereDiffTensor) primal.scaledDotProductAttention(
             k.primal, v.primal, m != null ? m.primal : null, dropout);
         // JVP for attention: Q and K tangents are zero → softmax derivative term = 0.

@@ -119,6 +119,61 @@ public final class BatchedDiffTensor implements IDiffTensor {
     }
 
     /**
+     * Dynamic read of {@code -Dyishape.batch.assert} (default false). NOT baked into a
+     * static final — baking would freeze the value at class-init and make runtime
+     * {@code System.setProperty} ineffective (the init-order footgun that broke
+     * GPU/HPC/SIMD thresholds). Debug-only: every structural exit pays a check when on.
+     */
+    static boolean batchAssertEnabled() {
+        return Boolean.parseBoolean(System.getProperty("yishape.batch.assert", "false"));
+    }
+
+    /**
+     * Debug hook (IC8, §10 item 2): assert a tensor that should still carry batch context
+     * actually does — it is batched ({@link #isBatched()}), at the expected nesting depth,
+     * and its physical rank has not collapsed below the batch-axis count (a reduction that
+     * dropped the batch dim would otherwise silently mis-shift dims downstream).
+     *
+     * <p>Gated by {@code -Dyishape.batch.assert=true} (off by default — zero hot-path cost
+     * otherwise). Intended as the math-side callback for dl's
+     * {@code DimensionIntegrityChecker}: after any split/chunk/unbind/unstack/detach or
+     * a backward/syncGradients step, call this on each tensor that must still be batched.
+     * A violation here is exactly the "BatchedDiffTensor exit leaked a degenerate parent
+     * type" failure mode that drops the batch axis without any exception.</p>
+     *
+     * @param t the tensor to inspect (null is a no-op)
+     * @param expectedNestingDepth the batch nesting depth that must be preserved
+     */
+    public static void assertBatchedContext(IDiffTensor t, int expectedNestingDepth) {
+        if (!batchAssertEnabled() || t == null) return;
+        if (!t.isBatched() || t.batchDimCount() != expectedNestingDepth) {
+            throw new IllegalStateException(
+                "BatchedDiffTensor batch-context lost: expected isBatched=true nestingDepth="
+                + expectedNestingDepth + " but got isBatched=" + t.isBatched()
+                + " batchDimCount=" + t.batchDimCount()
+                + " (type=" + t.getClass().getSimpleName()
+                + " shape=" + java.util.Arrays.toString(t.shape())
+                + ") — an exit op leaked a degenerate parent type and dropped the batch axis");
+        }
+        if (t.rank() < expectedNestingDepth) {
+            throw new IllegalStateException(
+                "BatchedDiffTensor batch axis collapsed: physical rank=" + t.rank()
+                + " < nestingDepth=" + expectedNestingDepth
+                + " (type=" + t.getClass().getSimpleName()
+                + " shape=" + java.util.Arrays.toString(t.shape())
+                + ") — a reduction likely dropped the batch dimension");
+        }
+    }
+
+    /** Assert every element of a split/chunk/unbind result preserved batch context. */
+    private IDiffTensor[] assertAllBatched(IDiffTensor[] arr) {
+        if (batchAssertEnabled()) {
+            for (IDiffTensor t : arr) assertBatchedContext(t, nestingDepth);
+        }
+        return arr;
+    }
+
+    /**
      * Shift all dimension indices in a permute array by nestingDepth and prepend
      * nestingDepth zeros for batch dimensions. E.g., depth=2: user permute(1,0)
      * on [B2,B1,M,N] → we execute permute(0,1,3,2).
@@ -858,10 +913,10 @@ public final class BatchedDiffTensor implements IDiffTensor {
     }
     @Override public IDiffTensor trace() { return wrap(data.trace()); }
     @Override public IDiffTensor logSumExp(int dim, boolean keepdim) { return wrap(data.logSumExp(shift(dim), keepdim)); }
-    @Override public IDiffTensor[] split(int splitSize, int dim) { return wrapAll(data.split(splitSize, shift(dim))); }
-    @Override public IDiffTensor[] split(int[] splitSizes, int dim) { return wrapAll(data.split(splitSizes, shift(dim))); }
-    @Override public IDiffTensor[] chunk(int chunks, int dim) { return wrapAll(data.chunk(chunks, shift(dim))); }
-    @Override public IDiffTensor[] unbind(int dim) { return wrapAll(data.unbind(shift(dim))); }
+    @Override public IDiffTensor[] split(int splitSize, int dim) { return assertAllBatched(wrapAll(data.split(splitSize, shift(dim)))); }
+    @Override public IDiffTensor[] split(int[] splitSizes, int dim) { return assertAllBatched(wrapAll(data.split(splitSizes, shift(dim)))); }
+    @Override public IDiffTensor[] chunk(int chunks, int dim) { return assertAllBatched(wrapAll(data.chunk(chunks, shift(dim)))); }
+    @Override public IDiffTensor[] unbind(int dim) { return assertAllBatched(wrapAll(data.unbind(shift(dim)))); }
 
     // ==================== accessors ====================
 
@@ -888,7 +943,11 @@ public final class BatchedDiffTensor implements IDiffTensor {
     @Override public List<IDoubleTensor> unstack(int dim) { return wrapAllList(data.unstack(shift(dim))); }
     @Override public IDiffVector flattenValue() { return data.flattenValue(); }
     @Override public IDiffVector flattenGrad() { return data.flattenGrad(); }
-    @Override public IDiffTensor detach() { return wrap(data.detach()); }
+    @Override public IDiffTensor detach() {
+        IDiffTensor r = wrap(data.detach());
+        assertBatchedContext(r, nestingDepth);
+        return r;
+    }
     @Override public boolean requiresGrad() { return data.requiresGrad(); }
     @Override public IDiffTensor setRequiresGrad(boolean requiresGrad) { return wrap(data.setRequiresGrad(requiresGrad)); }
     @Override public IDoubleTensor grad() { return data.grad(); }
@@ -901,8 +960,17 @@ public final class BatchedDiffTensor implements IDiffTensor {
     @Override public double minAll() { return data.minAll(); }
     @Override public double prodAll() { return data.prodAll(); }
 
-    @Override public void backward() { data.backward(); }
-    @Override public void backward(IDoubleTensor gradient) { data.backward(gradient); }
+    @Override public void backward() {
+        // IC8: when the debug gate is on, confirm the batch axis is still physically
+        // present on the root before backward — a collapsed batch dim would make the
+        // computed gradients apply to the wrong axis downstream.
+        assertBatchedContext(this, nestingDepth);
+        data.backward();
+    }
+    @Override public void backward(IDoubleTensor gradient) {
+        assertBatchedContext(this, nestingDepth);
+        data.backward(gradient);
+    }
     @Override public void zeroGradient() { data.zeroGradient(); }
     @Override public void clipGradNorm(double maxNorm) { data.clipGradNorm(maxNorm); }
     @Override public void clipGradValue(double maxValue) { data.clipGradValue(maxValue); }

@@ -76,14 +76,14 @@ public class FloatVectorComputer implements IFloatVectorComputer,Serializable {
     private IFloatVectorComputer fetchComputer(long size) {
         // Fast path: return cached base computer for non-GPU operations
         IFloatVectorComputer base = resolvedBase;
-        if (base != null && !(ComputerConfig.USE_GPU && checkIfGPUSupported()
+        if (base != null && !(ComputerConfig.useGpu() && checkIfGPUSupported()
                 && size > ComputerConfig.GPU_VECTOR_THRESHOLD)) {
             return base;
         }
 
         // Slow path: resolve base computer
         IFloatVectorComputer baseComputer = null;
-        if (ComputerConfig.USE_SIMD && checkIfSIMDSupported()) {
+        if (ComputerConfig.useSimd() && checkIfSIMDSupported()) {
             if (simd == null) {
                 try {
                     Class<?> simdClass = Class.forName("com.yishape.lab.math.compute.SIMDFloatComputer");
@@ -112,7 +112,7 @@ public class FloatVectorComputer implements IFloatVectorComputer,Serializable {
         resolvedBase = baseComputer;
 
         // Step 2: wrap with GPU if available and enabled
-        if (ComputerConfig.USE_GPU && checkIfGPUSupported() && size > ComputerConfig.GPU_VECTOR_THRESHOLD) {
+        if (ComputerConfig.useGpu() && checkIfGPUSupported() && size > ComputerConfig.GPU_VECTOR_THRESHOLD) {
             if (gpu == null) {
                 try {
                     Class<?> gpuClass = Class.forName("com.yishape.lab.math.compute.GPUFloatComputer");

@@ -21,6 +21,9 @@ public final class FloatFlatGemm {
 
     private static final YishapeLogger log = YishapeLogger.getLogger(FloatFlatGemm.class);
 
+    /** Minimum FLOPS to use HPC f32 GEMM — below this, SIMD (no JNI overhead) is faster. */
+    private static final long HPC_F32_MIN_FLOPS = 500_000_000L; // 500M FLOPS
+
     private FloatFlatGemm() {}
 
     /** Cached MethodHandle for SIMDFloatComputer.flatMmul — null if unavailable */
@@ -59,8 +62,13 @@ public final class FloatFlatGemm {
     }
 
     /**
+     * ╔══════════════════════════════════════════════════════════════════╗
+     * ║  PERF-CRITICAL: 5-tier dispatch (GPU f32→HPC f32→HPC f64→SIMD). ║
+     * ║  DO NOT REPLACE with hand-written Java loops.                   ║
+     * ║  This is the SINGLE entry point for ALL f32 GEMM in inference.  ║
+     * ╚══════════════════════════════════════════════════════════════════╝
      * C[m×n] = A[m×k] @ B[k×n], all row-major flat float[] arrays.
-     * Dispatch: GPU → HPC (via double bridge) → SIMD → scalar.
+     * Dispatch: GPU f32 → HPC f32 sgemm → HPC f64 dgemm → SIMD → scalar.
      */
     public static float[] flatMmul(float[] a, int m, int k, float[] b, int n) {
         boolean logFine = log.isDebugEnabled();
@@ -76,8 +84,10 @@ public final class FloatFlatGemm {
                 return gpuResult;
             }
         }
-        // 1. Try HPC native f32 directly (avoids float↔double conversion)
-        if (HpcIm2col.tryFlatSgemm(m, n, k, a, b, c)) {
+        // 1. Try HPC native f32 for large GEMMs (JNI overhead ~3-5ms; only worth it above ~500M FLOPS).
+        // For smaller matrices, SIMD (pure Java, no JNI) is faster — skip straight to path 2.
+        long flops = 2L * m * k * n;
+        if (flops >= HPC_F32_MIN_FLOPS && HpcIm2col.tryFlatSgemm(m, n, k, a, b, c)) {
             if (logFine) log.debug("flatMmul HPC f32 [{},{}]@[{},{}]", m, k, k, n);
             return c;
         }
@@ -166,9 +176,16 @@ public final class FloatFlatGemm {
         if (aOff == 0 && bOff == 0) {
             return flatMmul(a, m, k, b, n);
         }
-        float[] aSlice = java.util.Arrays.copyOfRange(a, aOff, aOff + m * k);
-        float[] bSlice = java.util.Arrays.copyOfRange(b, bOff, bOff + k * n);
-        return flatMmul(aSlice, m, k, bSlice, n);
+        float[] c = new float[m * n];
+        long flops = 2L * m * k * n;
+        if (flops >= HPC_F32_MIN_FLOPS && HpcIm2col.tryFlatSgemm(m, n, k,
+                java.util.Arrays.copyOfRange(a, aOff, aOff + m * k),
+                java.util.Arrays.copyOfRange(b, bOff, bOff + k * n), c)) {
+            return c;
+        }
+        // Below HPC threshold: use scalar with offsets (zero-copy, small GEMM)
+        flatMmulScalar(a, aOff, m, k, b, bOff, n, c, 0);
+        return c;
     }
 
     /**

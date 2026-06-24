@@ -2102,6 +2102,79 @@ public class SIMDFloatComputer implements IFloatVectorComputer,Serializable {
         }
     }
     
+    /**
+     * Flat row-major GEMM: C[m×n] = A[m×k] @ B[k×n].
+     * Called via reflection by {@code FloatFlatGemm.flatMmul} as the SIMD path.
+     * Uses blocked i-k-j loops with SIMD FMA — zero JNI overhead vs HPC.
+     */
+    public float[] flatMmul(float[] a, int m, int k, float[] b, int n) {
+        float[] c = new float[m * n];
+        long complexity = (long) m * k * n;
+        final int vl = VECTOR_LENGTH;
+
+        if (complexity < 32_000) {
+            for (int i = 0; i < m; i++) {
+                int cRow = i * n, aRow = i * k;
+                for (int kk = 0; kk < k; kk++) {
+                    float aik = a[aRow + kk];
+                    if (aik == 0f) continue;
+                    int bRow = kk * n;
+                    for (int j = 0; j < n; j++) c[cRow + j] += aik * b[bRow + j];
+                }
+            }
+        } else if (complexity < 8_000_000 || m < 64) {
+            // 4-way unrolled i-k-j (good for tall-skinny transformer GEMMs)
+            for (int i = 0; i < m; i++) {
+                int cRow = i * n, aRow = i * k;
+                for (int kk = 0; kk < k; kk++) {
+                    float aik = a[aRow + kk];
+                    if (aik == 0f) continue;
+                    int bRow = kk * n;
+                    int j = 0;
+                    for (; j + 3 < n; j += 4) {
+                        c[cRow + j]     += aik * b[bRow + j];
+                        c[cRow + j + 1] += aik * b[bRow + j + 1];
+                        c[cRow + j + 2] += aik * b[bRow + j + 2];
+                        c[cRow + j + 3] += aik * b[bRow + j + 3];
+                    }
+                    for (; j < n; j++) c[cRow + j] += aik * b[bRow + j];
+                }
+            }
+        } else {
+            // Blocked SIMD FMA for large matrices
+            int blockSize = calculateMatrixBlockSize(m, k, n);
+            for (int ii = 0; ii < m; ii += blockSize) {
+                for (int kk = 0; kk < k; kk += blockSize) {
+                    for (int jj = 0; jj < n; jj += blockSize) {
+                        int iEnd = Math.min(ii + blockSize, m);
+                        int jEnd = Math.min(jj + blockSize, n);
+                        int kEnd = Math.min(kk + blockSize, k);
+                        for (int i = ii; i < iEnd; i++) {
+                            int aRow = i * k, cRow = i * n;
+                            for (int k2 = kk; k2 < kEnd; k2++) {
+                                float aik = a[aRow + k2];
+                                if (aik == 0f) continue;
+                                int bRow = k2 * n;
+                                FloatVector aikVec = FloatVector.broadcast(PREFERRED_SPECIES, aik);
+                                int j = jj;
+                                for (; j + vl * 2 <= jEnd; j += vl * 2) {
+                                    FloatVector c0 = FloatVector.fromArray(PREFERRED_SPECIES, c, cRow + j);
+                                    c0 = aikVec.fma(FloatVector.fromArray(PREFERRED_SPECIES, b, bRow + j), c0);
+                                    c0.intoArray(c, cRow + j);
+                                    FloatVector c1 = FloatVector.fromArray(PREFERRED_SPECIES, c, cRow + j + vl);
+                                    c1 = aikVec.fma(FloatVector.fromArray(PREFERRED_SPECIES, b, bRow + j + vl), c1);
+                                    c1.intoArray(c, cRow + j + vl);
+                                }
+                                for (; j < jEnd; j++) c[cRow + j] += aik * b[bRow + j];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return c;
+    }
+
     // ===================== Matrix multiplication implementations =====================
 
     /**

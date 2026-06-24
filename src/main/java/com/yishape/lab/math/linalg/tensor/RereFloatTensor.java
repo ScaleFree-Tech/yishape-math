@@ -1143,8 +1143,13 @@ public class RereFloatTensor implements IFloatTensor {
             throw new IllegalArgumentException("mmul: " + dim(0) + "x" + dim(1)
                 + " @ " + other.dim(0) + "x" + other.dim(1) + " incompatible");
         }
-        float[] aFlat = toContiguousFlat();
-        float[] bFlat = ((RereFloatTensor) other).toContiguousFlat();
+        // Avoid toContiguousFlat() clone for already-contiguous tensors — share the
+        // internal array directly. FloatFlatGemm only reads a,b (never mutates).
+        float[] aFlat = (isContiguous() && offset == 0 && data.length == totalSize())
+            ? data : toContiguousFlat();
+        RereFloatTensor rt = (RereFloatTensor) other;
+        float[] bFlat = (rt.isContiguous() && rt.offset == 0 && rt.data.length == rt.totalSize())
+            ? rt.data : rt.toContiguousFlat();
         float[] result = FloatFlatGemm.flatMmul(aFlat, m, k, bFlat, n);
         return new RereFloatTensor(result, m, n);
     }
@@ -1185,8 +1190,9 @@ public class RereFloatTensor implements IFloatTensor {
         boolean bothContig = isContiguous() && other.isContiguous()
             && offset == 0 && ((RereFloatTensor) other).offset == 0;
         if (bothContig && batchTotal > 0) {
-            float[] aFull = data.clone();
-            float[] bFull = ((RereFloatTensor) other).data.clone();
+            // Share internal arrays (no clone) — FloatFlatGemm.flatMmul only reads a,b.
+            float[] aFull = data;
+            float[] bFull = ((RereFloatTensor) other).data;
             for (long b = 0; b < batchTotal; b++) {
                 int aOff = (int) (b * m * k);
                 int bOff = (int) (b * k * n);

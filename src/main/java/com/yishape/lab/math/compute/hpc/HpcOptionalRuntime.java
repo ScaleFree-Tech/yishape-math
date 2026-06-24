@@ -766,6 +766,12 @@ public final class HpcOptionalRuntime {
             Class<?> rc = result.getClass();
             double loss = (Double) cachedMethod(rc, "loss").invoke(result);
             double[][] grads = (double[][]) cachedMethod(rc, "grads").invoke(result);
+            // M3: sanity-bound the grad count before allocating. A corrupt/huge value
+            // from a malformed native result must not trigger OOM here; reject → null.
+            if (grads == null || grads.length < 0 || grads.length > 1_000_000) {
+                logHpcError("tryExecuteGraph", new IllegalStateException("bad grad count: " + (grads == null ? "null" : grads.length)));
+                return null;
+            }
             // Return as [loss_array, grad0, grad1, ...]
             double[][] out = new double[1 + grads.length][];
             out[0] = new double[] { loss };

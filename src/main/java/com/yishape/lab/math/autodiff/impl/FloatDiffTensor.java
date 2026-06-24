@@ -52,22 +52,22 @@ public class FloatDiffTensor extends RereDiffTensor {
 
     // ---- Master weight sync ----
 
-    // C16: ThreadLocal buffer to avoid repeated allocation on every syncFloatToDouble call
-    private static final ThreadLocal<double[]> SYNC_BUF = ThreadLocal.withInitial(() -> new double[0]);
-
     /**
      * Copy master FP32 weights into the FP64 value buffer (for forward pass).
      * Must be called before forward when using master weight optimization.
      * This is a widening type conversion (float→double), not arithmetic — JIT
      * auto-vectorizes the loop. No GPU/HPC/SIMD equivalent exists.
+     *
+     * <p>Each call allocates a fresh {@code double[]} and wraps it in a new
+     * {@link com.yishape.lab.math.linalg.tensor.RereDoubleTensor}. This is
+     * mandatory: {@code RereDoubleTensor(double[], ...)} holds a <b>reference</b>
+     * to the passed array (it does not copy), so reusing a shared buffer would
+     * alias the value arrays of every same-sized FP32 leaf — the second sync
+     * would silently overwrite the first's weights. The previous ThreadLocal
+     * {@code SYNC_BUF} did exactly that (C3).
      */
     public void syncFloatToDouble() {
-        double[] dv = SYNC_BUF.get();
-        if (dv.length != floatValue.length) {
-            dv = new double[floatValue.length];
-            SYNC_BUF.set(dv);
-        }
-        for (int i = 0; i < dv.length; i++) dv[i] = floatValue[i];
+        double[] dv = floatToDouble(floatValue);
         setValue(new com.yishape.lab.math.linalg.tensor.RereDoubleTensor(dv, shape()));
     }
 

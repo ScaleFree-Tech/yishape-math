@@ -50,10 +50,12 @@ public final class HpcGraphExecutor {
     /** Per-thread cache entry: structure hash + serialized graph skeleton. */
     static final class HpcCacheEntry {
         int structureHash = 0;
+        long structureHash64 = 0L; // M2: authoritative key — guards the int hash against collisions
         com.yishape.lab.math.autodiff.graph.binary.TensorBinaryProtocol.CachedGraph cachedGraph = null;
 
         void invalidate() {
             structureHash = 0;
+            structureHash64 = 0L;
             cachedGraph = null;
         }
     }
@@ -68,28 +70,73 @@ public final class HpcGraphExecutor {
     }
 
     /**
+     * Attempt HPC graph execution for a tensor-based computation graph, returning
+     * the loss and per-leaf gradients WITHOUT mutating the live graph — the pure
+     * (copy-on-execute) entry point. Mirrors {@link GpuGraphExecutor#tryExecutePure}:
+     * the native run snapshots the graph as a pure function of it, and applying the
+     * returned gradients is a separate, explicit step
+     * ({@link RereDiffTensor#applyNativeGrads}). A {@code null} return lets the
+     * caller fall back to {@code loss.backward()} on the very same, untouched graph.
+     *
+     * @return the loss + aligned per-leaf gradients, or {@code null} if HPC is
+     *         unavailable or execution failed (caller falls back to CPU backward)
+     */
+    public static NativeGraphResult tryExecutePure(RereDiffTensor root) {
+        return tryExecutePureInternal(root);
+    }
+
+    /** Vector overload — delegates to the tensor via {@link RereDiffVector#tensor}. */
+    public static NativeGraphResult tryExecutePure(RereDiffVector root) {
+        return tryExecutePure(root.tensor);
+    }
+
+    /**
+     * Attempt HPC graph execution — <strong>deprecated</strong> apply-and-detach
+     * wrapper retained for migration. Returns the loss and, as a side effect,
+     * accumulates the native grads onto the live leaves via {@code accGrad} and
+     * detaches non-leaf nodes. Prefer {@link #tryExecutePure} +
+     * {@link RereDiffTensor#applyNativeGrads} (does not mutate the live graph,
+     * safe for training loops). This wrapper keeps single-shot callers unchanged.
+     *
+     * @return loss value, or {@link Double#NaN} if HPC is unavailable or fails
+     */
+    public static double tryExecute(RereDiffTensor root) {
+        NativeGraphResult r = tryExecutePureInternal(root);
+        if (r == null) return Double.NaN;
+        RereDiffTensor.applyNativeGrads(r.leaves(), r.grads());
+        // Detach + sync the (still-intact) live graph for backward compatibility.
+        // tryExecutePureInternal leaves the per-thread topo populated with `order`.
+        ArrayList<RereDiffTensor> order = HPC_TENSOR_TOPO.get();
+        detachGraphAfterNativeExecution(order);
+        com.yishape.lab.math.autodiff.impl.FloatDiffTensor.syncDoubleLeaves(order);
+        return r.loss();
+    }
+
+    /**
      * Attempt HPC graph execution for a vector-based graph.
      * Delegates to the tensor-native path via {@link RereDiffVector#tensor}.
+     * @deprecated use {@link #tryExecutePure(RereDiffVector)}
      */
+    @Deprecated
     public static double tryExecute(RereDiffVector root) {
         return tryExecute(root.tensor);
     }
 
     /**
-     * Attempt HPC graph execution for a tensor-based computation graph.
-     * Exports via {@link TensorGraphExporter} and delegates to the HPC bridge.
-     *
-     * @param root the tensor graph root node
-     * @return loss value, or {@link Double#NaN} if HPC is unavailable or fails
+     * Pure native run: does all the orchestration (cooldown, shape validation,
+     * supported-op check, binary path with skeleton cache, JSON fallback) but
+     * returns the parsed gradients instead of applying+detaching. The live
+     * {@code RereDiffTensor} tree is left unchanged. Returns {@code null} when
+     * HPC is unavailable or every path failed.
      */
-    public static double tryExecute(RereDiffTensor root) {
-        if (!com.yishape.lab.math.compute.hpc.HpcConfig.allowAttempts()) return Double.NaN;
+    private static NativeGraphResult tryExecutePureInternal(RereDiffTensor root) {
+        if (!com.yishape.lab.math.compute.hpc.HpcConfig.allowAttempts()) return null;
 
         // HPC cooldown: skip after repeated consecutive failures (per-thread)
         int[] cd = HPC_COOLDOWN.get();
         if (cd[1] > 0) {
             cd[1]--;
-            return Double.NaN;
+            return null;
         }
 
         ArrayList<RereDiffTensor> order = HPC_TENSOR_TOPO.get();
@@ -105,13 +152,16 @@ public final class HpcGraphExecutor {
         // Validate graph structure (per-thread cached: skip when topology unchanged).
         HpcCacheEntry cacheEntry = HPC_CACHE.get();
         int structureHash = ExportShapeValidator.computeStructureHash(order);
-        if (structureHash != cacheEntry.structureHash) {
+        long structureHash64 = ExportShapeValidator.computeStructureHash64(order);
+        // M2: require BOTH hashes to match before skipping validation (32-bit collision guard).
+        if (structureHash != cacheEntry.structureHash || structureHash64 != cacheEntry.structureHash64) {
             ExportShapeValidator.Result validation = ExportShapeValidator.validate(order);
             if (validation.hasErrors()) {
                 log.warn("HPC graph validation failed — falling back to CPU:\n{}", validation);
-                return Double.NaN;
+                return null;
             }
             cacheEntry.structureHash = structureHash; // only cache on success
+            cacheEntry.structureHash64 = structureHash64;
         }
 
         // Check unsupported ops
@@ -128,7 +178,7 @@ public final class HpcGraphExecutor {
                         log.debug("HPC tensor graph fallback: {}", msg);
                     }
                 }
-                return NativeStrictMode.failOrNaN("HPC", msg);
+                return null;
             }
         }
 
@@ -140,34 +190,35 @@ public final class HpcGraphExecutor {
             }
         }
 
-        // Try binary path first (use cached graph when topology unchanged)
-        double binaryResult;
+        // Try binary path first (use cached graph when topology unchanged).
+        // M2: gate reuse on the 64-bit hash — a 32-bit collision would otherwise reuse a
+        // stale skeleton (built for a different topology) and corrupt serialization.
+        NativeGraphResult binaryResult;
         var cached = cacheEntry.cachedGraph;
-        if (cached != null && structureHash == cached.structureHash()) {
+        if (cached != null && structureHash64 == cached.structureHash64()) {
             binaryResult = tryExecuteTensorBinaryIncremental(order, leaves, cached, cacheEntry);
         } else {
-            binaryResult = tryExecuteTensorBinaryFull(root, order, leaves, structureHash, cacheEntry);
+            binaryResult = tryExecuteTensorBinaryFull(root, order, leaves, structureHash, structureHash64, cacheEntry);
         }
-        if (!Double.isNaN(binaryResult)) {
+        if (binaryResult != null) {
             HPC_COOLDOWN.get()[0] = 0;
-            detachGraphAfterNativeExecution(order);
-            com.yishape.lab.math.autodiff.impl.FloatDiffTensor.syncDoubleLeaves(order);
+            // Pure path: no detach. Skeleton cache is built inside the full helper.
             return binaryResult;
         }
         // In strict mode, binary path failure is a bug — surface it immediately
         if (NativeStrictMode.isStrict()) {
             throw new NativeStrictMode.NativeExecutionException("HPC",
-                "Binary protocol execution returned NaN for op='" + root.opTag()
+                "Binary protocol execution returned null for op='" + root.opTag()
                 + "' — likely unsupported op, protocol mismatch, or Rust bug. "
                 + "Run without -Dyishape.strictNative to fall back to JSON.");
         }
-        if (log.isDebugEnabled()) log.debug("Binary path returned NaN, falling back to JSON (nodes={})", order.size());
+        if (log.isDebugEnabled()) log.debug("Binary path returned null, falling back to JSON (nodes={})", order.size());
 
         // JSON fallback
         String json = TensorGraphExporter.toJson(root);
         if (json == null) {
             log.debug("HPC tensor graph fallback: JSON export failed for {} nodes", order.size());
-            return NativeStrictMode.failOrNaN("HPC", "JSON export failed (nodes=%d)", order.size());
+            return null;
         }
         if (order.size() > BINARY_THRESHOLD) {
             log.warn("HPC graph has {} nodes (>{}); JSON path should be avoided — "
@@ -178,9 +229,7 @@ public final class HpcGraphExecutor {
             log.debug("HPC tensor graph fallback: Rust execution returned null or invalid result (nodes={})",
                 order.size());
             trackHpcFailure();
-            return NativeStrictMode.failOrNaN("HPC",
-                "Rust execution returned null/invalid (nodes=%d) — likely faer error or unsupported op",
-                order.size());
+            return null;
         }
 
         // NOTE: Do NOT derive batchSize from root.scalarParam.
@@ -194,36 +243,42 @@ public final class HpcGraphExecutor {
             log.warn("HPC tensor gradient count mismatch: got {} gradients for {} leaves — falling back to CPU",
                     result.length - 1, leaves.size());
             trackHpcFailure();
-            return NativeStrictMode.failOrNaN("HPC",
-                "gradient count mismatch: got %d gradients for %d leaves",
-                result.length - 1, leaves.size());
+            return null;
         }
-        // Two-pass: validate null + length for EVERY leaf BEFORE any accGrad.
-        // A mid-loop mismatch must not leave partial grads on earlier leaves —
-        // the caller's CPU-fallback backward() would accumulate on top, silently
-        // doubling them. (Phase 4.3 §7f root cause: accGrad-in-loop.)
+        // Two-pass: validate null + length for EVERY leaf BEFORE building the result.
+        // A mid-loop mismatch must not return a partial grad list — the caller's
+        // CPU-fallback backward() would accumulate on top, silently doubling them.
         for (int i = 0; i < leaves.size(); i++) {
             if (result[i + 1] == null) {
                 log.warn("HPC tensor gradient[{}] is null — falling back to CPU (no grads written)", i);
                 trackHpcFailure();
-                return Double.NaN;
+                return null;
             }
             int gradLen = result[i + 1].length;
-            int leafLen = Math.toIntExact(leaves.get(i).totalSize());
+            // M3: guard Math.toIntExact — a leaf with >2^31 elements would otherwise throw
+            // ArithmeticException here and crash the caller instead of falling back to CPU.
+            long total = leaves.get(i).totalSize();
+            if (total < 0 || total > Integer.MAX_VALUE) {
+                log.warn("HPC tensor leaf {} totalSize {} exceeds int range — falling back to CPU (no grads written)",
+                        i, total);
+                trackHpcFailure();
+                return null;
+            }
+            int leafLen = (int) total;
             if (gradLen != leafLen) {
                 log.warn("HPC tensor gradient length mismatch at leaf {}: got {} expected {} — falling back to CPU (no grads written)",
                         i, gradLen, leafLen);
                 trackHpcFailure();
-                return Double.NaN;
+                return null;
             }
         }
+        // Pure: build the result WITHOUT accGrad — caller applies explicitly.
+        java.util.List<double[]> grads = new java.util.ArrayList<>(leaves.size());
         for (int i = 0; i < leaves.size(); i++) {
-            leaves.get(i).accGrad(result[i + 1]);
+            grads.add(result[i + 1]);
         }
         HPC_COOLDOWN.get()[0] = 0; // reset cooldown on success
-        detachGraphAfterNativeExecution(order);
-        com.yishape.lab.math.autodiff.impl.FloatDiffTensor.syncDoubleLeaves(order);
-        return loss;
+        return new NativeGraphResult(loss, new java.util.ArrayList<>(leaves), grads);
     }
 
     /**
@@ -263,20 +318,25 @@ public final class HpcGraphExecutor {
         HPC_COOLDOWN.get()[1] = 0;
     }
 
-    /** Full serialization + cache skeleton for subsequent incremental updates. */
-    private static double tryExecuteTensorBinaryFull(RereDiffTensor root,
+    /**
+     * Full serialization + cache skeleton for subsequent incremental updates —
+     * pure: returns the parsed gradients WITHOUT {@code accGrad}. The caller
+     * applies them explicitly via {@link RereDiffTensor#applyNativeGrads}.
+     * Returns {@code null} on any failure; no partial result.
+     */
+    private static NativeGraphResult tryExecuteTensorBinaryFull(RereDiffTensor root,
             ArrayList<RereDiffTensor> order, ArrayList<RereDiffTensor> leaves,
-            int structureHash, HpcCacheEntry cacheEntry) {
+            int structureHash, long structureHash64, HpcCacheEntry cacheEntry) {
         try {
             // Cache skeleton + full data for first step
-            cacheEntry.cachedGraph = TensorBinaryProtocol.serializeGraphCached(root, order, structureHash);
+            cacheEntry.cachedGraph = TensorBinaryProtocol.serializeGraphCached(root, order, structureHash, structureHash64);
             byte[] data = cacheEntry.cachedGraph.updateLeafData(order);
             byte[] resultBytes = HpcOptionalRuntime.tryExecuteGraphBinary(data);
             if (resultBytes == null || resultBytes.length == 0) {
                 log.debug("HPC binary full execution returned null/empty for {} nodes", order.size());
                 trackHpcFailure();
                 cacheEntry.invalidate();
-                return Double.NaN;
+                return null;
             }
 
             ByteBuffer resultBuf = ByteBuffer.wrap(resultBytes).order(ByteOrder.LITTLE_ENDIAN);
@@ -285,14 +345,14 @@ public final class HpcGraphExecutor {
             if (Double.isNaN(loss)) {
                 trackHpcFailure();
                 cacheEntry.invalidate();
-                return Double.NaN;
+                return null;
             }
 
             List<double[]> grads = parsed.grads();
             if (grads.size() != leaves.size()) {
                 trackHpcFailure();
                 cacheEntry.invalidate();
-                return Double.NaN;
+                return null;
             }
 
             for (int i = 0; i < grads.size(); i++) {
@@ -303,23 +363,24 @@ public final class HpcGraphExecutor {
                         i, g.length, leafSize);
                     trackHpcFailure();
                     cacheEntry.invalidate();
-                    return Double.NaN;
+                    return null;
                 }
             }
-            for (int i = 0; i < grads.size(); i++) {
-                leaves.get(i).accGrad(grads.get(i));
-            }
-            return loss;
+            return new NativeGraphResult(loss, new java.util.ArrayList<>(leaves), grads);
         } catch (Exception e) {
             if (log.isDebugEnabled()) log.debug("HPC graph execution failed", e);
             trackHpcFailure();
             cacheEntry.invalidate();
-            return Double.NaN;
+            return null;
         }
     }
 
-    /** Incremental: clone cached skeleton, overwrite leaf data, send. */
-    private static double tryExecuteTensorBinaryIncremental(
+    /**
+     * Incremental: clone cached skeleton, overwrite leaf data, send — pure: returns
+     * the parsed gradients WITHOUT {@code accGrad}. Returns {@code null} on any
+     * failure; no partial result.
+     */
+    private static NativeGraphResult tryExecuteTensorBinaryIncremental(
             ArrayList<RereDiffTensor> order, ArrayList<RereDiffTensor> leaves,
             com.yishape.lab.math.autodiff.graph.binary.TensorBinaryProtocol.CachedGraph cached,
             HpcCacheEntry cacheEntry) {
@@ -330,7 +391,7 @@ public final class HpcGraphExecutor {
                 log.debug("HPC binary incremental execution returned null/empty for {} nodes", order.size());
                 trackHpcFailure();
                 cacheEntry.invalidate();
-                return Double.NaN;
+                return null;
             }
 
             ByteBuffer resultBuf = ByteBuffer.wrap(resultBytes).order(ByteOrder.LITTLE_ENDIAN);
@@ -339,14 +400,14 @@ public final class HpcGraphExecutor {
             if (Double.isNaN(loss)) {
                 trackHpcFailure();
                 cacheEntry.invalidate();
-                return Double.NaN;
+                return null;
             }
 
             List<double[]> grads = parsed.grads();
             if (grads.size() != leaves.size()) {
                 trackHpcFailure();
                 cacheEntry.invalidate();
-                return Double.NaN;
+                return null;
             }
 
             for (int i = 0; i < grads.size(); i++) {
@@ -357,18 +418,15 @@ public final class HpcGraphExecutor {
                         i, g.length, leafSize);
                     trackHpcFailure();
                     cacheEntry.invalidate();
-                    return Double.NaN;
+                    return null;
                 }
             }
-            for (int i = 0; i < grads.size(); i++) {
-                leaves.get(i).accGrad(grads.get(i));
-            }
-            return loss;
+            return new NativeGraphResult(loss, new java.util.ArrayList<>(leaves), grads);
         } catch (Exception e) {
             if (log.isDebugEnabled()) log.debug("HPC incremental graph execution failed", e);
             trackHpcFailure();
             cacheEntry.invalidate();
-            return Double.NaN;
+            return null;
         }
     }
 

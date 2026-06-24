@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.yishape.lab.math.autodiff.AD;
@@ -35,6 +36,11 @@ public class GpuCacheTest {
         } else {
             System.out.println("[GpuCacheTest] GPU not available — skipping");
         }
+    }
+
+    @BeforeEach
+    void resetGpuCooldown() {
+        GpuGraphExecutor.resetCooldown();
     }
 
     private static double[] rand(int n) {

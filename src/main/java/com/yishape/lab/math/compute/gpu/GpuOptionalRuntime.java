@@ -74,6 +74,8 @@ public final class GpuOptionalRuntime {
     private static final Method M_FLOAT_SQRT;
     private static final Method M_FLOAT_SIN;
     private static final Method M_FLOAT_COS;
+    private static final Method M_FLOAT_CONV2D;
+    private static final Method M_FLOAT_CONV2D_BIAS;
     private static final Method M_SOFTMAX;
     private static final Method M_LOG_SOFTMAX;
     private static final Method M_NORMALIZE;
@@ -150,6 +152,8 @@ public final class GpuOptionalRuntime {
             M_FLOAT_SQRT = probe(c, "floatSqrt", float[].class);
             M_FLOAT_SIN = probe(c, "floatSin", float[].class);
             M_FLOAT_COS = probe(c, "floatCos", float[].class);
+            M_FLOAT_CONV2D = probe(c, "floatConv2d", float[].class, float[].class, int.class, int.class, int.class, int.class, int.class, int.class, int.class, int.class, int.class, int.class);
+            M_FLOAT_CONV2D_BIAS = probe(c, "floatConv2dBias", float[].class, float[].class, float[].class, int.class, int.class, int.class, int.class, int.class, int.class, int.class, int.class, int.class, int.class);
             M_SOFTMAX = probe(c, "softmax", double[].class, int.class, int.class);
             M_LOG_SOFTMAX = probe(c, "logSoftmax", double[].class, int.class, int.class);
             M_NORMALIZE = probe(c, "normalize", double[].class, int.class, int.class, double.class);
@@ -172,6 +176,7 @@ public final class GpuOptionalRuntime {
             M_FLOAT_ELU = null; M_FLOAT_LEAKY_RELU = null; M_FLOAT_SILU = null; M_FLOAT_SOFTPLUS = null;
             M_FLOAT_SELU = null; M_FLOAT_HARDTANH = null; M_FLOAT_EXP = null; M_FLOAT_LOG = null;
             M_FLOAT_ABS = null; M_FLOAT_SIGN = null; M_FLOAT_SQRT = null; M_FLOAT_SIN = null; M_FLOAT_COS = null;
+            M_FLOAT_CONV2D = null; M_FLOAT_CONV2D_BIAS = null;
             M_SOFTMAX = null; M_LOG_SOFTMAX = null; M_NORMALIZE = null; M_GATHER = null; M_IM2COL = null; M_FLAT_MAT_MUL_TRANSP = null; M_GET_MEMORY_BUDGET = null;
         }
 
@@ -524,11 +529,27 @@ public final class GpuOptionalRuntime {
             return null;
         } catch (NoSuchMethodException e) {
             // executeGraphBinaryIsolated not available (older yishape-math-gpu) — fall through
+            // to the legacy in-process path below. This is the ONLY case that falls through.
         } catch (ReflectiveOperationException | LinkageError e) {
-            // log at debug level — reflective call failed
+            // M13: the isolated worker method EXISTS but the call failed (e.g. worker
+            // subprocess crashed with wgpu Storage::remove). Do NOT fall back to
+            // in-process execution — that would create a wgpu Device in the JVM and
+            // trigger the same non-unwinding abort. Return null so callers fall back
+            // to CPU/HPC safely.
+            logError("tryExecuteGraphBinary (isolated)", e);
+            return null;
         }
         // Priority 2: Legacy in-process execution (creates GPU context in JVM)
         // Only reached when executeGraphBinaryIsolated does NOT exist (old yishape-math-gpu).
+        // M14: the process-isolated worker binary is built for Windows only. On non-Windows
+        // the worker can never be extracted, so isolation is unavailable and in-process
+        // execution would create a wgpu Device in the JVM — exposing the wgpu 29.0.3
+        // Storage::remove non-unwinding abort. Skip in-process on non-Windows and let
+        // callers fall back to CPU/HPC. (Documented platform limitation: GPU graph
+        // execution is Windows-only until a non-Windows worker is built.)
+        if (!isWindows()) {
+            return null;
+        }
         try {
             Method m = GPU.getMethod("executeGraphBinary", byte[].class);
             Object out = m.invoke(null, (Object) data);
@@ -675,6 +696,22 @@ public final class GpuOptionalRuntime {
         return tryFloatInvoke(M_FLOAT_COS, "tryFloatCos", input);
     }
 
+    /** Try GPU NCHW Conv2d forward (f32, no bias). Returns null if GPU unavailable. */
+    public static float[] tryFloatConv2d(float[] input, float[] weight,
+                                          int B, int C, int H, int W, int outCh,
+                                          int kH, int kW, int stride, int padding, int dilation) {
+        return tryFloatInvoke(M_FLOAT_CONV2D, "tryFloatConv2d",
+            input, weight, B, C, H, W, outCh, kH, kW, stride, padding, dilation);
+    }
+
+    /** Try GPU NCHW Conv2d forward with bias (f32). Returns null if GPU unavailable. */
+    public static float[] tryFloatConv2dBias(float[] input, float[] weight, float[] bias,
+                                              int B, int C, int H, int W, int outCh,
+                                              int kH, int kW, int stride, int padding, int dilation) {
+        return tryFloatInvoke(M_FLOAT_CONV2D_BIAS, "tryFloatConv2dBias",
+            input, weight, bias, B, C, H, W, outCh, kH, kW, stride, padding, dilation);
+    }
+
     @SuppressWarnings("unchecked")
     private static <T> T tryFloatInvoke(Method m, String name, Object... args) {
         if (m == null) return null;
@@ -728,5 +765,9 @@ public final class GpuOptionalRuntime {
 
     private static void logError(String op, Throwable e) {
         log.debug("GPU op failed: {}", op, e);
+    }
+
+    private static boolean isWindows() {
+        return System.getProperty("os.name", "").toLowerCase().contains("win");
     }
 }

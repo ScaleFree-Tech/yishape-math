@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
+import com.yishape.lab.math.autodiff.graph.ExportShapeValidator;
 
 /**
  * Tensor-native binary graph protocol — mirrors {@link BinaryProtocol} but operates on
@@ -32,7 +33,6 @@ import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
  *   if has_param2: f64
  *   if has_data: u32 data_len, [data_len × f64]
  *   if has_indices: u32 indices_len, [indices_len × i32]
- *   [VERSION≥2 only:] u16 extension_block_len, [extension_block_len bytes]
  *
  * Result (Rust→Java):
  *   f64 loss
@@ -42,12 +42,10 @@ import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
  *
  * <h3>Version policy</h3>
  * <ul>
- *   <li><b>V1</b> (wire default): fixed flag layout. Unknown flags cause parse errors on
- *       the Rust side if the crate doesn't handle them.</li>
- *   <li><b>V2</b> (opt-in via {@code -Dyishape.ysgp.version=2}): adds a trailing
- *       {@code u16 extension_block_len} per node. Extensions use inner TLV
- *       {@code (u16 type_tag, u16 data_len, data_len bytes)}. Unknown extensions
- *       are skipped safely.</li>
+ *   <li><b>V1</b> (only wire version): fixed flag layout. The GPU/HPC Rust parsers
+ *       reject any version != 1. A V2 (TLV extension block) opt-in existed but was
+ *       removed — it produced output Rust refused to parse. Re-add V1+V2 together
+ *       if extension blocks are ever needed.</li>
  * </ul>
  *
  * <h3>Flag metadata registry</h3>
@@ -72,12 +70,14 @@ public final class TensorBinaryProtocol {
     public static final int MIN_SUPPORTED_VERSION = 1;
 
     /**
-     * Wire format version actually written. Default is 1 for backward
-     * compatibility with existing Rust binaries (GPU/HPC). Opt into V2
-     * (TLV extension blocks) via {@code -Dyishape.ysgp.version=2}.
+     * Wire format version actually written. Fixed at 1: the GPU/HPC Rust parsers
+     * (yishape_math_rust / yishape_math_gpu {@code binary_graph.rs}) reject any
+     * version != 1, so a V2 wire format was a dead opt-in ({@code -Dyishape.ysgp.version=2})
+     * that produced output Rust refused to parse → silent CPU fallback. Removed
+     * (L1) to avoid the fake-feature footgun; re-add V1+V2 together if extension
+     * blocks are ever needed.
      */
-    /** Default wire format version (1 = backward-compat with old Rust). Overridable via system property or direct mutation for testing. */
-    public static volatile int WIRE_VERSION = Integer.getInteger("yishape.ysgp.version", 1);
+    public static final int WIRE_VERSION = 1;
 
     // Flag bits — keep in sync with BinaryProtocol + Rust parsers
     public static final int FLAG_HAS_DATA    = 1 << 0;
@@ -130,7 +130,7 @@ public final class TensorBinaryProtocol {
 
     /**
      * Serializes a tensor computation graph rooted at {@code root} into a binary buffer.
-     * Writes {@link #WIRE_VERSION} (default V1 for backward compat with existing Rust).
+     * Writes {@link #WIRE_VERSION} (V1; GPU/HPC Rust parsers accept only version 1).
      *
      * @param root   the root of the computation graph
      * @param order  nodes in topological order (output positions = indices in this list)
@@ -150,7 +150,7 @@ public final class TensorBinaryProtocol {
 
         ByteBuffer buf = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN);
 
-        // Header — write WIRE_VERSION for backward compat
+        // Header — version field (WIRE_VERSION = 1, the only version Rust accepts)
         buf.putInt(MAGIC);
         buf.putInt(WIRE_VERSION);
         buf.putInt(order.size());
@@ -194,11 +194,24 @@ public final class TensorBinaryProtocol {
      */
     public static BinaryProtocol.GraphResult deserializeResult(ByteBuffer buf) {
         buf.order(ByteOrder.LITTLE_ENDIAN);
+        // M1: bound-check before any allocation (see BinaryProtocol.deserializeResult).
+        if (buf.remaining() < 12) {
+            return new BinaryProtocol.GraphResult(Double.NaN, List.of());
+        }
         double loss = buf.getDouble();
         int numGrads = buf.getInt();
-        List<double[]> grads = new ArrayList<>(numGrads);
+        if (numGrads < 0 || (long) numGrads * 4L > buf.remaining()) {
+            return new BinaryProtocol.GraphResult(Double.NaN, List.of());
+        }
+        List<double[]> grads = new ArrayList<>(Math.min(numGrads, 1024));
         for (int i = 0; i < numGrads; i++) {
+            if (buf.remaining() < 4) {
+                return new BinaryProtocol.GraphResult(Double.NaN, List.of());
+            }
             int len = buf.getInt();
+            if (len < 0 || (long) len * 8L > buf.remaining()) {
+                return new BinaryProtocol.GraphResult(Double.NaN, List.of());
+            }
             double[] g = new double[len];
             for (int j = 0; j < len; j++) g[j] = buf.getDouble();
             grads.add(g);
@@ -315,11 +328,6 @@ public final class TensorBinaryProtocol {
         if (v.backwardIndices() != null && v.backwardIndices().length > 0)
             s += 4 + v.backwardIndices().length * 4; // indices_len + indices (i32[])
 
-        // V2: extension block — currently 2 bytes (u16 length = 0)
-        if (WIRE_VERSION >= 2) {
-            s += 2;
-        }
-
         return s;
     }
 
@@ -406,11 +414,6 @@ public final class TensorBinaryProtocol {
             buf.putInt(indices.length);
             bulkPutInts(buf, indices);
         }
-
-        // V2: extension block (TLV container for future flag additions)
-        if (WIRE_VERSION >= 2) {
-            buf.putShort((short) 0); // extension_block_length = 0 (no extensions yet)
-        }
     }
 
     // ── Internal: op tag resolution ──
@@ -431,14 +434,17 @@ public final class TensorBinaryProtocol {
         final byte[] skeleton;
         final int[] dataOffsets;  // [leafIdx] = byte offset of data_len field in skeleton
         private final int structureHash;
+        private final long structureHash64; // M2: authoritative key — defeats 32-bit hash collisions
 
-        CachedGraph(byte[] skeleton, int[] dataOffsets, int structureHash) {
+        CachedGraph(byte[] skeleton, int[] dataOffsets, int structureHash, long structureHash64) {
             this.skeleton = skeleton;
             this.dataOffsets = dataOffsets;
             this.structureHash = structureHash;
+            this.structureHash64 = structureHash64;
         }
 
         public int structureHash() { return structureHash; }
+        public long structureHash64() { return structureHash64; }
 
         /**
          * Clone skeleton and overwrite leaf data at pre-recorded offsets.
@@ -484,6 +490,16 @@ public final class TensorBinaryProtocol {
      */
     public static CachedGraph serializeGraphCached(RereDiffTensor root,
             java.util.List<RereDiffTensor> order, int structureHash) {
+        return serializeGraphCached(root, order, structureHash,
+            ExportShapeValidator.computeStructureHash64(order));
+    }
+
+    /**
+     * Variant carrying the authoritative 64-bit structure hash (M2). The 32-bit
+     * {@code structureHash} is retained only for backward-compatible accessors.
+     */
+    public static CachedGraph serializeGraphCached(RereDiffTensor root,
+            java.util.List<RereDiffTensor> order, int structureHash, long structureHash64) {
         ByteBuffer buf = serializeGraph(root, order);
         byte[] fullBytes = toByteArray(buf);
 
@@ -520,23 +536,37 @@ public final class TensorBinaryProtocol {
             int numInputs = ((fullBytes[pos + 1] & 0xFF) << 8) | (fullBytes[pos] & 0xFF); pos += 2;
             pos += numInputs * 4; // inputs
 
-            // Skip flag-dependent data using the metadata registry for all 16 bits
-            for (int bit = 0; bit < 16; bit++) {
-                int flagVal = 1 << bit;
+            // Skip flag-dependent data in writeNode's WRITE order (M4):
+            // INPUT_SHAPES, SCALAR, PARAM2, DATA, INDICES. Iterating by raw bit order
+            // (0,1,2,3,5) would desync whenever a node sets INPUT_SHAPES (bit 5) alongside
+            // SCALAR/PARAM2/INDICES, because writeNode emits INPUT_SHAPES FIRST — a
+            // bit-order scanner would then read the input-shapes bytes as if they were the
+            // scalar/param2/indices payload and advance pos incorrectly, corrupting every
+            // subsequent leaf offset. (DATA is leaf-only and leaves have no inputs, so
+            // DATA+INPUT_SHAPES never co-occur — but SCALAR/PARAM2/INDICES + INPUT_SHAPES
+            // can, e.g. a broadcast op with a scalar parameter.)
+            int knownMask = FLAG_HAS_DATA | FLAG_HAS_SCALAR | FLAG_HAS_PARAM2
+                          | FLAG_HAS_INDICES | FLAG_IS_LEAF | FLAG_HAS_INPUT_SHAPES;
+            if ((flags & ~knownMask) != 0) {
+                // Preserve the old all-16-bit loop's fail-fast: a flag the scanner
+                // cannot size must abort rather than silently desync.
+                throw new IllegalArgumentException(
+                    "Unknown YSGP flag bits 0x" + Integer.toHexString(flags & ~knownMask)
+                    + " at node " + nodeIdx + " — scanner cannot skip unknown flag data");
+            }
+            int[] writeOrder = {
+                FLAG_HAS_INPUT_SHAPES, FLAG_HAS_SCALAR, FLAG_HAS_PARAM2,
+                FLAG_HAS_DATA, FLAG_HAS_INDICES
+            };
+            for (int flagVal : writeOrder) {
                 // FLAG_HAS_DATA needs special handling to capture leaf offsets
                 if (flagVal == FLAG_HAS_DATA && (flags & FLAG_HAS_DATA) != 0) {
                     dataOffsets[leafIdx++] = pos;
                 }
                 pos = skipFlagData(fullBytes, pos, flagVal, flags, wireVersion);
             }
-
-            // V2: skip extension block
-            if (wireVersion >= 2) {
-                int extLen = ((fullBytes[pos + 1] & 0xFF) << 8) | (fullBytes[pos] & 0xFF);
-                pos += 2 + extLen;
-            }
         }
-        return new CachedGraph(fullBytes, dataOffsets, structureHash);
+        return new CachedGraph(fullBytes, dataOffsets, structureHash, structureHash64);
     }
 
     // ── Bulk write helpers (avoid per-element loop overhead) ──

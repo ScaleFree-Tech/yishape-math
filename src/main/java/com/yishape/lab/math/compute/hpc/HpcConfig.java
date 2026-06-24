@@ -56,30 +56,12 @@ public final class HpcConfig {
      */
     public static final String PROP_DECOMP_MIN_DIM = "yishape.hpc.decomp.minDim";
 
-    // Cached system property values — parsed once at class load, never re-read.
-    private static final boolean CACHED_ENABLE = Boolean.parseBoolean(System.getProperty(PROP_ENABLE, "true"));
-    private static final boolean CACHED_HNSW_ENABLED = Boolean.parseBoolean(System.getProperty("yishape.hpc.hnswEnabled", "true"));
-    private static final long CACHED_GEMM_MIN_FLOPS;
-    private static final int CACHED_CHOLESKY_MIN_DIM;
-    private static final long CACHED_SVD_MIN_TOTAL_ELEMENTS;
-
-    static {
-        long gemm = DEFAULT_GEMM_MIN_FLOPS;
-        try {
-            gemm = Math.max(0L, Long.parseLong(System.getProperty(PROP_GEMM_MIN_FLOPS, Long.toString(DEFAULT_GEMM_MIN_FLOPS))));
-        } catch (NumberFormatException ignored) {}
-        CACHED_GEMM_MIN_FLOPS = gemm;
-
-        Integer chol = parseNonNegativeInt(System.getProperty(PROP_CHOLESKY_MIN_DIM));
-        if (chol == null) chol = parseNonNegativeInt(System.getProperty(PROP_DECOMP_MIN_DIM));
-        CACHED_CHOLESKY_MIN_DIM = chol != null ? chol : DEFAULT_CHOLESKY_MIN_DIM;
-
-        long svd = DEFAULT_SVD_MIN_TOTAL_ELEMENTS;
-        try {
-            svd = Math.max(0L, Long.parseLong(System.getProperty(PROP_SVD_MIN_TOTAL_ELEMENTS, Long.toString(DEFAULT_SVD_MIN_TOTAL_ELEMENTS))));
-        } catch (NumberFormatException ignored) {}
-        CACHED_SVD_MIN_TOTAL_ELEMENTS = svd;
-    }
+    // All thresholds below are read DYNAMICALLY from system properties on each call
+    // (matching svdMaxUPlusVtElements / solveMinDim / the v0.5.0 thresholds). They are
+    // intentionally NOT baked into static-final fields at class-load time: baking caused
+    // cross-class fragility where a test's System.setProperty (or @BeforeAll setup) was
+    // silently ignored if another class had triggered HpcConfig's initialization first —
+    // the same init-order bug that destabilized GpuGraphExecutor.MIN_ELEMENTS.
 
     private HpcConfig() {
     }
@@ -94,32 +76,44 @@ public final class HpcConfig {
         if (!HpcSwitch.isEnabled()) {
             return false;
         }
-        return CACHED_ENABLE;
+        return Boolean.parseBoolean(System.getProperty(PROP_ENABLE, "true"));
     }
 
     /**
      * HNSW 原生索引是否启用。检查系统属性 {@code yishape.hpc.hnswEnabled}（默认 true）。
      */
     public static boolean isHnswEnabled() {
-        return CACHED_HNSW_ENABLED;
+        return Boolean.parseBoolean(System.getProperty("yishape.hpc.hnswEnabled", "true"));
     }
 
     public static long gemmMinFlops() {
-        return CACHED_GEMM_MIN_FLOPS;
+        long v = DEFAULT_GEMM_MIN_FLOPS;
+        try {
+            v = Math.max(0L, Long.parseLong(System.getProperty(PROP_GEMM_MIN_FLOPS,
+                    Long.toString(DEFAULT_GEMM_MIN_FLOPS))));
+        } catch (NumberFormatException ignored) {}
+        return v;
     }
 
     /**
      * Cholesky 使用 faer 的最小 {@code n}。
      */
     static int choleskyMinDim() {
-        return CACHED_CHOLESKY_MIN_DIM;
+        Integer chol = parseNonNegativeInt(System.getProperty(PROP_CHOLESKY_MIN_DIM));
+        if (chol == null) chol = parseNonNegativeInt(System.getProperty(PROP_DECOMP_MIN_DIM));
+        return chol != null ? chol : DEFAULT_CHOLESKY_MIN_DIM;
     }
 
     /**
      * 原生 SVD 的最小 {@code m·n}。
      */
     static long svdMinTotalElements() {
-        return CACHED_SVD_MIN_TOTAL_ELEMENTS;
+        long v = DEFAULT_SVD_MIN_TOTAL_ELEMENTS;
+        try {
+            v = Math.max(0L, Long.parseLong(System.getProperty(PROP_SVD_MIN_TOTAL_ELEMENTS,
+                    Long.toString(DEFAULT_SVD_MIN_TOTAL_ELEMENTS))));
+        } catch (NumberFormatException ignored) {}
+        return v;
     }
 
     static long svdMaxUPlusVtElements() {

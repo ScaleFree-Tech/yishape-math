@@ -23,4 +23,9 @@ public final class HpcAbiCodes {
     public static final int HNSW_DIMENSION_MISMATCH = -8;
     public static final int HNSW_NOT_FOUND = -9;
     public static final int HNSW_PANIC = -10;
+    /**
+     * 原生 panic（如 faer 内存分配失败、图执行器 OOB），已通过 catch_unwind 捕获。
+     * 与 {@code YishapeHpcStatus.PANIC} 对齐（区别于仅 HNSW 路径的 {@link #HNSW_PANIC}）。
+     */
+    public static final int PANIC = -11;
 }

@@ -870,19 +870,24 @@ public static IDiffTensor scaledDotProductAttention(RereDiffTensor tensor, IDiff
                 dAttnB = fvc.binaryOperate(dAttnB, maskSlice, BinaryOperation.MULTIPLY);
             }
 
-            // Softmax backward: ds_i = p_i * (dp_i - sum_j(p_j * dp_j))
-            double[] dScoresB = new double[fSeqQ * fSeqK];
+            // Softmax backward: ds_i = p_i * (dp_i - sum_j(p_j * dp_j)) * scale.
+            // The per-row dot is an accelerated reduce over each contiguous row slice
+            // (structural row loop — exempt; inner reduce routed through the chain).
+            // The per-element output (dAttn - dot) .* p .* scale is a contiguous
+            // broadcast subtract + multiply, routed through the acceleration chain (§7a)
+            // instead of a hand-written per-element loop.
+            int fSoLen = fSeqQ * fSeqK;
+            double[] pdot = fvc.binaryOperate(attnSlice, dAttnB, BinaryOperation.MULTIPLY);
+            double[] dotBroadcast = new double[fSoLen];
             for (int q = 0; q < fSeqQ; q++) {
                 int rowOff = q * fSeqK;
-                double dot = 0;
-                for (int j = 0; j < fSeqK; j++) {
-                    dot += attnSlice[rowOff + j] * dAttnB[rowOff + j];
-                }
-                for (int j = 0; j < fSeqK; j++) {
-                    double p = attnSlice[rowOff + j];
-                    dScoresB[rowOff + j] = p * (dAttnB[rowOff + j] - dot) * fScale;
-                }
+                double dot = fvc.reduceOperate(
+                    java.util.Arrays.copyOfRange(pdot, rowOff, rowOff + fSeqK), ReduceOperation.SUM);
+                java.util.Arrays.fill(dotBroadcast, rowOff, rowOff + fSeqK, dot);
             }
+            double[] dScoresB = fvc.binaryOperate(dAttnB, dotBroadcast, BinaryOperation.SUBTRACT);
+            dScoresB = fvc.binaryOperate(dScoresB, attnSlice, BinaryOperation.MULTIPLY);
+            dScoresB = fvc.binaryOperate(dScoresB, fScale, BinaryOperation.MULTIPLY);
 
             // dQ = dScores @ K → [seqQ, dk]
             double[] dQB = DoubleFlatGemm.flatMmul(dScoresB, seqQ, fSeqK, kSlice, fDk);

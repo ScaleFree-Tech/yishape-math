@@ -68,7 +68,7 @@ public final class BceLoss {
         double[] lossPerElem = vc.binaryOperate(negTerm1, oneMinusYTimesLogOneMinusP, BinaryOperation.SUBTRACT);
         loss[0] = vc.reduceOperate(lossPerElem, ReduceOperation.SUM) / n;
 
-        if (!tensor.requiresGrad) {
+        if (!tensor.requiresGrad && !tgt.requiresGrad) {
             return new ConstantDiffTensor(new RereDoubleTensor(loss, new int[]{1}));
         }
 

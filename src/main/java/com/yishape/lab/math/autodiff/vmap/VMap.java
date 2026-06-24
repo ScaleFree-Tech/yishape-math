@@ -77,7 +77,7 @@ public class VMap implements IVMap, Serializable {
         // Fast path: resolved base cached, GPU not applicable
         IVMap baseImpl = resolvedBase;
         if (baseImpl != null
-                && !(ComputerConfig.USE_GPU && checkIfGpuSupported()
+                && !(ComputerConfig.useGpu() && checkIfGpuSupported()
                      && totalElements > VMapConfig.gpuVMapThreshold())) {
             return baseImpl;
         }
@@ -87,7 +87,7 @@ public class VMap implements IVMap, Serializable {
         resolvedBase = bestBase;
 
         // Wrap with GPU if eligible
-        if (ComputerConfig.USE_GPU && checkIfGpuSupported()
+        if (ComputerConfig.useGpu() && checkIfGpuSupported()
                 && totalElements > VMapConfig.gpuVMapThreshold()) {
             if (gpu == null) {
                 synchronized (VMap.class) {
@@ -123,7 +123,7 @@ public class VMap implements IVMap, Serializable {
     }
 
     private static IVMap resolveSimdOrSisd() {
-        if (ComputerConfig.USE_SIMD && checkIfSimdSupported()) {
+        if (ComputerConfig.useSimd() && checkIfSimdSupported()) {
             if (simd == null) {
                 synchronized (VMap.class) {
                     if (simd == null) {

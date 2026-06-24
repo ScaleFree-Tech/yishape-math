@@ -67,8 +67,11 @@ import java.util.concurrent.Future;
  */
 public class SISDFloatComputer implements IFloatVectorComputer,Serializable {
 
-    /** Minimum array length to use parallel execution for element-wise ops. */
-    private static final int PARALLEL_THRESHOLD = 50_000;
+    /** Minimum array length to use parallel execution for element-wise ops.
+     * Set high (500K) because ForkJoin submission overhead (~1-5ms) dominates
+     * for arrays in the 100K range — sequential SIMD/SISD is faster until
+     * arrays are large enough for the parallel speedup to overcome overhead. */
+    private static final int PARALLEL_THRESHOLD = 500_000;
 
     /** Task that processes a range [start, end). */
     @FunctionalInterface

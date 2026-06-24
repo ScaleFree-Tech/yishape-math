@@ -18,6 +18,7 @@ import com.yishape.lab.math.autodiff.graph.GraphOpSchema;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.Random;
 import java.util.function.Consumer;
@@ -276,6 +277,7 @@ public class RereDiffTensor implements IDiffTensor {
         Arrays.fill(ones, 1.0);
         this.grad = ones;
         backwardImpl(retainGraph);
+        maybeAssertGrads();
     }
 
     @Override
@@ -329,7 +331,10 @@ public class RereDiffTensor implements IDiffTensor {
                     v.backwardFn.accept(v);
                 }
             }
-            if (!retainGraph) {
+            // IC5: when the grad-assertion debug gate is on, suppress graph release so the
+            // post-backward maybeAssertGrads() can traverse the live graph to inspect leaf
+            // gradients. Hot path (gate off) is unaffected — still releases immediately.
+            if (!retainGraph && !assertGradsEnabled()) {
                 // Release graph references so GC can reclaim intermediate nodes immediately.
                 // After backward, only gradient values matter — graph edges are stale.
                 for (int i = order.size() - 1; i >= 0; i--) {
@@ -346,6 +351,57 @@ public class RereDiffTensor implements IDiffTensor {
             TOPO_LIST.get().clear();
             TOPO_SET.get().clear();
             AutodiffBufferPool.cleanupThread();
+        }
+    }
+
+    /**
+     * Phase 6.8 (IC7): subgraph-isolated backward. Propagates gradients from this root
+     * down the topo order but <b>stops at the given nodes</b> — each {@code stopAt} node
+     * receives its gradient from upstream (so it is readable after the call) but does NOT
+     * propagate to its own inputs, acting as a leaf for this pass. The graph is retained
+     * (this is a diagnostic tool, not a training hot path).
+     *
+     * <p>Enables per-layer gradient inspection without rerunning the whole graph: dl's
+     * {@code GradientChainValidator} can validate each layer's boundary gradient in one
+     * backward per boundary (O(depth)) instead of rerunning forward+backward from each
+     * layer (O(depth²)). The root's gradient is seeded with ones (scalar-loss semantics);
+     * to seed a custom gradient, set {@link #grad} before calling.</p>
+     *
+     * @param stopAt nodes where propagation halts (their inputs receive no gradient this
+     *               pass); null or empty = standard full backward (retaining the graph)
+     */
+    public void backwardStopAt(java.util.Set<RereDiffTensor> stopAt) {
+        if (!requiresGrad) return;
+        int n = (int) value.totalSize();
+        double[] ones = new double[n];
+        Arrays.fill(ones, 1.0);
+        this.grad = ones;
+        boolean outer = !IN_BACKWARD_IMPL.get();
+        if (outer) IN_BACKWARD_IMPL.set(true);
+        try {
+            ArrayList<RereDiffTensor> order = new ArrayList<>();
+            HashSet<RereDiffTensor> visited = new HashSet<>();
+            buildTopo(order, visited);
+            for (int i = order.size() - 1; i >= 0; i--) {
+                RereDiffTensor v = order.get(i);
+                if (v != this) v.grad = null;
+            }
+            for (int i = order.size() - 1; i >= 0; i--) {
+                RereDiffTensor v = order.get(i);
+                // A stopAt node keeps the grad its consumer pushed into it, but does not
+                // invoke its own backwardFn — so grad never reaches its inputs. The root
+                // (this) always propagates even if mistakenly in stopAt.
+                if (v != this && stopAt != null && stopAt.contains(v)) continue;
+                if (v.grad != null && v.backwardFn != null) {
+                    v.backwardFn.accept(v);
+                }
+            }
+            // Retain graph — diagnostic tool, do not release inputs/backwardFn.
+        } finally {
+            if (outer) {
+                IN_BACKWARD_IMPL.set(false);
+                AutodiffBufferPool.cleanupThread();
+            }
         }
     }
 
@@ -366,7 +422,8 @@ public class RereDiffTensor implements IDiffTensor {
                     v.backwardFn.accept(v);
                 }
             }
-            if (!retainGraph) {
+            // IC5: suppress release when the grad-assertion debug gate is on (see backwardImpl).
+            if (!retainGraph && !assertGradsEnabled()) {
                 // Release graph references to prevent cross-iteration memory accumulation.
                 for (int i = order.size() - 1; i >= 0; i--) {
                     RereDiffTensor v = order.get(i);
@@ -416,6 +473,109 @@ public class RereDiffTensor implements IDiffTensor {
                 v.symbolicBackwardFn = null;
             }
         }
+    }
+
+    /**
+     * Debug hook (IC5): after {@code backward()}, assert every {@code requiresGrad} leaf
+     * in this graph received a non-null, non-trivially-zero gradient. This is the math-side
+     * detector for the "loss looks normal but the model isn't learning" failure mode — a
+     * leaf whose gradient never arrived (broken backward chain, native exec that fell back
+     * without writing grads, a broadcast-reduction bug) is surfaced here with the op-tag
+     * chain from root to that leaf for context.
+     *
+     * <p>Traverses the live graph, so it requires the graph to still be intact: either call
+     * it after {@code backward(true)}, or enable {@code -Dyishape.assert.grads=true} (which
+     * suppresses graph release so the auto-run after {@code backward()} can traverse).</p>
+     *
+     * <p>The dl {@code DimensionIntegrityChecker} may delegate to this. Throws
+     * {@link IllegalStateException} naming the offending leaf + root→leaf op chain.</p>
+     *
+     * @param zeroTolerance at 0.0 (default) only a {@code null} gradient fails; a positive
+     *                      value additionally flags leaves whose gradient max-abs is
+     *                      {@code <= zeroTolerance} (i.e. effectively all-zero)
+     */
+    public void assertAllLeavesHaveGrads(double zeroTolerance) {
+        ArrayList<RereDiffTensor> order = new ArrayList<>();
+        HashSet<RereDiffTensor> visited = new HashSet<>();
+        buildTopo(order, visited);
+        // parent map for root→leaf op-chain reconstruction (first parent wins = path from root).
+        java.util.Map<RereDiffTensor, RereDiffTensor> parent = new java.util.HashMap<>();
+        List<RereDiffTensor> leaves = new ArrayList<>();
+        for (RereDiffTensor v : order) {
+            if (v.isLeaf && v.requiresGrad) leaves.add(v);
+            if (v.inputs != null) {
+                for (RereDiffTensor inp : v.inputs) parent.putIfAbsent(inp, v);
+            }
+        }
+        List<String> offenders = new ArrayList<>();
+        for (RereDiffTensor v : leaves) {
+            if (v.grad == null) {
+                offenders.add(formatGradOffender(v, parent, "null gradient"));
+                continue;
+            }
+            // Only run the all-zero check when a positive tolerance is given: at 0.0 a
+            // legitimately-zero gradient (e.g. a leaf multiplied by zeros upstream) must
+            // NOT be flagged — only a missing (null) gradient is a backward-chain bug.
+            if (zeroTolerance > 0.0) {
+                double maxAbs = 0.0;
+                for (double g : v.grad) {
+                    double a = Math.abs(g);
+                    if (a > maxAbs) maxAbs = a;
+                }
+                if (maxAbs <= zeroTolerance) {
+                    offenders.add(formatGradOffender(v, parent,
+                        "all-zero gradient (maxAbs=" + maxAbs + ")"));
+                }
+            }
+        }
+        if (!offenders.isEmpty()) {
+            throw new IllegalStateException(
+                "assertAllLeavesHaveGrads FAILED for root op='"
+                + (opTag != null ? opTag : "?")
+                + "' shape=" + Arrays.toString(shape())
+                + " — " + offenders.size() + " requiresGrad leaf/leaves missing gradient:\n  "
+                + String.join("\n  ", offenders));
+        }
+    }
+
+    /** Convenience: default zeroTolerance = 0.0 (only a null gradient fails). */
+    public void assertAllLeavesHaveGrads() {
+        assertAllLeavesHaveGrads(0.0);
+    }
+
+    /**
+     * If {@code -Dyishape.assert.grads=true}, run {@link #assertAllLeavesHaveGrads()} after
+     * every {@code backward()}. Off by default (graph-wide traversal is too costly for the
+     * hot path). Read dynamically so it can be toggled without recompile.
+     */
+    private void maybeAssertGrads() {
+        if (!assertGradsEnabled()) return;
+        assertAllLeavesHaveGrads();
+    }
+
+    /**
+     * Dynamic read of {@code -Dyishape.assert.grads} (default false). NOT baked into a
+     * static final — baking would freeze the value at class-init and make runtime
+     * {@code System.setProperty} ineffective (the same init-order footgun that broke
+     * GPU/HPC/SIMD thresholds; see static-final-property-baking-init-order-bug memory).
+     */
+    private static boolean assertGradsEnabled() {
+        return Boolean.parseBoolean(System.getProperty("yishape.assert.grads", "false"));
+    }
+
+    /** Build a human-readable root→leaf op-tag chain for an offending leaf. */
+    private String formatGradOffender(RereDiffTensor leaf,
+                                      java.util.Map<RereDiffTensor, RereDiffTensor> parent,
+                                      String reason) {
+        LinkedList<String> chain = new LinkedList<>();
+        RereDiffTensor cur = leaf;
+        java.util.HashSet<RereDiffTensor> seen = new java.util.HashSet<>();
+        while (cur != null && seen.add(cur)) {
+            chain.addFirst(cur.opTag != null ? cur.opTag : "?");
+            cur = parent.get(cur);
+        }
+        return "leaf[shape=" + Arrays.toString(leaf.shape()) + "] op-chain "
+            + String.join("→", chain) + " : " + reason;
     }
 
     /**
@@ -602,10 +762,19 @@ public class RereDiffTensor implements IDiffTensor {
      * SIMD Vector API or SISD parallel loop writes directly into grad).
      */
     public void accGrad(double[] incoming) {
+        // grad is authoritative-length = value.totalSize() (the logical element count,
+        // NOT value.getStorageData().length, which is larger for views — see class
+        // Javadoc). incoming may be a slab-padded pool buffer or a view's oversized
+        // storage; slice/bound to the expected length to avoid OOB and the
+        // binaryOperateInPlace length-mismatch crash (M15).
+        int expected = (value != null) ? (int) value.totalSize() : incoming.length;
         if (grad == null) {
-            grad = incoming.clone();
+            grad = (incoming.length == expected)
+                ? incoming.clone()
+                : Arrays.copyOf(incoming, expected);
         } else {
-            COMPUTER.binaryOperateInPlace(grad, incoming, BinaryOperation.ADD);
+            int n = Math.min(grad.length, incoming.length);
+            COMPUTER.binaryOperateInPlace(grad, 0, incoming, 0, n, BinaryOperation.ADD);
         }
     }
 
@@ -627,6 +796,28 @@ public class RereDiffTensor implements IDiffTensor {
             System.arraycopy(pooledBuf, 0, dx, 0, n);
             AutodiffBufferPool.release(pooledBuf);
             accGrad(dx);
+        }
+    }
+
+    /**
+     * Apply native-execution gradients to a set of leaves — the explicit grad-write
+     * step paired with the pure (copy-on-execute) native executors
+     * ({@code GpuGraphExecutor.tryExecutePure} / {@code HpcGraphExecutor.tryExecutePure}).
+     *
+     * <p>{@code leaves} and {@code grads} must be aligned 1:1 and were already
+     * length-validated by the executor. The caller is responsible for grad
+     * discipline: zero the leaves' grads first (e.g. {@code model.zeroGrad()}) when
+     * a fresh accumulation is intended, since {@link #accGrad} ADDs in place on
+     * subsequent calls. {@code accGrad} clones on first call, so the native-owned
+     * grad arrays are not aliased into the leaves.
+     *
+     * @param leaves the leaves to accumulate onto
+     * @param grads  per-leaf gradients, aligned 1:1 with {@code leaves}
+     */
+    public static void applyNativeGrads(java.util.List<RereDiffTensor> leaves, java.util.List<double[]> grads) {
+        int n = Math.min(leaves.size(), grads.size());
+        for (int i = 0; i < n; i++) {
+            leaves.get(i).accGrad(grads.get(i));
         }
     }
 
@@ -736,9 +927,9 @@ public class RereDiffTensor implements IDiffTensor {
 
         // square().sum()
         if ("square".equals(opTag)) {
-            double[] dxBuf = AutodiffBufferPool.acquire(m);
             Consumer<RereDiffTensor> bw = self -> {
                 double g = self.grad[0];
+                double[] dxBuf = AutodiffBufferPool.acquire(m);
                 for (int i = 0; i < m; i++) dxBuf[i] = 2.0 * g * xData[i];
                 x.accGradFromPooled(dxBuf, m);
             };
@@ -752,9 +943,9 @@ public class RereDiffTensor implements IDiffTensor {
         }
         // relu().sum()
         if ("relu".equals(opTag)) {
-            double[] dxBuf = AutodiffBufferPool.acquire(m);
             Consumer<RereDiffTensor> bw = self -> {
                 double g = self.grad[0];
+                double[] dxBuf = AutodiffBufferPool.acquire(m);
                 for (int i = 0; i < m; i++) dxBuf[i] = xData[i] > 0 ? g : 0;
                 x.accGradFromPooled(dxBuf, m);
             };
@@ -775,9 +966,9 @@ public class RereDiffTensor implements IDiffTensor {
         // exp().sum()
         if ("exp".equals(opTag)) {
             double[] eData = value.toDoubleArray(); // already computed exp(x)
-            double[] dxBuf = AutodiffBufferPool.acquire(m);
             Consumer<RereDiffTensor> bw = self -> {
                 double g = self.grad[0];
+                double[] dxBuf = AutodiffBufferPool.acquire(m);
                 for (int i = 0; i < m; i++) dxBuf[i] = g * eData[i];
                 x.accGradFromPooled(dxBuf, m);
             };
@@ -792,9 +983,9 @@ public class RereDiffTensor implements IDiffTensor {
         // sigmoid().sum()
         if ("sigmoid".equals(opTag)) {
             double[] sData = value.toDoubleArray(); // sigmoid(x)
-            double[] dxBuf = AutodiffBufferPool.acquire(m);
             Consumer<RereDiffTensor> bw = self -> {
                 double g = self.grad[0];
+                double[] dxBuf = AutodiffBufferPool.acquire(m);
                 for (int i = 0; i < m; i++) dxBuf[i] = g * sData[i] * (1.0 - sData[i]);
                 x.accGradFromPooled(dxBuf, m);
             };
@@ -815,7 +1006,6 @@ public class RereDiffTensor implements IDiffTensor {
             // Computed ONCE at forward and reused by both backward and symbolic backward
             // (BUG-6: previously recomputed per backward pass and again for absFactor).
             double[] signArr = COMPUTER.universalOperate(xData, UniversalOperation.SIGN, 0);
-            double[] dxBuf = AutodiffBufferPool.acquire(m);
             Consumer<RereDiffTensor> bw = self -> {
                 double g = self.grad[0];
                 double[] grad = COMPUTER.binaryOperate(signArr, g, BinaryOperation.MULTIPLY);
@@ -837,9 +1027,9 @@ public class RereDiffTensor implements IDiffTensor {
         // tanh().sum()
         if ("tanh".equals(opTag)) {
             double[] tData = value.toDoubleArray(); // tanh(x)
-            double[] dxBuf = AutodiffBufferPool.acquire(m);
             Consumer<RereDiffTensor> bw = self -> {
                 double g = self.grad[0];
+                double[] dxBuf = AutodiffBufferPool.acquire(m);
                 for (int i = 0; i < m; i++) dxBuf[i] = g * (1.0 - tData[i] * tData[i]);
                 x.accGradFromPooled(dxBuf, m);
             };
@@ -864,9 +1054,9 @@ public class RereDiffTensor implements IDiffTensor {
                 double sig = 1.0 / (1.0 + Math.exp(-xi));
                 siluFactor[i] = sig + xi * sig * (1.0 - sig);
             }
-            double[] dxBuf = AutodiffBufferPool.acquire(m);
             Consumer<RereDiffTensor> bw = self -> {
                 double g = self.grad[0];
+                double[] dxBuf = AutodiffBufferPool.acquire(m);
                 for (int i = 0; i < m; i++) dxBuf[i] = g * siluFactor[i];
                 x.accGradFromPooled(dxBuf, m);
             };
@@ -882,9 +1072,9 @@ public class RereDiffTensor implements IDiffTensor {
         }
         // log().sum()
         if ("log".equals(opTag)) {
-            double[] dxBuf = AutodiffBufferPool.acquire(m);
             Consumer<RereDiffTensor> bw = self -> {
                 double g = self.grad[0];
+                double[] dxBuf = AutodiffBufferPool.acquire(m);
                 for (int i = 0; i < m; i++) dxBuf[i] = g / xData[i];
                 x.accGradFromPooled(dxBuf, m);
             };
@@ -901,9 +1091,9 @@ public class RereDiffTensor implements IDiffTensor {
         // Backward: d/dx n · x^(n-1) per element, broadcast to input shape.
         double scalarP = scalarParam; // capture scalarParam (exponent n)
         if ("pow".equals(opTag) && !Double.isNaN(scalarP)) {
-            double[] dxBuf = AutodiffBufferPool.acquire(m);
             Consumer<RereDiffTensor> bw = self -> {
                 double g = self.grad[0];
+                double[] dxBuf = AutodiffBufferPool.acquire(m);
                 for (int i = 0; i < m; i++) dxBuf[i] = g * scalarP * Math.pow(xData[i], scalarP - 1);
                 x.accGradFromPooled(dxBuf, m);
             };
@@ -940,9 +1130,9 @@ public class RereDiffTensor implements IDiffTensor {
                 double darg = c * (1.0 + 3.0 * 0.044715 * xi * xi);
                 geluFactor[i] = 0.5 * (1.0 + t) + 0.5 * xi * dt * darg;
             }
-            double[] dxBuf = AutodiffBufferPool.acquire(m);
             Consumer<RereDiffTensor> bw = self -> {
                 double g = self.grad[0];
+                double[] dxBuf = AutodiffBufferPool.acquire(m);
                 for (int i = 0; i < m; i++) dxBuf[i] = g * geluFactor[i];
                 x.accGradFromPooled(dxBuf, m);
             };
@@ -965,9 +1155,9 @@ public class RereDiffTensor implements IDiffTensor {
                 double sig = 1.0 / (1.0 + Math.exp(-xi));
                 mishFactor[i] = t + xi * (1.0 - t * t) * sig;
             }
-            double[] dxBuf = AutodiffBufferPool.acquire(m);
             Consumer<RereDiffTensor> bw = self -> {
                 double g = self.grad[0];
+                double[] dxBuf = AutodiffBufferPool.acquire(m);
                 for (int i = 0; i < m; i++) dxBuf[i] = g * mishFactor[i];
                 x.accGradFromPooled(dxBuf, m);
             };
@@ -979,11 +1169,15 @@ public class RereDiffTensor implements IDiffTensor {
         }
         // -- sin().sum() --
         if ("sin".equals(opTag)) {
-            double[] dxBuf = AutodiffBufferPool.acquire(m);
+            // d/dx sin(x) = cos(x); scale by upstream grad g. Accelerated via
+            // universalOperate(COS) + binaryOperate(MULTIPLY) — no hand-written loop,
+            // no forward-captured pool scratch (C4: each backward pass allocates its
+            // own grad array, released by accGradFromPooled).
             Consumer<RereDiffTensor> bw = self -> {
                 double g = self.grad[0];
-                for (int i = 0; i < m; i++) dxBuf[i] = g * Math.cos(xData[i]);
-                x.accGradFromPooled(dxBuf, m);
+                double[] cosX = COMPUTER.universalOperate(xData, UniversalOperation.COS, 0);
+                double[] grad = COMPUTER.binaryOperate(cosX, g, BinaryOperation.MULTIPLY);
+                x.accGradFromPooled(grad, m);
             };
             RereDiffTensor r = new RereDiffTensor(new double[]{total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("sin", "sum"));
             r.exportShape = x.shape();
@@ -996,11 +1190,14 @@ public class RereDiffTensor implements IDiffTensor {
         }
         // -- cos().sum() --
         if ("cos".equals(opTag)) {
-            double[] dxBuf = AutodiffBufferPool.acquire(m);
+            // d/dx cos(x) = -sin(x); scale by upstream grad g. Accelerated via
+            // universalOperate(SIN) + binaryOperate(MULTIPLY by -g) — no hand-written
+            // loop, no forward-captured pool scratch (C4).
             Consumer<RereDiffTensor> bw = self -> {
                 double g = self.grad[0];
-                for (int i = 0; i < m; i++) dxBuf[i] = g * (-Math.sin(xData[i]));
-                x.accGradFromPooled(dxBuf, m);
+                double[] sinX = COMPUTER.universalOperate(xData, UniversalOperation.SIN, 0);
+                double[] grad = COMPUTER.binaryOperate(sinX, -g, BinaryOperation.MULTIPLY);
+                x.accGradFromPooled(grad, m);
             };
             RereDiffTensor r = new RereDiffTensor(new double[]{total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("cos", "sum"));
             r.exportShape = x.shape();
@@ -1015,9 +1212,9 @@ public class RereDiffTensor implements IDiffTensor {
         if ("leakyRelu".equals(opTag)) {
             double alpha = Double.isNaN(scalarParam) ? 0.01 : scalarParam;
             double a = alpha;
-            double[] dxBuf = AutodiffBufferPool.acquire(m);
             Consumer<RereDiffTensor> bw = self -> {
                 double g = self.grad[0];
+                double[] dxBuf = AutodiffBufferPool.acquire(m);
                 for (int i = 0; i < m; i++) dxBuf[i] = xData[i] > 0 ? g : g * a;
                 x.accGradFromPooled(dxBuf, m);
             };
@@ -1034,9 +1231,9 @@ public class RereDiffTensor implements IDiffTensor {
         if ("elu".equals(opTag)) {
             double alpha = Double.isNaN(scalarParam) ? 1.0 : scalarParam;
             double a = alpha;
-            double[] dxBuf = AutodiffBufferPool.acquire(m);
             Consumer<RereDiffTensor> bw = self -> {
                 double g = self.grad[0];
+                double[] dxBuf = AutodiffBufferPool.acquire(m);
                 for (int i = 0; i < m; i++) dxBuf[i] = xData[i] > 0 ? g : g * a * Math.exp(xData[i]);
                 x.accGradFromPooled(dxBuf, m);
             };
@@ -1053,9 +1250,9 @@ public class RereDiffTensor implements IDiffTensor {
         if ("selu".equals(opTag)) {
             final double seluLambda = 1.0507009873554804934193349852946;
             final double seluAlpha = 1.6732632423543772848170429916717;
-            double[] dxBuf = AutodiffBufferPool.acquire(m);
             Consumer<RereDiffTensor> bw = self -> {
                 double g = self.grad[0];
+                double[] dxBuf = AutodiffBufferPool.acquire(m);
                 for (int i = 0; i < m; i++)
                     dxBuf[i] = xData[i] > 0 ? g * seluLambda : g * seluLambda * seluAlpha * Math.exp(xData[i]);
                 x.accGradFromPooled(dxBuf, m);
@@ -1072,11 +1269,14 @@ public class RereDiffTensor implements IDiffTensor {
         }
         // -- softplus().sum() --
         if ("softplus".equals(opTag)) {
-            double[] dxBuf = AutodiffBufferPool.acquire(m);
+            // d/dx softplus(x) = sigmoid(x); scale by upstream grad g. Accelerated
+            // via universalOperate(SIGMOID) + binaryOperate(MULTIPLY) — no hand-written
+            // loop, no forward-captured pool scratch (C4).
             Consumer<RereDiffTensor> bw = self -> {
                 double g = self.grad[0];
-                for (int i = 0; i < m; i++) dxBuf[i] = g / (1.0 + Math.exp(-xData[i]));
-                x.accGradFromPooled(dxBuf, m);
+                double[] sig = COMPUTER.universalOperate(xData, UniversalOperation.SIGMOID, 0);
+                double[] grad = COMPUTER.binaryOperate(sig, g, BinaryOperation.MULTIPLY);
+                x.accGradFromPooled(grad, m);
             };
             RereDiffTensor r = new RereDiffTensor(new double[]{total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("softplus", "sum"));
             r.exportShape = x.shape();
@@ -1092,9 +1292,9 @@ public class RereDiffTensor implements IDiffTensor {
             double hmin = Double.isNaN(scalarParam) ? -1.0 : scalarParam;
             double hmax = Double.isNaN(scalarParam2) ? 1.0 : scalarParam2;
             double mn = hmin, mx = hmax;
-            double[] dxBuf = AutodiffBufferPool.acquire(m);
             Consumer<RereDiffTensor> bw = self -> {
                 double g = self.grad[0];
+                double[] dxBuf = AutodiffBufferPool.acquire(m);
                 for (int i = 0; i < m; i++) dxBuf[i] = (xData[i] >= mn && xData[i] <= mx) ? g : 0;
                 x.accGradFromPooled(dxBuf, m);
             };
@@ -1289,8 +1489,11 @@ public class RereDiffTensor implements IDiffTensor {
                                              int dim, boolean keepdim, String tag,
                                              DoubleBinaryOperator gradFn, double[] xData,
                                              int outer, int reduce, int inner, int total) {
-        double[] dxBuf = AutodiffBufferPool.acquire(total);
         Consumer<RereDiffTensor> bw = self -> {
+            // Acquire scratch INSIDE the closure (released by accGradFromPooled) so
+            // each backward pass owns its own buffer. Forward-time capture +
+            // release-on-use caused use-after-free on graph reuse (VJP/retainGraph).
+            double[] dxBuf = AutodiffBufferPool.acquire(total);
             for (int o = 0; o < outer; o++) {
                 for (int r = 0; r < reduce; r++) {
                     for (int i = 0; i < inner; i++) {
@@ -2086,68 +2289,6 @@ public class RereDiffTensor implements IDiffTensor {
 
     @Override public IDiffTensor conv2d(IDiffTensor weight, IDiffTensor bias,
                                int stride, int padding, int dilation) { return DiffTensorNormNN.conv2d(this, weight, bias, stride, padding, dilation); }
-
-    /**
-     * Stable softmax over the last dimension of a flat 2-D matrix.
-     * Uses GPU→SIMD→SISD acceleration chain for row-reduce (max/sum),
-     * element-wise exp, and per-row scalar arithmetic.
-     *
-     * @param scores  flat row-major array [rows, cols], modified in-place
-     * @param rows    number of rows
-     * @param cols    number of columns (softmax dim)
-     * @return the same {@code scores} array, now containing row-wise softmax probabilities
-     */
-    private static double[] softmaxRowsStable(double[] scores, int rows, int cols) {
-        int total = rows * cols;
-        DoubleVectorComputer vc = new DoubleVectorComputer();
-
-        // Step 1: Row-wise max via GPU reduce → SISD fallback
-        double[] rowMax = GpuReduce.tryReduce(GpuReduce.MAX, scores, rows, cols);
-        if (rowMax == null) {
-            rowMax = new double[rows];
-            double[] rowBuf = new double[cols]; // C9: reuse buffer, avoid copyOfRange per row
-            for (int r = 0; r < rows; r++) {
-                System.arraycopy(scores, r * cols, rowBuf, 0, cols);
-                rowMax[r] = vc.reduceOperate(rowBuf, ReduceOperation.MAX);
-            }
-        }
-
-        // Step 2: Subtract row max (per-row scalar add)
-        double[] shifted = new double[total];
-        double[] shiftBuf = new double[cols];
-        for (int r = 0; r < rows; r++) {
-            int rowOff = r * cols;
-            System.arraycopy(scores, rowOff, shiftBuf, 0, cols);
-            double[] shiftRow = vc.binaryOperate(shiftBuf, -rowMax[r], BinaryOperation.ADD);
-            System.arraycopy(shiftRow, 0, shifted, rowOff, cols);
-        }
-
-        // Step 3: Batch exp via GPU → SIMD/SISD fallback
-        double[] exped = GpuActivation.tryExp(shifted);
-        if (exped == null) {
-            exped = vc.universalOperate(shifted, UniversalOperation.EXP, 0);
-        }
-
-        // Step 4: Row-wise sum via GPU reduce → SISD fallback
-        double[] rowSum = GpuReduce.tryReduce(GpuReduce.SUM, exped, rows, cols);
-        if (rowSum == null) {
-            rowSum = new double[rows];
-            double[] sumBuf = new double[cols];
-            for (int r = 0; r < rows; r++) {
-                System.arraycopy(exped, r * cols, sumBuf, 0, cols);
-                rowSum[r] = vc.reduceOperate(sumBuf, ReduceOperation.SUM);
-            }
-        }
-
-        // Step 5: Normalize (per-row scalar multiply) into scores
-        for (int r = 0; r < rows; r++) {
-            int rowOff = r * cols;
-            double[] rowSlice = java.util.Arrays.copyOfRange(exped, rowOff, rowOff + cols);
-            double[] normRow = vc.binaryOperate(rowSlice, 1.0 / rowSum[r], BinaryOperation.MULTIPLY);
-            System.arraycopy(normRow, 0, scores, rowOff, cols);
-        }
-        return scores;
-    }
 
     @Override public IDiffTensor scaledDotProductAttention(IDiffTensor key, IDiffTensor vTensor,
                                                   IDiffTensor mask, double dropout) { return DiffTensorNormNN.scaledDotProductAttention(this, key, vTensor, mask, dropout); }

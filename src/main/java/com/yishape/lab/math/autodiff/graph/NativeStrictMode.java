@@ -31,14 +31,25 @@ package com.yishape.lab.math.autodiff.graph;
  */
 public final class NativeStrictMode {
 
-    private static final boolean STRICT = Boolean.parseBoolean(
-        System.getProperty("yishape.strictNative", "false"));
-
     private NativeStrictMode() {}
+
+    /**
+     * Read {@code -Dyishape.strictNative} dynamically on each call.
+     *
+     * <p>Not baked into a {@code static final} field: that froze the value at
+     * class-load time, so a runtime {@code System.setProperty(...)} (e.g. a test
+     * {@code @BeforeAll}, or toggling strict mode mid-session) was silently
+     * ignored — the same init-order bug as the GPU/HPC/SIMD threshold fields
+     * (see {@code static-final-property-baking-init-order-bug}). Mirrors the
+     * dynamic-getter pattern used by {@code GpuGraphExecutor.minElements()}.
+     */
+    private static boolean strictEnabled() {
+        return Boolean.parseBoolean(System.getProperty("yishape.strictNative", "false"));
+    }
 
     /** True when {@code -Dyishape.strictNative=true} is active. */
     public static boolean isStrict() {
-        return STRICT;
+        return strictEnabled();
     }
 
     /**
@@ -50,7 +61,7 @@ public final class NativeStrictMode {
      * @return        never returns normally in strict mode (always throws)
      */
     public static double failOrNaN(String backend, String reason) {
-        if (STRICT) {
+        if (strictEnabled()) {
             throw new NativeExecutionException(backend, reason);
         }
         return Double.NaN;
@@ -66,7 +77,7 @@ public final class NativeStrictMode {
      * @return        never returns normally in strict mode (always throws)
      */
     public static double failOrNaN(String backend, String format, Object... args) {
-        if (STRICT) {
+        if (strictEnabled()) {
             throw new NativeExecutionException(backend, String.format(format, args));
         }
         return Double.NaN;

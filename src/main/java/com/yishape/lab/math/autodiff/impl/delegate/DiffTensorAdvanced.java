@@ -192,6 +192,21 @@ public static IDiffTensor scatter(RereDiffTensor tensor, int dim, IDoubleTensor 
     int[] fScatterTgtFlat = scatterTgtFlat;
     int[] fSrcShape = srcShape;
 
+    // M17: scatter is last-write-wins (assignment). When several index entries
+    // map to the SAME target, only the final writer's source actually
+    // contributes to result[tgt] — earlier writers are overwritten, so
+    // d(result[tgt])/d(src_overwritten) = 0. The source gradient must therefore
+    // flow ONLY to the last-writer source per target, not (as before) to every
+    // source that mapped to it — which double-counted the target's gradient
+    // across all duplicate writers. lastWriterSrc[tgt] = srcFlat of the last
+    // index entry writing to tgt (-1 = never scattered to). Iterating the
+    // forward index array in order leaves the last writer in place.
+    int fResultLen = resultData.length;
+    int[] lastWriterSrc = new int[fResultLen];
+    java.util.Arrays.fill(lastWriterSrc, -1);
+    for (int i = 0; i < fIdxTotal; i++) lastWriterSrc[fScatterTgtFlat[i]] = fScatterSrcFlat[i];
+    int[] fLastWriterSrc = lastWriterSrc;
+
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor inpSelf = self.inputs.get(0);
         // Self gradient: pass through except at overwritten positions
@@ -200,11 +215,14 @@ public static IDiffTensor scatter(RereDiffTensor tensor, int dim, IDoubleTensor 
         System.arraycopy(self.grad, 0, dxSelf, 0, selfN);
         for (int i = 0; i < fIdxTotal; i++) dxSelf[fScatterTgtFlat[i]] = 0.0;
         inpSelf.accGradFromPooled(dxSelf, selfN);
-        // Source gradient
+        // Source gradient: route ONLY to the last-writer source per target.
         if (srcNode != null) {
             RereDiffTensor inpSrc = self.inputs.get(1);
             double[] dxSrc = new double[(int) DiffTensorUtil.computeSize(fSrcShape)];
-            for (int i = 0; i < fIdxTotal; i++) dxSrc[fScatterSrcFlat[i]] += self.grad[fScatterTgtFlat[i]];
+            for (int t = 0; t < fResultLen; t++) {
+                int s = fLastWriterSrc[t];
+                if (s >= 0) dxSrc[s] += self.grad[t];
+            }
             inpSrc.accGrad(dxSrc);
         }
     };

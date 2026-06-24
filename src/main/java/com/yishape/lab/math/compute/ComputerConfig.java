@@ -8,11 +8,27 @@ public class ComputerConfig {
     /**
      * 是否尝试使用 SIMD（Vector API）。默认 true；若 JVM 未 {@code --add-modules jdk.incubator.vector}，
      * 探测会失败并自动回退到 SISD。可通过 {@code -Dyishape.math.use.simd=false} 强制标量路径。
+     *
+     * <p>Read dynamically on each call (not baked into a {@code static final} field)
+     * so runtime {@code System.setProperty} calls take effect regardless of class-load
+     * order — see {@link #useGpu()} for the rationale.
      */
-    public static final boolean USE_SIMD = Boolean.parseBoolean(
-            System.getProperty("yishape.math.use.simd", "true"));
-    public static final boolean USE_GPU = Boolean.parseBoolean(
-            System.getProperty("yishape.math.use.gpu", "true"));
+    public static boolean useSimd() {
+        return Boolean.parseBoolean(System.getProperty("yishape.math.use.simd", "true"));
+    }
+
+    /**
+     * 是否尝试使用 GPU。默认 true；可通过 {@code -Dyishape.math.use.gpu=false} 关闭。
+     *
+     * <p>Read dynamically on each call rather than baked at class-load time. Baking
+     * caused cross-class fragility: a test's {@code System.setProperty} (e.g. in
+     * {@code @BeforeAll}) was silently ignored if another class had already triggered
+     * ComputerConfig's initialization — the same init-order bug that destabilized
+     * {@code GpuGraphExecutor.MIN_ELEMENTS} and {@code HpcConfig.CACHED_*}.
+     */
+    public static boolean useGpu() {
+        return Boolean.parseBoolean(System.getProperty("yishape.math.use.gpu", "true"));
+    }
     //矩阵或者向量元素多于此数就使用GPU
     public static final int GPU_THRESHOLD = 10000000; // 10M elements - scalar operations need much higher threshold due to overhead
 

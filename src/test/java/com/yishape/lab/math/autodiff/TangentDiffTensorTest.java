@@ -837,4 +837,71 @@ public class TangentDiffTensorTest {
         for (double vv : jvp) { if (vv != 0) { allZero = false; break; } }
         assertFalse(allZero, "attention JVP must not be all-zeros (V tangent is linear)");
     }
+
+    /**
+     * M16 regression: a reverse-mode leaf (requiresGrad=true, no tangent) passed
+     * as the constant operand to {@code mmul} would have its derivative
+     * silently dropped (∂other=0), returning a wrong JVP. The guard must refuse
+     * it instead. The fix path is to wrap the operand in a TangentDiffTensor.
+     */
+    @Test
+    void mmul_constantBranchOperandRequiringGrad_throws() {
+        double[][] aData = {{1, 2, 3}, {4, 5, 6}};
+        double[][] aTan = {{1, 0, 0}, {0, 0, 0}};
+        TangentDiffTensor a = seed2d(aData, aTan);
+        // Plain differentiable leaf (requiresGrad defaults true), NOT wrapped in
+        // a TangentDiffTensor — so it lands in the constant branch with no tangent.
+        RereDiffTensor b = new RereDiffTensor(new double[]{7, 8, 9, 10, 11, 12}, 3, 2);
+        assertTrue(b.requiresGrad(), "sanity: default leaf carries requiresGrad");
+
+        UnsupportedOperationException ex = assertThrows(
+            UnsupportedOperationException.class, () -> a.mmul(b));
+        assertTrue(ex.getMessage().contains("constant-branch operand requires grad"),
+            "guard must explain the silent-∂other-drop hazard (M16): " + ex.getMessage());
+    }
+
+    /**
+     * M16 regression: the SDPA JVP only implements the V-tangent contribution
+     * (attention is linear in V). A nonzero Q or K tangent would require the
+     * softmax derivative dQ/dK, which is not implemented — returning a wrong
+     * (zero) JVP for those terms. The guard must refuse rather than mislead.
+     */
+    @Test
+    void scaledDotProductAttention_nonZeroQTangent_throws() {
+        double[] qData = new double[]{1, 0, 0, 1};
+        double[] qTang = new double[]{0.5, 0, 0, 0};  // NON-zero Q tangent
+        double[] kData = new double[]{1, 0, 0, 1};
+        double[] kTang = new double[]{0, 0, 0, 0};
+        double[] vData = new double[]{1, 2, 3, 4};
+        double[] vTang = new double[]{0.1, 0.2, 0.3, 0.4};
+        RereDiffTensor qPrimal = new RereDiffTensor(qData, 1, 2, 2);
+        RereDiffTensor kPrimal = new RereDiffTensor(kData, 1, 2, 2);
+        RereDiffTensor vPrimal = new RereDiffTensor(vData, 1, 2, 2);
+        TangentDiffTensor q = TangentDiffTensor.seed(qPrimal, ITensor.tensor(qTang, 1, 2, 2));
+        TangentDiffTensor k = TangentDiffTensor.seed(kPrimal, ITensor.tensor(kTang, 1, 2, 2));
+        TangentDiffTensor v = TangentDiffTensor.seed(vPrimal, ITensor.tensor(vTang, 1, 2, 2));
+
+        UnsupportedOperationException ex = assertThrows(
+            UnsupportedOperationException.class,
+            () -> q.scaledDotProductAttention(k, v, null, 0.0));
+        assertTrue(ex.getMessage().contains("nonzero V tangent"),
+            "guard must explain the unimplemented Q/K softmax JVP (M16): " + ex.getMessage());
+    }
+
+    /** Symmetric counterpart: a nonzero K tangent must also be refused. */
+    @Test
+    void scaledDotProductAttention_nonZeroKTangent_throws() {
+        double[] qData = new double[]{1, 0, 0, 1};
+        double[] qTang = new double[]{0, 0, 0, 0};
+        double[] kData = new double[]{1, 0, 0, 1};
+        double[] kTang = new double[]{0, 0.3, 0, 0};  // NON-zero K tangent
+        double[] vData = new double[]{1, 2, 3, 4};
+        double[] vTang = new double[]{0.1, 0.2, 0.3, 0.4};
+        TangentDiffTensor q = TangentDiffTensor.seed(new RereDiffTensor(qData, 1, 2, 2), ITensor.tensor(qTang, 1, 2, 2));
+        TangentDiffTensor k = TangentDiffTensor.seed(new RereDiffTensor(kData, 1, 2, 2), ITensor.tensor(kTang, 1, 2, 2));
+        TangentDiffTensor v = TangentDiffTensor.seed(new RereDiffTensor(vData, 1, 2, 2), ITensor.tensor(vTang, 1, 2, 2));
+
+        assertThrows(UnsupportedOperationException.class,
+            () -> q.scaledDotProductAttention(k, v, null, 0.0));
+    }
 }

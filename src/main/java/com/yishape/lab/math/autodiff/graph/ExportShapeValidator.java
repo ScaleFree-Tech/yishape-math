@@ -306,29 +306,43 @@ public final class ExportShapeValidator {
      * each forward pass, making incremental caches nearly never hit.</p>
      */
     public static int computeStructureHash(java.util.List<RereDiffTensor> order) {
-        // Build index map for deterministic input-edge hashing.
-        // Inputs always appear before their consumers in topological order.
+        // M2: return the low 32 bits of a 64-bit structure hash. The 64-bit hash is the
+        // authoritative cache key (see computeStructureHash64); the int view is kept for
+        // callers that store it in an int cache slot. A 32-bit hash over (op tags, shapes,
+        // edge indices, scalars) collides too easily across real graphs; the 64-bit form
+        // halves the residual collision risk and the structureHash-based CachedGraph reuse
+        // decision is now guarded by computeStructureHash64 in the executor cache.
+        return (int) computeStructureHash64(order);
+    }
+
+    /**
+     * 64-bit structural fingerprint (op tags + shapes + edge indices + leaf flag +
+     * scalar params), excluding data values. Used as the authoritative cache key where a
+     * 32-bit {@link #computeStructureHash} collision would silently reuse a stale
+     * {@code CachedGraph} across two different topologies (M2).
+     */
+    public static long computeStructureHash64(java.util.List<RereDiffTensor> order) {
         java.util.Map<RereDiffTensor, Integer> indexMap = new java.util.HashMap<>(
             Math.min(order.size() * 2, 256), 0.75f);
-        int h = 0;
+        long h = 0L;
         for (int i = 0; i < order.size(); i++) {
             RereDiffTensor v = order.get(i);
             indexMap.put(v, i);
             String tag = v.opTag();
-            h = h * 31 + (tag != null ? tag.hashCode() : 0);
+            h = h * 31L + (tag != null ? (long) tag.hashCode() : 0L);
             int[] shape = v.serializationShape();
             if (shape != null) {
-                for (int d : shape) h = h * 31 + d;
+                for (int d : shape) h = h * 31L + d;
             }
             java.util.List<RereDiffTensor> inputs = v.inputs();
             if (inputs != null) {
                 for (RereDiffTensor inp : inputs) {
-                    h = h * 31 + indexMap.getOrDefault(inp, -1);
+                    h = h * 31L + indexMap.getOrDefault(inp, -1);
                 }
             }
-            h = h * 31 + (v.isLeaf() ? 1 : 0);
-            h = h * 31 + Double.hashCode(v.scalarParam());
-            h = h * 31 + Double.hashCode(v.scalarParam2());
+            h = h * 31L + (v.isLeaf() ? 1 : 0);
+            h = h * 31L + Double.doubleToLongBits(v.scalarParam());
+            h = h * 31L + Double.doubleToLongBits(v.scalarParam2());
         }
         return h;
     }

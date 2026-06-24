@@ -602,6 +602,35 @@ public class AD {
         return new CheckpointVariable(out.getValue().copy(), fn, rx);
     }
 
+    /**
+     * Tensor-level gradient checkpointing (IC2, Phase 6.5): the tensor analog of
+     * {@link #checkpoint(Function, IDiffVector)}. Stores only the forward output value;
+     * recomputes the forward subgraph during backward to save activation memory at the
+     * cost of a second forward pass.
+     *
+     * <p>The input is held by reference so its gradient flows back through the recomputed
+     * graph; the {@code fn} closure's captured weight leaves receive gradients directly.
+     * See {@link com.yishape.lab.math.autodiff.impl.CheckpointTensor} for the weight-staleness
+     * and shared-leaf caveats.</p>
+     *
+     * @param fn forward function (must return a {@link com.yishape.lab.math.autodiff.impl.RereDiffTensor})
+     * @param x input tensor (must be a {@link com.yishape.lab.math.autodiff.impl.RereDiffTensor})
+     * @return a checkpointed tensor whose backward recomputes {@code fn}
+     */
+    public static IDiffTensor checkpointTensor(Function<IDiffTensor, IDiffTensor> fn, IDiffTensor x) {
+        if (!(x instanceof com.yishape.lab.math.autodiff.impl.RereDiffTensor rx)) {
+            throw new IllegalArgumentException(
+                "checkpointTensor requires RereDiffTensor input, got: " + x.getClass().getSimpleName());
+        }
+        IDiffTensor result = fn.apply(x);
+        if (!(result instanceof com.yishape.lab.math.autodiff.impl.RereDiffTensor out)) {
+            throw new IllegalArgumentException(
+                "checkpointTensor function must return RereDiffTensor, got: "
+                + (result == null ? "null" : result.getClass().getSimpleName()));
+        }
+        return new com.yishape.lab.math.autodiff.impl.CheckpointTensor(out, fn, rx);
+    }
+
     // ---- neural ODE ----
 
     /**

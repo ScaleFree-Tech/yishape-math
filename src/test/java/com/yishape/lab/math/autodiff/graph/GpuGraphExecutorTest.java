@@ -10,6 +10,7 @@ import com.yishape.lab.math.compute.gpu.GpuOptionalRuntime;
 import com.yishape.lab.math.compute.gpu.GpuSwitch;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -31,6 +32,11 @@ public class GpuGraphExecutorTest {
     static void detect() {
         System.setProperty("yishape.gpu.minElements", "0");
         gpuPresent = GpuOptionalRuntime.isGpuAvailable();
+        GpuGraphExecutor.resetCooldown();
+    }
+
+    @BeforeEach
+    void resetGpuCooldown() {
         GpuGraphExecutor.resetCooldown();
     }
 

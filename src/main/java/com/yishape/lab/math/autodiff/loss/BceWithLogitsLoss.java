@@ -63,7 +63,7 @@ public final class BceWithLogitsLoss {
         lossElem = vc.binaryOperate(lossElem, logTerm, BinaryOperation.ADD);
         loss[0] = vc.reduceOperate(lossElem, ReduceOperation.SUM) / n;
 
-        if (!tensor.requiresGrad) {
+        if (!tensor.requiresGrad && !tgt.requiresGrad) {
             return new ConstantDiffTensor(new RereDoubleTensor(loss, new int[]{1}));
         }
 

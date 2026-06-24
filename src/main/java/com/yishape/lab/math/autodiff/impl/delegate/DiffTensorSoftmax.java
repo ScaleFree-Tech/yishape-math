@@ -19,6 +19,7 @@ import com.yishape.lab.math.compute.hpc.HpcLoss;
 import com.yishape.lab.math.compute.hpc.HpcCross;
 import com.yishape.lab.math.compute.hpc.HpcGridSample;
 import com.yishape.lab.math.compute.hpc.HpcTrapezoidalScan;
+import com.yishape.lab.math.compute.ops.BinaryOperation;
 import com.yishape.lab.math.compute.ops.UniversalOperation;
 import com.yishape.lab.math.linalg.IDoubleVector;
 import com.yishape.lab.math.linalg.IMatrix;
@@ -39,6 +40,8 @@ import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
  */
 public final class DiffTensorSoftmax {
     private DiffTensorSoftmax() { /* utility class */ }
+
+    private static final DoubleVectorComputer COMPUTER = new DoubleVectorComputer();
 
 // ==================== Softmax / logSoftmax ====================
 
@@ -214,9 +217,18 @@ public static IDiffTensor softmaxCrossEntropy(RereDiffTensor tensor, IDoubleTens
         double gradScale = self.grad[0] / fTotal;
         int m = fSoftmax.length;
         double[] inGrad = AutodiffBufferPool.acquire(m);
-        for (int i = 0; i < m; i++) {
-            inGrad[i] = gradScale * (fSoftmax[i] - fLabelData[i]);
-        }
+        // inGrad = gradScale * (softmax - label) — routed through the acceleration
+        // chain (§7a) instead of a hand-written per-element loop. The arithmetic
+        // runs on the tight input arrays (length m), NOT on the pooled inGrad
+        // buffer: acquire(m) may return a slab-aligned buffer longer than m (see
+        // accgradfrompooled-pooled-buffer-size-mismatch), which would break the
+        // length-checked binary op. The result is then copied into the pooled
+        // buffer for accGradFromPooled, which reads only [0, m).
+        double[] labelSlice = fLabelData.length == m ? fLabelData
+            : java.util.Arrays.copyOfRange(fLabelData, 0, m);
+        double[] diff = COMPUTER.binaryOperate(fSoftmax, labelSlice, BinaryOperation.SUBTRACT);
+        COMPUTER.binaryOperateInPlace(diff, gradScale, BinaryOperation.MULTIPLY);
+        System.arraycopy(diff, 0, inGrad, 0, m);
         input.accGradFromPooled(inGrad, m);
     };
     return new RereDiffTensor(resultData, resultShape, List.of(tensor), bw, "softmaxCrossEntropy");
@@ -303,7 +315,10 @@ public static IDiffTensor softmaxCrossEntropySparse(RereDiffTensor tensor, int[]
         int m = fSoftmax.length;
         double[] inGrad = AutodiffBufferPool.acquire(m);
         System.arraycopy(fSoftmax, 0, inGrad, 0, m);
-        // Subtract 1 at target positions: grad = (softmax - oneHot) / totalSamples
+        // Subtract 1 at target positions: grad = (softmax - oneHot) / totalSamples.
+        // The scatter over sparse label positions is a structural index update (not a
+        // vectorizable flat loop); the final contiguous scale is routed through the
+        // acceleration chain (§7a).
         for (int o = 0; o < fOuter; o++) {
             for (int in = 0; in < fInner; in++) {
                 int t = fLabels[o * fInner + in];
@@ -311,7 +326,7 @@ public static IDiffTensor softmaxCrossEntropySparse(RereDiffTensor tensor, int[]
                 inGrad[idx] -= 1.0;
             }
         }
-        for (int i = 0; i < m; i++) inGrad[i] *= gradScale;
+        COMPUTER.binaryOperateInPlace(inGrad, gradScale, BinaryOperation.MULTIPLY);
         input.accGradFromPooled(inGrad, m);
     };
     return new RereDiffTensor(resultData, resultShape, List.of(tensor, labelsTensor), bw, "softmaxCrossEntropySparse");

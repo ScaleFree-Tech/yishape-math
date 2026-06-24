@@ -171,6 +171,10 @@ public final class HpcIm2col {
     }
 
     /**
+     * ╔══════════════════════════════════════════════════════════════════╗
+     * ║  PERF-CRITICAL: HPC fused im2col+GEMM+bias (single Rust JNI).   ║
+     * ║  DO NOT REPLACE with separate im2col + GEMM Java calls.          ║
+     * ╚══════════════════════════════════════════════════════════════════╝
      * Attempt HPC fused conv2d forward: im2col + gemm + bias.
      *
      * @return true if HPC succeeded, false to fall back to Java
@@ -196,6 +200,39 @@ public final class HpcIm2col {
         try {
             try { int rc = com.yishape.lab.math.hpc.YishapeHpc.conv2dForward(
                     input, weight, bias, C, H, W, outCh, Kh, Kw, stride, pad, dilation, output); return rc == com.yishape.lab.math.hpc.YishapeHpcStatus.OK; } catch (Throwable t) { return false; }
+        } catch (LinkageError | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Attempt HPC fused Conv2d forward in float32: im2col + sgemm + bias in one native call.
+     * Zero float↔double conversion — directly operates on float[] data.
+     *
+     * @return true if HPC f32 succeeded, false to fall back
+     */
+    public static boolean tryConv2dForwardFloat(
+            float[] input, float[] weight, float[] bias,
+            int C, int H, int W, int outCh,
+            int Kh, int Kw, int stride, int pad, int dilation,
+            float[] output) {
+        if (input == null || weight == null || output == null) {
+            return false;
+        }
+        long total = (long) C * H * W;
+        if (total < HpcConfig.convMinElements()) {
+            return false;
+        }
+        if (!HpcConfig.allowAttempts()) {
+            return false;
+        }
+        if (!com.yishape.lab.math.hpc.internal.YishapeMathRust.isDlConvF32Available()) {
+            return false;
+        }
+        try {
+            try { int rc = com.yishape.lab.math.hpc.YishapeHpc.conv2dForwardF32(
+                    input, weight, bias, C, H, W, outCh, Kh, Kw, stride, pad, dilation, output);
+                return rc == com.yishape.lab.math.hpc.YishapeHpcStatus.OK; } catch (Throwable t) { return false; }
         } catch (LinkageError | RuntimeException e) {
             return false;
         }

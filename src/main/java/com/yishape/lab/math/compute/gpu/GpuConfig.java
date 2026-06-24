@@ -73,6 +73,26 @@ public final class GpuConfig {
     }
 
     /**
+     * GPU native call timeout in seconds. Prevents native deadlocks (e.g., wgpu
+     * internal hang, worker subprocess hang) from blocking the calling thread
+     * indefinitely. On timeout, the native call is cancelled and the fallback
+     * chain (GPU → HPC → SIMD → SISD) continues.
+     * <p>
+     * Default: 300 seconds (5 minutes). Set via
+     * {@code -Dyishape.gpu.executionTimeoutSeconds=N}.
+     * <p>
+     * Note: This value is read directly from the system property by
+     * {@code YishapeGpuRust} in the {@code yishape-math-gpu} project.
+     * The constant here serves as documentation and configuration reference.
+     */
+    public static final String PROP_EXECUTION_TIMEOUT_SECONDS = "yishape.gpu.executionTimeoutSeconds";
+    public static final long DEFAULT_EXECUTION_TIMEOUT_SECONDS = 300;
+
+    public static long executionTimeoutSeconds() {
+        return parseLong(PROP_EXECUTION_TIMEOUT_SECONDS, DEFAULT_EXECUTION_TIMEOUT_SECONDS);
+    }
+
+    /**
      * Returns a human-readable diagnostic string about the GPU memory budget.
      * For logging / debugging purposes.
      */

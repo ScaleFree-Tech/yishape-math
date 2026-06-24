@@ -71,6 +71,30 @@ public class FusedLossOpsTest {
         for (double v : tg) assertTrue(Double.isFinite(v));
     }
 
+    /**
+     * H8 regression: when the prediction does NOT require grad but the target
+     * DOES, the BCE loss must still build its backward and route a gradient to
+     * the target. The old guard {@code !tensor.requiresGrad} short-circuited to a
+     * ConstantDiffTensor whenever the prediction was non-differentiable,
+     * silently dropping the target's gradient. The guard must be
+     * {@code !tensor.requiresGrad && !tgt.requiresGrad} (both non-differentiable).
+     */
+    @Test
+    public void testBceLoss_targetGradRouted_whenPredDoesNotRequireGrad() {
+        IDiffTensor pred = AD.constantTensor(new double[]{0.7, 0.3}, 2);   // requiresGrad = false
+        IDiffTensor target = AD.leafTensor(new double[]{1.0, 0.0}, 2);
+        target.setRequiresGrad(true);
+        IDiffTensor loss = pred.bceLoss(target);
+        loss.backward();
+        assertNotNull(target.grad(), "target grad dropped by narrow requiresGrad guard (H8)");
+        double[] tg = target.grad().toDoubleArray();
+        assertEquals(2, tg.length);
+        for (double v : tg) {
+            assertTrue(Double.isFinite(v), "target grad finite");
+            assertNotEquals(0.0, v, 1e-15, "target grad nonzero (was silently dropped pre-fix)");
+        }
+    }
+
     @Test
     public void testBceLossConstantTensor() {
         IDiffTensor pred = AD.constantTensor(new double[]{0.8, 0.2}, 2);
