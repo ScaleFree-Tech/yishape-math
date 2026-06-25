@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * Comprehensive tests for {@link RereDiffSparseMatrix}.
  *
  * <p>Covers all 14 operations: add, sub, mul, div, elementwiseMul, negate,
- * transpose, relu, sigmoid, tanh, abs, sum, mean, matmul.</p>
+transpose, relu, sigmoid, tanh, abs, sum, mean, matmul.</p>
  *
  * <p>All backward tests verify gradient correctness by comparing against
  * known analytical gradients.</p>

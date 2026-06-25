@@ -7,9 +7,9 @@ import com.yishape.lab.math.linalg.IVector;
 /**
  * 统计参数估计类 / Statistical Parameter Estimation Class
  * <p>
- * 提供均值和方差的区间估计功能。
- * Provides interval estimation functionality for mean and variance.
- * </p>
+提供均值和方差的区间估计功能。
+Provides interval estimation functionality for mean and variance.
+</p>
  *
  * @author lteb2
  * @version 1.0
@@ -19,7 +19,7 @@ public class ParameterEstimation {
 
     /**
      * 使用Z分布估计均值的置信区间（默认置信水平95%）
-     * Estimate mean confidence interval using Z-distribution (default 95% confidence level)
+Estimate mean confidence interval using Z-distribution (default 95% confidence level)
      *
      * @param sample 样本数据 / Sample data
      * @param sigma 已知标准差 / Known standard deviation
@@ -31,7 +31,7 @@ public class ParameterEstimation {
 
     /**
      * 使用Z分布估计均值的置信区间
-     * Estimate mean confidence interval using Z-distribution
+Estimate mean confidence interval using Z-distribution
      *
      * @param sample 样本数据 / Sample data
      * @param confidence 置信水平 / Confidence level
@@ -54,7 +54,7 @@ public class ParameterEstimation {
 
     /**
      * 使用t分布估计均值的置信区间（默认置信水平95%）
-     * Estimate mean confidence interval using t-distribution (default 95% confidence level)
+Estimate mean confidence interval using t-distribution (default 95% confidence level)
      *
      * @param sample 样本数据 / Sample data
      * @return 置信区间 (下界, 上界)，类型为 {@link Tuple2} / Confidence interval as Tuple2
@@ -65,7 +65,7 @@ public class ParameterEstimation {
 
     /**
      * 使用t分布估计均值的置信区间
-     * Estimate mean confidence interval using t-distribution
+Estimate mean confidence interval using t-distribution
      *
      * @param sample 样本数据 / Sample data
      * @param confidence 置信水平 / Confidence level

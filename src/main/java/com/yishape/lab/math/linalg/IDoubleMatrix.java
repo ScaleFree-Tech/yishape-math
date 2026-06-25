@@ -34,7 +34,7 @@ import java.util.function.ToDoubleFunction;
  root</li>
  * <li>数据访问：行列访问、元素获取设置 / Data access: row/column access, element get/set</li>
  * <li>统计运算：行列求和、均值计算 / Statistical operations: row/column sum, mean
- * calculation</li>
+calculation</li>
  * <li>工厂方法：创建随机矩阵、单位矩阵、零矩阵 / Factory methods: create random, ones, zeros
  * matrices</li>
  * <li>数据转换：数组转换、类型转换 / Data conversion: array conversion, type conversion</li>

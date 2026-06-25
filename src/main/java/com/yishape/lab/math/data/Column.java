@@ -130,8 +130,8 @@ public class Column implements Serializable {
 
     /**
      * 计算数值列的统计信息，利用 {@link IVector} 的丰富统计方法。
-     * 返回包含 count、mean、std、min、max、median、q1、q3 的统计摘要。
-     * 缺失值（NaN）会被忽略。
+返回包含 count、mean、std、min、max、median、q1、q3 的统计摘要。
+缺失值（NaN）会被忽略。
      *
      * @return 统计信息映射
      */

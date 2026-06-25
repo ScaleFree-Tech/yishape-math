@@ -152,6 +152,25 @@ public class AD {
         return leaf;
     }
 
+    /**
+     * Refresh a tensor leaf's forward data in place, reusing the same leaf object. The
+     * tensor-leaf counterpart to {@link #reuseNode(IDiffVector, double[])}: keeps the
+     * {@code RereDiffTensor} identity stable across steps so retained refs (Phase 6.6a
+     * graph traces) re-read current data at serialize time instead of going stale.
+     *
+     * @param leaf    a tensor leaf created by {@link #leafTensor(double[], int...)}
+     * @param newData the current forward data (length must match the leaf's total size,
+     *                unless the leaf's shape changed — then the leaf is rebuilt)
+     */
+    public static IDiffTensor refreshLeafTensor(IDiffTensor leaf, double[] newData) {
+        if (!(leaf instanceof com.yishape.lab.math.autodiff.impl.RereDiffTensor rt)) {
+            throw new IllegalArgumentException(
+                "refreshLeafTensor requires RereDiffTensor, got: " + leaf.getClass().getSimpleName());
+        }
+        rt.refreshLeafData(newData);
+        return leaf;
+    }
+
     public static IDiffVector vector(IDoubleVector data) {
         IDoubleVector copy = data.copy();
         return new RereDiffVector(copy.getData());

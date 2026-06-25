@@ -34,7 +34,7 @@ import java.util.function.Function;
  * <li>标量运算：与标量的四则运算 / Scalar operations: arithmetic operations with
  * scalars</li>
  * <li>统计运算：求和、均值、方差、标准差、最值 / Statistical operations: sum, mean, variance,
- * standard deviation, min/max</li>
+standard deviation, min/max</li>
  * <li>通用函数：开方、平方、指数、对数、幂运算 / Universal functions: sqrt, square, exp, log,
  * power</li>
  * <li>切片索引：范围切片、花式索引、布尔索引 / Slicing and indexing: range slicing, fancy
@@ -48,22 +48,22 @@ import java.util.function.Function;
  * <h3>使用示例 / Usage Example:</h3>
  * <pre>
  * {@code
- * // 创建向量 / Create vector
- * float[] data = {1.0f, 2.0f, 3.0f, 4.0f};
- * IVector<Float> vector = new RereFloatVector(data);
- *
- * // 基本运算 / Basic operations
- * IVector<Float> floatd = vector.multiplyScala(2.0f);
- * Float norm = vector.norm2();
- *
- * // 统计运算 / Statistical operations
- * Float mean = vector.mean();
- * Float std = vector.std();
- *
- * // 切片操作 / Slicing operations
- * IVector<Float> slice = vector.slice(1, 3);
- * IVector<Float> squared = vector.squre();
- * }
+// 创建向量 / Create vector
+float[] data = {1.0f, 2.0f, 3.0f, 4.0f};
+IVector<Float> vector = new RereFloatVector(data);
+
+// 基本运算 / Basic operations
+IVector<Float> floatd = vector.multiplyScala(2.0f);
+Float norm = vector.norm2();
+
+// 统计运算 / Statistical operations
+Float mean = vector.mean();
+Float std = vector.std();
+
+// 切片操作 / Slicing operations
+IVector<Float> slice = vector.slice(1, 3);
+IVector<Float> squared = vector.squre();
+}
  * </pre>
  *
  * @author lteb2
@@ -652,8 +652,8 @@ public class RereFloatVector implements IFloatVector,Serializable {
     /**
      * 向量均值 / Vector mean
      * <p>
-     * 计算向量中所有元素的平均值 Calculates the mean of all elements in the vector
-     * </p>
+计算向量中所有元素的平均值 Calculates the mean of all elements in the vector
+</p>
      *
      * @return 平均值 / Mean value
      */
@@ -714,10 +714,10 @@ public class RereFloatVector implements IFloatVector,Serializable {
     /**
      * 向量偏度 / Vector skewness
      * <p>
-     * 计算向量的偏度，衡量数据分布的不对称性 偏度 = E[(X-μ)³] / σ³，其中μ是均值，σ是标准差 Calculates the
-     * skewness of the vector, measuring the asymmetry of data distribution
-     * Skewness = E[(X-μ)³] / σ³, where μ is mean and σ is standard deviation
-     * </p>
+计算向量的偏度，衡量数据分布的不对称性 偏度 = E[(X-μ)³] / σ³，其中μ是均值，σ是标准差 Calculates the
+skewness of the vector, measuring the asymmetry of data distribution
+Skewness = E[(X-μ)³] / σ³, where μ is mean and σ is standard deviation
+</p>
      *
      * @return 偏度值 / Skewness value
      * @throws ArithmeticException 如果向量长度小于3或标准差为0 / if vector length is less
@@ -746,12 +746,12 @@ public class RereFloatVector implements IFloatVector,Serializable {
     /**
      * 向量峰度 / Vector kurtosis
      * <p>
-     * 计算向量的峰度，衡量数据分布的尖锐程度 峰度 = E[(X-μ)⁴] / σ⁴ - 3，其中μ是均值，σ是标准差 减去3是为了使正态分布的峰度为0
-     * Calculates the kurtosis of the vector, measuring the peakedness of data
-     * distribution Kurtosis = E[(X-μ)⁴] / σ⁴ - 3, where μ is mean and σ is
-     * standard deviation Subtracting 3 makes normal distribution kurtosis equal
-     * to 0
-     * </p>
+计算向量的峰度，衡量数据分布的尖锐程度 峰度 = E[(X-μ)⁴] / σ⁴ - 3，其中μ是均值，σ是标准差 减去3是为了使正态分布的峰度为0
+Calculates the kurtosis of the vector, measuring the peakedness of data
+distribution Kurtosis = E[(X-μ)⁴] / σ⁴ - 3, where μ is mean and σ is
+standard deviation Subtracting 3 makes normal distribution kurtosis equal
+to 0
+</p>
      *
      * @return 峰度值 / Kurtosis value
      * @throws ArithmeticException 如果向量长度小于4或标准差为0 / if vector length is less

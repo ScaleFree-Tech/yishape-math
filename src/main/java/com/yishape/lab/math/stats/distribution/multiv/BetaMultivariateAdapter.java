@@ -110,7 +110,7 @@ public final class BetaMultivariateAdapter implements IMultivariateDistribution<
 
     /**
      * 获取均值向量
-     * Get mean vector
+Get mean vector
      *
      * @return 均值向量（长度为1）/ Mean vector (length 1)
      */

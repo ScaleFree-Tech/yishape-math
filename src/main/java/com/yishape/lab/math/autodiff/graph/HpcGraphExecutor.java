@@ -2,6 +2,7 @@ package com.yishape.lab.math.autodiff.graph;
 
 import com.yishape.lab.math.autodiff.graph.binary.BinaryProtocol;
 import com.yishape.lab.math.autodiff.graph.binary.TensorBinaryProtocol;
+import com.yishape.lab.math.autodiff.graph.trace.GraphTrace;
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 import com.yishape.lab.math.autodiff.impl.RereDiffVector;
 import com.yishape.lab.math.compute.hpc.HpcAutodiff;
@@ -88,6 +89,73 @@ public final class HpcGraphExecutor {
     /** Vector overload — delegates to the tensor via {@link RereDiffVector#tensor}. */
     public static NativeGraphResult tryExecutePure(RereDiffVector root) {
         return tryExecutePure(root.tensor);
+    }
+
+    /**
+     * Phase 6.6a — replay native HPC execution from a pre-recorded {@link GraphTrace},
+     * skipping the per-step eager graph walk, structure-hash recompute, shape validation,
+     * and node allocation. Pure: does not {@code accGrad} or mutate the live graph. The
+     * caller applies the returned grads explicitly.
+     *
+     * <p>The trace is assumed trusted (passed warmup validation against eager CPU). Returns
+     * {@code null} when HPC is unavailable or execution fails (caller falls back to eager).
+     */
+    public static NativeGraphResult tryExecutePureFromTrace(GraphTrace trace) {
+        if (log.isDebugEnabled()) {
+            log.debug("tryExecutePureFromTrace: ops={} leaves={}", trace.ops().length, trace.leafCount());
+        }
+        if (!com.yishape.lab.math.compute.hpc.HpcConfig.allowAttempts()) return null;
+
+        int[] cd = HPC_COOLDOWN.get();
+        if (cd[1] > 0) {
+            cd[1]--;
+            return null;
+        }
+
+        byte[] data;
+        try {
+            data = TensorBinaryProtocol.serializeFromTrace(trace);
+        } catch (Exception e) {
+            if (log.isDebugEnabled()) log.debug("HPC serializeFromTrace failed", e);
+            trackHpcFailure();
+            return null;
+        }
+
+        byte[] resultBytes = HpcOptionalRuntime.tryExecuteGraphBinary(data);
+        if (resultBytes == null || resultBytes.length == 0) {
+            log.debug("HPC trace binary execution returned null/empty");
+            trackHpcFailure();
+            return null;
+        }
+        try {
+            ByteBuffer resultBuf = ByteBuffer.wrap(resultBytes).order(ByteOrder.LITTLE_ENDIAN);
+            var parsed = BinaryProtocol.deserializeResult(resultBuf);
+            double loss = parsed.loss();
+            if (Double.isNaN(loss)) {
+                trackHpcFailure();
+                return null;
+            }
+            List<double[]> grads = parsed.grads();
+            List<RereDiffTensor> leaves = trace.leaves();
+            if (grads.size() != leaves.size()) {
+                trackHpcFailure();
+                return null;
+            }
+            for (int i = 0; i < grads.size(); i++) {
+                if (grads.get(i).length != leaves.get(i).totalSize()) {
+                    log.warn("HPC trace gradient length mismatch at leaf {}: got {} expected {}",
+                        i, grads.get(i).length, leaves.get(i).totalSize());
+                    trackHpcFailure();
+                    return null;
+                }
+            }
+            HPC_COOLDOWN.get()[0] = 0; // reset on success
+            return new NativeGraphResult(loss, new java.util.ArrayList<>(leaves), grads);
+        } catch (Exception e) {
+            if (log.isDebugEnabled()) log.debug("HPC trace result parse failed", e);
+            trackHpcFailure();
+            return null;
+        }
     }
 
     /**

@@ -140,7 +140,7 @@ public class Chi2Distribution implements IContinuousDistribution, Serializable {
     
     /**
      * 获取均值
-     * Get mean
+Get mean
      * 
      * @return 均值 / Mean
      */
@@ -261,7 +261,7 @@ public class Chi2Distribution implements IContinuousDistribution, Serializable {
     
     /**
      * 获取均值
-     * Get mean
+Get mean
      * 
      * @return 均值 / Mean
      */

@@ -2,6 +2,7 @@ package com.yishape.lab.math.autodiff.graph;
 
 import com.yishape.lab.math.autodiff.graph.binary.BinaryProtocol;
 import com.yishape.lab.math.autodiff.graph.binary.TensorBinaryProtocol;
+import com.yishape.lab.math.autodiff.graph.trace.GraphTrace;
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 import com.yishape.lab.math.autodiff.impl.RereDiffVector;
 import com.yishape.lab.math.compute.gpu.GpuOptionalRuntime;
@@ -129,6 +130,95 @@ public final class GpuGraphExecutor {
     /** Vector overload — delegates to the tensor via {@link RereDiffVector#tensor}. */
     public static NativeGraphResult tryExecutePure(RereDiffVector root) {
         return tryExecutePure(root.tensor);
+    }
+
+    /**
+     * Phase 6.6a — replay native GPU execution from a pre-recorded {@link GraphTrace},
+     * skipping the per-step eager graph walk ({@code buildTopo}), structure-hash recompute,
+     * shape validation, and node allocation. The trace carries the topology; only current
+     * leaf data is read at serialize time.
+     *
+     * <p>Like {@link #tryExecutePure(RereDiffTensor)}, this is PURE: it does not call
+     * {@code accGrad} and does not mutate the live graph. The caller applies the returned
+     * grads explicitly via {@link RereDiffTensor#applyNativeGrads}.
+     *
+     * <p>The trace is assumed trusted (passed warmup validation against eager CPU). No
+     * re-validation of supported-ops / shapes is done here — those are topology-invariant
+     * and were checked at record/warmup time. Returns {@code null} when GPU is unavailable
+     * or execution fails (caller falls back to eager).
+     *
+     * @param trace a trace previously recorded from an intact graph of the current topology
+     * @return the loss + aligned per-leaf gradients, or {@code null} on unavailability/failure
+     */
+    public static NativeGraphResult tryExecutePureFromTrace(GraphTrace trace) {
+        if (log.isDebugEnabled()) {
+            log.debug("tryExecutePureFromTrace: ops={} leaves={}", trace.ops().length, trace.leafCount());
+        }
+        if (!GpuConfig.allowAttempts()) { return null; }
+        if (!GpuOptionalRuntime.isGpuAvailable()) { return null; }
+
+        int[] cd = GPU_COOLDOWN.get();
+        if (cd[1] > 0) {
+            cd[1]--;
+            return null;
+        }
+
+        byte[] data;
+        try {
+            data = TensorBinaryProtocol.serializeFromTrace(trace);
+        } catch (Exception e) {
+            if (log.isDebugEnabled()) log.debug("GPU serializeFromTrace failed", e);
+            trackGpuFailure();
+            return null;
+        }
+        NativeGraphResult r = executeBinaryFromTrace(trace.leaves(), data);
+        if (r != null) {
+            GPU_COOLDOWN.get()[0] = 0;
+        }
+        return r;
+    }
+
+    /**
+     * Send trace-serialized binary data to GPU and parse the result. Pure variant of
+     * {@link #executeBinaryAndCollectGrads} for the traced path — no cache interaction
+     * (the trace IS the cache). Validates grad count/length against the trace's leaves.
+     */
+    private static NativeGraphResult executeBinaryFromTrace(
+            java.util.List<RereDiffTensor> leaves, byte[] data) {
+        if (log.isDebugEnabled()) {
+            log.debug("GPU trace binary serialized {} leaves, {} bytes", leaves.size(), data.length);
+        }
+        byte[] resultBytes = GpuOptionalRuntime.tryExecuteGraphBinary(data);
+        if (resultBytes == null || resultBytes.length == 0) {
+            log.debug("GPU trace binary execution returned null/empty result");
+            trackGpuFailure();
+            return null;
+        }
+        java.nio.ByteBuffer resultBuf = java.nio.ByteBuffer.wrap(resultBytes)
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        var parsed = BinaryProtocol.deserializeResult(resultBuf);
+        double loss = parsed.loss();
+        if (Double.isNaN(loss)) {
+            trackGpuFailure();
+            return null;
+        }
+        java.util.List<double[]> grads = parsed.grads();
+        if (grads.size() != leaves.size()) {
+            log.warn("GPU trace grad count mismatch: got {} expected {}",
+                grads.size(), leaves.size());
+            trackGpuFailure();
+            return null;
+        }
+        for (int i = 0; i < grads.size(); i++) {
+            long leafSize = leaves.get(i).totalSize();
+            if (grads.get(i).length != leafSize) {
+                log.warn("GPU trace gradient length mismatch at leaf {}: got {} expected {}",
+                    i, grads.get(i).length, leafSize);
+                trackGpuFailure();
+                return null;
+            }
+        }
+        return new NativeGraphResult(loss, new java.util.ArrayList<>(leaves), grads);
     }
 
     /**

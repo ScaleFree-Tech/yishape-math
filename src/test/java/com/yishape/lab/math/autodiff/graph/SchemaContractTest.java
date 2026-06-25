@@ -52,9 +52,9 @@ public class SchemaContractTest {
             "batchNorm2d",
             // Shape ops
             "broadcast", "transpose", "reshape", "flatten", "squeeze", "unsqueeze",
-            "expand", "permute", "slice", "contiguous",
+            "expand", "permute", "slice", "contiguous", "split", "shape",
             // Indexing
-            "select", "gather", "cat",
+            "select", "gather", "cat", "concat",
             // DL ops
             "softmax", "logSoftmax",
             "linear", "conv2d", "convTranspose2d", "maxpool2d", "avgpool2d",
@@ -62,7 +62,7 @@ public class SchemaContractTest {
             "embedding", "mha", "lstmStep",
             "selectiveScan", "selectiveScan2", "depthwiseConv1d",
             "scaledDotProductAttention",
-            "interpolate", "gridSample", "cross", "trapezoidalScan",
+            "interpolate", "gridSample", "cross", "trapezoidalScan", "resize",
             // Loss ops
             "softmaxCrossEntropy", "softmaxCrossEntropySparse", "bceLoss",
             // Fused (forward + backward)
@@ -117,14 +117,14 @@ public class SchemaContractTest {
             "layerNorm", "rmsNorm", "instanceNorm",
             // Shape ops
             "broadcast", "transpose", "reshape", "flatten", "squeeze", "unsqueeze",
-            "expand", "permute", "contiguous",
+            "expand", "permute", "contiguous", "split", "shape",
             // Indexing
-            "select", "slice", "scatter", "gather", "cat",
+            "select", "slice", "scatter", "gather", "cat", "concat",
             // Loss ops
             "softmaxCrossEntropy", "softmaxCrossEntropySparse", "bceLoss",
             "focalLoss", "diceLoss",
             // DL more
-            "adaptiveAvgPool2d", "interpolate", "gridSample", "cross", "trapezoidalScan",
+            "adaptiveAvgPool2d", "interpolate", "gridSample", "cross", "trapezoidalScan", "resize",
             // Fused (forward + backward)
             "squareSum", "expSum", "powSum", "mulSum",
             "squareMean", "absSum", "absMean",

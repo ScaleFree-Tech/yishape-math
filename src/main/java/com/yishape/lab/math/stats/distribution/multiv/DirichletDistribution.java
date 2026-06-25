@@ -427,7 +427,7 @@ public class DirichletDistribution implements IMultivariateDistribution<Double> 
     
     /**
      * 计算第一分量的均值
-     * Compute the mean of the first component
+Compute the mean of the first component
      *
      * @return 第一分量的均值 / Mean of the first component
      */
@@ -441,7 +441,7 @@ public class DirichletDistribution implements IMultivariateDistribution<Double> 
 
     /**
      * 计算均值向量
-     * Calculate mean vector
+Calculate mean vector
      * 
      * @return 均值向量
      */

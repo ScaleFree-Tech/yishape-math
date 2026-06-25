@@ -416,9 +416,9 @@ public class RereDiffVector implements IDiffVector, Serializable {
 
     /**
      * Mean of all elements. Delegates to {@link RereDiffTensor#mean()} which
-     * holds the canonical full-reduce mean definition (fused squareMean/expMean
-     * via {@code tryFuseMeanDim}, native "mean" node otherwise). Phase A §7c:
-     * no vector-level graph construction.
+holds the canonical full-reduce mean definition (fused squareMean/expMean
+via {@code tryFuseMeanDim}, native "mean" node otherwise). Phase A §7c:
+no vector-level graph construction.
      */
     @Override
     public IDiffVector mean() {

@@ -464,7 +464,7 @@ public class WishartDistribution implements IMultivariateDistribution<Double> {
 
     /**
      * 计算标量均值（矩阵迹的倍数）
-     * Compute scalar mean (multiple of matrix trace)
+Compute scalar mean (multiple of matrix trace)
      *
      * @return 标量均值 / Scalar mean
      */
@@ -478,7 +478,7 @@ public class WishartDistribution implements IMultivariateDistribution<Double> {
 
     /**
      * 计算均值矩阵
-     * Compute mean matrix
+Compute mean matrix
      *
      * @return 均值矩阵 / Mean matrix
      */

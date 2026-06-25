@@ -29,7 +29,7 @@ import com.yishape.lab.math.random.RngProvider;
  * <li>标量运算：与标量的四则运算 / Scalar operations: arithmetic operations with
  * scalars</li>
  * <li>统计运算：求和、均值、方差、标准差、最值 / Statistical operations: sum, mean, variance,
- * standard deviation, min/max</li>
+standard deviation, min/max</li>
  * <li>通用函数：开方、平方、指数、对数、幂运算 / Universal functions: sqrt, square, exp, log,
  * power</li>
  * <li>切片索引：范围切片、花式索引、布尔索引 / Slicing and indexing: range slicing, fancy
@@ -43,27 +43,27 @@ import com.yishape.lab.math.random.RngProvider;
  * <h3>使用示例 / Usage Example:</h3>
  * <pre>
  * {@code
- * // 创建向量 / Create vectors
- * IDoubleVector v1 = IDoubleVector.of(new double[]{1, 2, 3, 4});
- * IDoubleVector v2 = IDoubleVector.range(10);
- * IDoubleVector v3 = IDoubleVector.ones(5);
- *
- * // 基本运算 / Basic operations
- * IDoubleVector sum = v1.add(v2.slice(4));
- * Double dotProduct = v1.innerProduct(v2.slice(4));
- *
- * // 统计运算 / Statistical operations
- * Double mean = v1.mean();
- * Double std = v1.std();
- *
- * // 通用函数 / Universal functions
- * IDoubleVector squared = v1.squre();
- * IDoubleVector normalized = v1.divideByScala(v1.norm2());
- *
- * // 切片和索引 / Slicing and indexing
- * IDoubleVector slice = v2.slice(2, 8, 2);
- * IDoubleVector fancy = v1.fancyGet(new int[]{0, 2, 3});
- * }
+// 创建向量 / Create vectors
+IDoubleVector v1 = IDoubleVector.of(new double[]{1, 2, 3, 4});
+IDoubleVector v2 = IDoubleVector.range(10);
+IDoubleVector v3 = IDoubleVector.ones(5);
+
+// 基本运算 / Basic operations
+IDoubleVector sum = v1.add(v2.slice(4));
+Double dotProduct = v1.innerProduct(v2.slice(4));
+
+// 统计运算 / Statistical operations
+Double mean = v1.mean();
+Double std = v1.std();
+
+// 通用函数 / Universal functions
+IDoubleVector squared = v1.squre();
+IDoubleVector normalized = v1.divideByScala(v1.norm2());
+
+// 切片和索引 / Slicing and indexing
+IDoubleVector slice = v2.slice(2, 8, 2);
+IDoubleVector fancy = v1.fancyGet(new int[]{0, 2, 3});
+}
  * </pre>
  *
  * @author lteb2

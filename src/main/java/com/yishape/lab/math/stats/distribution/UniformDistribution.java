@@ -167,7 +167,7 @@ public class UniformDistribution implements IContinuousDistribution, Serializabl
     
     /**
      * 获取均值
-     * Get mean
+Get mean
      * 
      * @return 均值 / Mean
      */
@@ -208,7 +208,7 @@ public class UniformDistribution implements IContinuousDistribution, Serializabl
     
     /**
      * 获取均值
-     * Get mean
+Get mean
      * 
      * @return 均值 / Mean
      */

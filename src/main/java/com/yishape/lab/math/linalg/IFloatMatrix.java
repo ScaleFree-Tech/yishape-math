@@ -34,8 +34,8 @@ import java.util.function.DoubleBinaryOperator;
  * <li>矩阵变换：转置、幂运算、开方 / IFloatMatrix transformations: transpose, power, square
  * root</li>
  * <li>数据访问：行列访问、元素获取设置 / Data access: row/column access, element get/set</li>
- * <li>统计运算：行列求和、均值计算 / Statistical operations: row/column sum, mean
- * calculation</li>
+ * <li>统计运算：行列求和、均值计算 / Statistical operations: row/column sum, meanDiff
+calculation</li>
  * <li>工厂方法：创建随机矩阵、单位矩阵、零矩阵 / Factory methods: create random, ones, zeros
  * matrices</li>
  * <li>数据转换：数组转换、类型转换 / Data conversion: array conversion, type conversion</li>
@@ -501,7 +501,7 @@ public interface IFloatMatrix extends IMatrix<Float> {
         return f;
     }
 
-    // Note: copy(), max(), min(), sum(), mean() are inherited from IMatrix<Float>
+    // Note: copy(), max(), min(), sum(), meanDiff() are inherited from IMatrix<Float>
     // Note: All matrix analysis, mathematical functions, statistical operations,
     // decomposition methods, and linear system solving are now inherited from IMatrix<Float>
     // This includes: det(), trace(), cond(), rank(), abs(), sign(), sin(), cos(), tan(),

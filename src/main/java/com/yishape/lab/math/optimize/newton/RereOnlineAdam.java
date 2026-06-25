@@ -22,12 +22,12 @@ import java.util.Map;
  *
  * <h3>算法描述 / Algorithm Description:</h3>
  * <pre>
- * m_t = β₁ * m_{t-1} + (1 - β₁) * g_t        # 一阶矩估计 (mean)
- * v_t = β₂ * v_{t-1} + (1 - β₂) * g_t²       # 二阶矩估计 (variance)
- * m̂_t = m_t / (1 - β₁^t)                     # 偏差修正
- * v̂_t = v_t / (1 - β₂^t)                     # 偏差修正
- * x_t = x_{t-1} - α * m̂_t / (√v̂_t + ε)       # 参数更新
- * </pre>
+m_t = β₁ * m_{t-1} + (1 - β₁) * g_t        # 一阶矩估计 (mean)
+v_t = β₂ * v_{t-1} + (1 - β₂) * g_t²       # 二阶矩估计 (variance)
+m̂_t = m_t / (1 - β₁^t)                     # 偏差修正
+v̂_t = v_t / (1 - β₂^t)                     # 偏差修正
+x_t = x_{t-1} - α * m̂_t / (√v̂_t + ε)       # 参数更新
+</pre>
  *
  * <h3>特点 / Features:</h3>
  * <ul>

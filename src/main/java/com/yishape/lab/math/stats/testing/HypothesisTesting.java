@@ -22,7 +22,7 @@ public class HypothesisTesting {
 
     /**
      * 使用t检验检验均值是否等于假设值
-     * Test if mean equals hypothesized value using t-test
+Test if mean equals hypothesized value using t-test
      *
      * @param h0 假设的均值 / Hypothesized mean value
      * @param sample 样本数据 / Sample data

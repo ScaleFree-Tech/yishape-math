@@ -13,9 +13,9 @@ import java.util.List;
 /**
  * StandardScaler (Z-Score 标准化预处理器)
  * <p>
- * 将特征标准化为均值为0、标准差为1的分布。
- * 公式：X_scaled = (X - mean) / std
- * </p>
+将特征标准化为均值为0、标准差为1的分布。
+公式：X_scaled = (X - mean) / std
+</p>
  * <p>
  * 使用系统内部 API (IMatrix.colMeans(), IVector.std(ddof)) 进行计算，
  * 默认使用样本标准差 (ddof=1)，符合统计学常识。

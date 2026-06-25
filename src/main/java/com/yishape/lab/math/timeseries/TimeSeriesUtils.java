@@ -74,9 +74,9 @@ public class TimeSeriesUtils {
     /**
      * 计算变异系数 / Calculate coefficient of variation
      * <p>
-     * 计算标准差与均值的比值，衡量相对变异性。
-     * Calculate ratio of standard deviation to mean, measuring relative variability.
-     * </p>
+计算标准差与均值的比值，衡量相对变异性。
+Calculate ratio of standard deviation to mean, measuring relative variability.
+</p>
      *
      * @param data 时间序列数据 / Time series data
      * @return 变异系数 / Coefficient of variation

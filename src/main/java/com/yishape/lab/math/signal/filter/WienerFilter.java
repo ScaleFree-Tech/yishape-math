@@ -13,9 +13,9 @@ import com.yishape.lab.math.signal.core.SignalProcessingException;
  * 自相关矩阵 R_xx 利用 Toeplitz 结构构建，使用 {@link Linalg#solve} 求解线性系统。
  * </p>
  * <p>
- * Solves the Wiener-Hopf equation R_xx * w = r_xd to obtain optimal FIR filter coefficients
- * under minimum mean-square error criterion. Uses Toeplitz-structured autocorrelation matrix
- * and {@link Linalg#solve} for linear system solution.
+Solves the Wiener-Hopf equation R_xx * w = r_xd to obtain optimal FIR filter coefficients
+under minimum mean-square error criterion. Uses Toeplitz-structured autocorrelation matrix
+and {@link Linalg#solve} for linear system solution.
  * </p>
  *
  * @author lteb2

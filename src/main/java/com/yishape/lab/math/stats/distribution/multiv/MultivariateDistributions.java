@@ -55,7 +55,7 @@ public final class MultivariateDistributions {
     
     /**
      * 创建标准多元正态分布（零均值，单位协方差矩阵）
-     * Create standard multivariate normal distribution (zero mean, identity covariance)
+Create standard multivariate normal distribution (zero mean, identity covariance)
      * 
      * @param dimension 维度 / Dimension
      * @return 多元正态分布实例 / Multivariate normal distribution instance
@@ -368,7 +368,7 @@ public final class MultivariateDistributions {
     
     /**
      * 计算样本的经验均值向量
-     * Compute empirical mean vector of samples
+Compute empirical mean vector of samples
      * 
      * @param samples 样本列表 / Sample list
      * @return 经验均值向量 / Empirical mean vector

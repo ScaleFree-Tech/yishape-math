@@ -1093,7 +1093,7 @@ public class RereFloatTensor implements IFloatTensor {
     public IFloatTensor std(int dim, boolean keepdim) {
         IFloatTensor m = mean(dim, keepdim);
         int n = dim(dim);
-        // broadcast mean back, compute variance
+        // broadcast meanDiff back, compute variance
         IFloatTensor centered = sub(m);
         IFloatTensor sq = centered.pow(2);
         IFloatTensor var = sq.sum(dim, keepdim).div(n - 1); // unbiased

@@ -103,8 +103,8 @@ public interface IDiffTensor extends IDoubleTensor {
      * Implemented as {@code sum().div(totalSize())} so it inherits {@code sum()}'s
      * unary+reduce fusion (squareSum/expSum …) — the canonical graph definition
      * lives in {@code sum()}, with no duplicated fusion logic. Vector/matrix
-     * facades delegate here rather than reimplementing mean.
-     * 所有元素均值，返回可微标量张量（shape [1]）。
+facades delegate here rather than reimplementing mean.
+所有元素均值，返回可微标量张量（shape [1]）。
      */
     default IDiffTensor mean() {
         return sum().div(totalSize());

@@ -49,7 +49,7 @@ import java.util.function.Function;
  * square root</li>
  * <li>数据访问：行列访问、元素获取设置 / Data access: row/column access, element get/set</li>
  * <li>统计运算：行列求和、均值计算 / Statistical operations: row/column sum, mean
- * calculation</li>
+calculation</li>
  * <li>数据转换：数组转换、类型转换 / Data conversion: array conversion, type conversion</li>
  * </ul>
  *
@@ -963,9 +963,9 @@ public class RereDoubleMatrix implements IDoubleMatrix ,Serializable{
     /**
      * 矩阵数据中心化 / Matrix data centering
      * <p>
-     * 对矩阵的每一列减去该列的均值，实现数据中心化 Subtracts the mean of each column from the column
-     * elements, implementing data centering
-     * </p>
+对矩阵的每一列减去该列的均值，实现数据中心化 Subtracts the mean of each column from the column
+elements, implementing data centering
+</p>
      *
      * @return 中心化后的矩阵 / Centered matrix
      */
@@ -1803,8 +1803,8 @@ public class RereDoubleMatrix implements IDoubleMatrix ,Serializable{
     /**
      * 矩阵元素均值 / Matrix element mean
      * <p>
-     * 返回矩阵中所有元素的平均值（1×1 矩阵）Returns the mean of all elements in the matrix (1×1 matrix)
-     * </p>
+返回矩阵中所有元素的平均值（1×1 矩阵）Returns the mean of all elements in the matrix (1×1 matrix)
+</p>
      *
      * @return 1×1 矩阵，包含元素均值 / 1×1 matrix containing the mean of all elements
      */

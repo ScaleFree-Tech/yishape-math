@@ -591,4 +591,129 @@ public final class TensorBinaryProtocol {
         buf.rewind();
         return bytes;
     }
+
+    // ── Phase 6.6a: serialize from a recorded trace (no live graph walk) ──
+
+    /**
+     * Serializes a {@link com.yishape.lab.math.autodiff.graph.trace.GraphTrace} into the
+     * same YSGP binary format as {@link #serializeGraph}, but without a live graph walk —
+     * the trace already carries the topological structure. Leaf data is read from the
+     * trace's retained live leaf {@code RereDiffTensor} refs (6.1 keeps leaves valid across
+     * steps; only their data is refreshed per step).
+     *
+     * <p><b>Byte-identity contract</b>: for a trace recorded from an intact graph, this
+     * method produces byte-identical output to {@code serializeGraph(root, order)} where
+     * {@code order} is the topo order the trace was recorded from. The {@code TapeOp}
+     * fields mirror exactly what {@code nodeSize}/{@code writeNode} read per node.
+     *
+     * @param trace the recorded trace
+     * @return byte[] ready to send to the native runtime (little-endian YSGP)
+     */
+    public static byte[] serializeFromTrace(com.yishape.lab.math.autodiff.graph.trace.GraphTrace trace) {
+        com.yishape.lab.math.autodiff.graph.trace.TapeOp[] ops = trace.ops();
+        java.util.List<RereDiffTensor> leaves = trace.leaves();
+
+        // Leaf slots are encountered in topo order while iterating ops. Track the index so
+        // each leaf op maps to its live leaf (for data). Single-threaded per model, so the
+        // leaf data length read here (size pass) matches the write pass.
+        int leafIdx = 0;
+        int size = 12; // header
+        for (int i = 0; i < ops.length; i++) {
+            RereDiffTensor leaf = (ops[i].isLeaf() && leafIdx < leaves.size()) ? leaves.get(leafIdx) : null;
+            if (ops[i].isLeaf()) leafIdx++;
+            size += traceNodeSize(ops[i], leaf);
+        }
+
+        ByteBuffer buf = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN);
+        buf.putInt(MAGIC);
+        buf.putInt(WIRE_VERSION);
+        buf.putInt(ops.length);
+
+        leafIdx = 0;
+        for (int i = 0; i < ops.length; i++) {
+            RereDiffTensor leaf = (ops[i].isLeaf() && leafIdx < leaves.size()) ? leaves.get(leafIdx) : null;
+            if (ops[i].isLeaf()) leafIdx++;
+            writeTraceNode(buf, ops[i], i, leaf);
+        }
+
+        buf.flip();
+        return toByteArray(buf);
+    }
+
+    /** Size of one node serialized from its TapeOp (+ leaf data, if a leaf). */
+    private static int traceNodeSize(com.yishape.lab.math.autodiff.graph.trace.TapeOp op,
+                                     RereDiffTensor leaf) {
+        int s = 2 + 2 + 4; // flags(u16) + op_len(u16) + id(u32)
+        byte[] opBytes = op.opTag().getBytes(StandardCharsets.UTF_8);
+        s += opBytes.length;
+        s += 2; // num_dims (u16)
+        s += op.shape().length * 4; // shape (u32[])
+        s += 2; // num_inputs (u16)
+        s += op.inputs().length * 4; // inputs (u32[])
+
+        if (op.hasInputShapes()) {
+            s += 2; // count (u16)
+            for (int[] inShape : op.inputShapes()) {
+                s += 2 + inShape.length * 4;
+            }
+        }
+        if (!Double.isNaN(op.scalar())) s += 8;
+        if (!Double.isNaN(op.scalar2())) s += 8;
+        if (op.isLeaf()) {
+            // Leaf data length is dynamic (weights/input update per step); read from the
+            // live leaf's totalSize. Stable within one single-threaded serialize call.
+            s += 4 + (int) leaf.totalSize() * 8; // data_len (u32) + data (f64[])
+        }
+        if (op.indices() != null && op.indices().length > 0) {
+            s += 4 + op.indices().length * 4;
+        }
+        return s;
+    }
+
+    /** Write one node from its TapeOp (+ leaf data, if a leaf). Mirrors {@link #writeNode}. */
+    private static void writeTraceNode(ByteBuffer buf,
+                                        com.yishape.lab.math.autodiff.graph.trace.TapeOp op,
+                                        int id, RereDiffTensor leaf) {
+        byte[] opBytes = op.opTag().getBytes(StandardCharsets.UTF_8);
+        int[] shape = op.shape();
+        int[] inputSlots = op.inputs();
+
+        int flags = (op.isLeaf() ? FLAG_IS_LEAF : 0)
+                  | (op.isLeaf() ? FLAG_HAS_DATA : 0)
+                  | (!Double.isNaN(op.scalar()) ? FLAG_HAS_SCALAR : 0)
+                  | (!Double.isNaN(op.scalar2()) ? FLAG_HAS_PARAM2 : 0)
+                  | (op.indices() != null && op.indices().length > 0 ? FLAG_HAS_INDICES : 0)
+                  | (op.hasInputShapes() ? FLAG_HAS_INPUT_SHAPES : 0);
+
+        buf.putShort((short) flags);
+        buf.putShort((short) opBytes.length);
+        buf.putInt(id);
+        buf.put(opBytes);
+        buf.putShort((short) shape.length);
+        for (int d : shape) buf.putInt(d);
+
+        buf.putShort((short) inputSlots.length);
+        for (int slot : inputSlots) buf.putInt(slot);
+
+        if (op.hasInputShapes()) {
+            buf.putShort((short) inputSlots.length);
+            for (int[] inShape : op.inputShapes()) {
+                buf.putShort((short) inShape.length);
+                for (int d : inShape) buf.putInt(d);
+            }
+        }
+
+        if ((flags & FLAG_HAS_SCALAR) != 0) buf.putDouble(op.scalar());
+        if ((flags & FLAG_HAS_PARAM2) != 0) buf.putDouble(op.scalar2());
+        if ((flags & FLAG_HAS_DATA) != 0) {
+            double[] data = leaf.value().toDoubleArray();
+            buf.putInt(data.length);
+            bulkPutDoubles(buf, data);
+        }
+        if ((flags & FLAG_HAS_INDICES) != 0) {
+            int[] indices = op.indices();
+            buf.putInt(indices.length);
+            bulkPutInts(buf, indices);
+        }
+    }
 }

@@ -124,6 +124,29 @@ public class RereDiffTensor implements IDiffTensor {
 
     public RereDoubleTensor value() { return value; }
     public void setValue(RereDoubleTensor v) { this.value = v; }
+
+    /**
+     * Refresh this leaf's forward data in place, reusing the same {@code RereDiffTensor}
+     * object (and, when possible, the same storage array). This is the leaf-object-reuse
+     * contract that Phase 6.6a's traced eager graph relies on: a recorded {@code GraphTrace}
+     * retains live leaf refs and re-reads {@code value()} lazily at serialize time, so the
+     * leaf OBJECT must stay constant across steps even as its data changes. Rebuilding a
+     * new leaf (as {@code Parameter.asLeafTensor} previously did on every {@code markDirty})
+     * orphans those retained refs and makes the trace serve stale data.
+     *
+     * <p>If the current value is a contiguous, zero-offset, owned array of matching length,
+     * the new data is copied into it (no allocation). Otherwise the value is replaced with a
+     * fresh contiguous tensor (e.g. after a shape change / re-init — the rare case where the
+     * retained ref's structure itself changes, which the trace's stale-leaf check catches).
+     */
+    public void refreshLeafData(double[] newData) {
+        if (value != null && value.isContiguous() && value.offset() == 0
+                && value.getStorageData().length == newData.length) {
+            System.arraycopy(newData, 0, value.getStorageData(), 0, newData.length);
+        } else {
+            value = new RereDoubleTensor(newData.clone(), value != null ? value.shape() : new int[]{newData.length});
+        }
+    }
     public double[] gradData() { return grad; }
     public void setGradData(double[] g) { this.grad = g; }
     public List<RereDiffTensor> inputs() { return inputs; }
@@ -873,9 +896,9 @@ public class RereDiffTensor implements IDiffTensor {
      * definition lives here so vector/matrix facades delegate instead of
      * reimplementing fusion. For rank-1 (the vector case) it reuses
      * {@link #tryFuseMeanDim(int, boolean)} which produces the same fused
-     * single nodes the old vector-level mean() did (squareMean/expMean/…) and
-     * the native "mean" op for the non-fused case — identical graph structure,
-     * GPU/HPC dispatch unchanged.
+single nodes the old vector-level mean() did (squareMean/expMean/…) and
+the native "mean" op for the non-fused case — identical graph structure,
+GPU/HPC dispatch unchanged.
      */
     @Override
     public IDiffTensor mean() {
@@ -1526,7 +1549,7 @@ public class RereDiffTensor implements IDiffTensor {
 
     /** Try to fuse unaryOp + mean(dim) into a single fused node. Returns null if no pattern matches.
      *  Mirrors {@link #tryFuseSumDim(int, boolean)} but produces GraphOpSchema.FusedTag.of("relu", "mean") etc. tags
-     *  and scales the backward gradient by 1/reduce. */
+  and scales the backward gradient by 1/reduce. */
     public IDiffTensor tryFuseMeanDim(int dim, boolean keepdim) {
         if (inputs.size() != 1) return null;
         RereDiffTensor x = inputs.get(0);

@@ -516,10 +516,14 @@ public final class GraphOpSchema {
             case "unsqueeze" -> "Unsqueeze";
             case "permute" -> "Permute";
             case "cat" -> "Concatenate";
+            case "concat" -> "Concatenate";
+            case "split" -> "Split";
             case "gather" -> "Gather";
             case "scatter" -> "Scatter";
             case "select" -> "Select";
             case "slice" -> "Slice";
+            case "shape" -> "Shape";
+            case "resize" -> "Resize";
             case "contiguous" -> "Contiguous";
             case "interpolate" -> "Interpolate";
             case "gridSample" -> "Grid Sample";
@@ -773,6 +777,7 @@ public static final class FusedTagRegistry {
             "broadcast",
             "cat",
             "clamp",
+            "concat",
             "constant",
             "contiguous",
             "conv2d",
@@ -818,6 +823,7 @@ public static final class FusedTagRegistry {
             "rdivScalar",
             "relu",
             "reshape",
+            "resize",
             "rmsNorm",
             "rsubScalar",
             "scaledDotProductAttention",
@@ -825,11 +831,13 @@ public static final class FusedTagRegistry {
             "selectiveScan",
             "selectiveScan2",
             "selu",
+            "shape",
             "sigmoid",
             "silu",
             "sin",
             "slice",
             "softmax",
+            "split",
             "softplus",
             "sqrt",
             "square",
@@ -873,6 +881,7 @@ public static final class FusedTagRegistry {
             "broadcast",
             "cat",
             "clamp",
+            "concat",
             "constant",
             "contiguous",
             "conv2d",
@@ -919,6 +928,7 @@ public static final class FusedTagRegistry {
             "reciprocal",
             "relu",
             "reshape",
+            "resize",
             "rmsNorm",
             "rsubScalar",
             "scaledDotProductAttention",
@@ -927,11 +937,13 @@ public static final class FusedTagRegistry {
             "selectiveScan",
             "selectiveScan2",
             "selu",
+            "shape",
             "sigmoid",
             "silu",
             "sin",
             "slice",
             "softmax",
+            "split",
             "softplus",
             "sqrt",
             "square",

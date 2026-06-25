@@ -338,9 +338,9 @@ public class RereDCT {
     /**
      * 计算DCT的压缩误差 / Calculate DCT Compression Error
      * <p>
-     * 计算压缩前后的均方误差。
-     * Calculate mean squared error before and after compression.
-     * </p>
+计算压缩前后的均方误差。
+Calculate mean squared error before and after compression.
+</p>
      *
      * @param original 原始信号 / Original signal
      * @param compressed 压缩信号 / Compressed signal

@@ -59,67 +59,67 @@ import com.yishape.lab.math.stats.distribution.*;
  * <h3>使用示例 / Usage Examples:</h3>
  * <pre>{@code
  // 连续型分布示例 / Continuous Distribution Examples
- // 创建标准正态分布 (均值为0，标准差为1)
- // Create standard normal distribution (mean=0, stdDev=1)
- NormalDistribution stdNormal = Stats.norm();
- 
- // 创建自定义正态分布
- // Create custom normal distribution
- NormalDistribution normal = Stats.norm(5.0f, 2.0f);
- 
- // 创建t分布
- // Create t-distribution
- StudentDistribution tDist = Stats.t(10.0f);
- 
- // 创建均匀分布
- // Create uniform distribution
- UniformDistribution uniform = Stats.uniform(0.0f, 10.0f);
- 
- // 创建指数分布
- // Create exponential distribution
- ExponentialDistribution exp = Stats.exponential(1.5f);
- 
- // 创建卡方分布
- // Create chi-squared distribution
- Chi2Distribution chi2 = Stats.chi2(5.0f);
- 
- // 创建F分布
- // Create F-distribution
- FDistribution fDist = Stats.f(3.0f, 10.0f);
- 
- // 创建Beta分布
- // Create Beta distribution
- BetaDistribution beta = Stats.beta(2.0f, 3.0f);
- 
- // 创建Gamma分布
- // Create Gamma distribution
- GammaDistribution gamma = Stats.gamma(2.0f, 1.0f);
- 
- // 离散型分布示例 / Discrete Distribution Examples
- // 创建伯努利分布
- // Create Bernoulli distribution
- BernoulliDistribution bernoulli = Stats.bernoulli(0.3f);
- 
- // 创建二项分布
- // Create binomial distribution
- BinomialDistribution binomial = Stats.binomial(10, 0.5f);
- 
- // 创建离散均匀分布
- // Create discrete uniform distribution
- DiscreteUniformDistribution discreteUniform = Stats.discreteUniform(1, 6);
- 
- // 创建几何分布
- // Create geometric distribution
- GeometricDistribution geometric = Stats.geometric(0.2f);
- 
- // 创建负二项分布
- // Create negative binomial distribution
- NegativeBinomialDistribution negBin = Stats.negativeBinomial(3, 0.4f);
- 
- // 创建泊松分布
- // Create Poisson distribution
- PoissonDistribution poisson = Stats.poisson(2.5f);
- }</pre>
+// 创建标准正态分布 (均值为0，标准差为1)
+// Create standard normal distribution (mean=0, stdDev=1)
+NormalDistribution stdNormal = Stats.norm();
+
+// 创建自定义正态分布
+// Create custom normal distribution
+NormalDistribution normal = Stats.norm(5.0f, 2.0f);
+
+// 创建t分布
+// Create t-distribution
+StudentDistribution tDist = Stats.t(10.0f);
+
+// 创建均匀分布
+// Create uniform distribution
+UniformDistribution uniform = Stats.uniform(0.0f, 10.0f);
+
+// 创建指数分布
+// Create exponential distribution
+ExponentialDistribution exp = Stats.exponential(1.5f);
+
+// 创建卡方分布
+// Create chi-squared distribution
+Chi2Distribution chi2 = Stats.chi2(5.0f);
+
+// 创建F分布
+// Create F-distribution
+FDistribution fDist = Stats.f(3.0f, 10.0f);
+
+// 创建Beta分布
+// Create Beta distribution
+BetaDistribution beta = Stats.beta(2.0f, 3.0f);
+
+// 创建Gamma分布
+// Create Gamma distribution
+GammaDistribution gamma = Stats.gamma(2.0f, 1.0f);
+
+// 离散型分布示例 / Discrete Distribution Examples
+// 创建伯努利分布
+// Create Bernoulli distribution
+BernoulliDistribution bernoulli = Stats.bernoulli(0.3f);
+
+// 创建二项分布
+// Create binomial distribution
+BinomialDistribution binomial = Stats.binomial(10, 0.5f);
+
+// 创建离散均匀分布
+// Create discrete uniform distribution
+DiscreteUniformDistribution discreteUniform = Stats.discreteUniform(1, 6);
+
+// 创建几何分布
+// Create geometric distribution
+GeometricDistribution geometric = Stats.geometric(0.2f);
+
+// 创建负二项分布
+// Create negative binomial distribution
+NegativeBinomialDistribution negBin = Stats.negativeBinomial(3, 0.4f);
+
+// 创建泊松分布
+// Create Poisson distribution
+PoissonDistribution poisson = Stats.poisson(2.5f);
+}</pre>
  * 
  * <h3>分布对象功能 / Distribution Object Features:</h3>
  * <p>连续型分布对象实现了IContinuousDistribution接口，离散型分布对象实现了IDiscreteDistribution接口，提供以下功能：</p>
@@ -243,8 +243,8 @@ public class Stats {
      * 它是统计学中的基准分布，许多统计方法都基于标准正态分布。</p>
      * 
      * <p>Standard normal distribution is a normal distribution with mean=0 and stdDev=1,
-     * also known as Z-distribution. It is the reference distribution in statistics,
-     * and many statistical methods are based on the standard normal distribution.</p>
+also known as Z-distribution. It is the reference distribution in statistics,
+and many statistical methods are based on the standard normal distribution.</p>
      * 
      * <h4>应用场景 / Applications:</h4>
      * <ul>

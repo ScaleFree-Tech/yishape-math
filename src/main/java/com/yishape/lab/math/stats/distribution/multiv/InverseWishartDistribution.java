@@ -138,7 +138,7 @@ public class InverseWishartDistribution  implements IMultivariateDistribution<Do
     
     /**
      * 计算均值矩阵
-     * Compute mean matrix
+Compute mean matrix
      *
      * @return 均值矩阵 / Mean matrix
      * @throws IllegalStateException 如果均值不存在 / If mean does not exist

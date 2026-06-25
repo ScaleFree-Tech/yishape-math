@@ -820,10 +820,10 @@ public interface IMatrix<T extends Number>  extends Serializable{
      * 创建随机矩阵（指定正态分布的均值和标准差） / Create random matrix with specified mean and
      * standard deviation
      * <p>
-     * 创建一个指定大小的随机矩阵，元素值服从正态分布，具有指定的均值和标准差 Creates a random matrix of specified
-     * size with elements following normal distribution with specified mean and
-     * standard deviation
-     * </p>
+创建一个指定大小的随机矩阵，元素值服从正态分布，具有指定的均值和标准差 Creates a random matrix of specified
+size with elements following normal distribution with specified mean and
+standard deviation
+</p>
      *
      * @param rows 矩阵行数 / Number of rows
      * @param cols 矩阵列数 / Number of columns
@@ -852,8 +852,8 @@ public interface IMatrix<T extends Number>  extends Serializable{
      * <p>
      * 使用指定的均值和标准差生成正态分布的随机矩阵。</p>
      * <p>
-     * Generates a random matrix with normal distribution using specified mean
-     * and standard deviation.</p>
+Generates a random matrix with normal distribution using specified mean
+and standard deviation.</p>
      *
      * <p>
      * 使用示例 / Usage example:</p>
@@ -1410,8 +1410,8 @@ public interface IMatrix<T extends Number>  extends Serializable{
     /**
      * 矩阵元素均值 / Matrix element mean
      * <p>
-     * 返回矩阵中所有元素的平均值（1×1 矩阵）Returns the mean of all elements in the matrix (1×1 matrix)
-     * </p>
+返回矩阵中所有元素的平均值（1×1 矩阵）Returns the mean of all elements in the matrix (1×1 matrix)
+</p>
      *
      * @return 1×1 矩阵，包含元素均值 / 1×1 matrix containing the mean of all elements
      */
@@ -1632,10 +1632,10 @@ public interface IMatrix<T extends Number>  extends Serializable{
     /**
      * 计算行均值 / Calculate row means
      * <p>
-     * 计算矩阵每一行的元素均值，返回一个向量，其中每个元素对应原矩阵一行的均值 Calculates the mean of elements in
-     * each row of the matrix, returns a vector where each element corresponds
-     * to the mean of a row in the original matrix
-     * </p>
+计算矩阵每一行的元素均值，返回一个向量，其中每个元素对应原矩阵一行的均值 Calculates the mean of elements in
+each row of the matrix, returns a vector where each element corresponds
+to the mean of a row in the original matrix
+</p>
      *
      * @return 包含每行均值的向量，长度为矩阵行数 / Vector containing row means, length equals
      * matrix row count
@@ -1658,10 +1658,10 @@ public interface IMatrix<T extends Number>  extends Serializable{
     /**
      * 计算列均值 / Calculate column means
      * <p>
-     * 计算矩阵每一列的元素均值，返回一个向量，其中每个元素对应原矩阵一列的均值 Calculates the mean of elements in
-     * each column of the matrix, returns a vector where each element
-     * corresponds to the mean of a column in the original matrix
-     * </p>
+计算矩阵每一列的元素均值，返回一个向量，其中每个元素对应原矩阵一列的均值 Calculates the mean of elements in
+each column of the matrix, returns a vector where each element
+corresponds to the mean of a column in the original matrix
+</p>
      *
      * @return 包含每列均值的向量，长度为矩阵列数 / Vector containing column means, length equals
      * matrix column count
@@ -1712,9 +1712,9 @@ public interface IMatrix<T extends Number>  extends Serializable{
     /**
      * 按轴计算均值 / Calculate mean along axis
      * <p>
-     * axis=0: 按列计算，返回每列的均值 / Calculate mean per column, returns IVector with length cols
-     * axis=1: 按行计算，返回每行的均值 / Calculate mean per row, returns IVector with length rows
-     * </p>
+axis=0: 按列计算，返回每列的均值 / Calculate mean per column, returns IVector with length cols
+axis=1: 按行计算，返回每行的均值 / Calculate mean per row, returns IVector with length rows
+</p>
      *
      * @param axis 轴: 0=列, 1=行 / Axis: 0=column, 1=row
      * @return 每列或每行的均值向量 / IVector of column-wise or row-wise means
@@ -3027,9 +3027,9 @@ public interface IMatrix<T extends Number>  extends Serializable{
      * <strong>使用示例 / Usage Example:</strong>
      * <pre>{@code
      * IMatrix<Double> matrix = Linalg.matrix(new double[][]{{1, 2}, {3, 4}});
-     * IVector<Double> colSums = matrix.apply(v -> v.sum(), 0);  // 对每列求和 -> [4, 6]
-     * IVector<Double> rowMeans = matrix.apply(v -> v.mean(), 1);  // 对每行求均值 -> [1.5, 3.5]
-     * }</pre>
+IVector<Double> colSums = matrix.apply(v -> v.sum(), 0);  // 对每列求和 -> [4, 6]
+IVector<Double> rowMeans = matrix.apply(v -> v.mean(), 1);  // 对每行求均值 -> [1.5, 3.5]
+}</pre>
      * </p>
      *
      * @param fun 要应用的函数，接受IVector并返回标量T / Function to apply, takes IVector and returns scalar T

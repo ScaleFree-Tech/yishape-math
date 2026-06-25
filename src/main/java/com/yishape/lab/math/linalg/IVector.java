@@ -1331,8 +1331,8 @@ public interface IVector<T extends Number> extends Serializable{
     /**
      * 向量均值 / Vector mean
      * <p>
-     * 计算向量中所有元素的平均值 Calculates the mean of all elements in the vector
-     * </p>
+计算向量中所有元素的平均值 Calculates the mean of all elements in the vector
+</p>
      *
      * @return 平均值 / Mean value
      */

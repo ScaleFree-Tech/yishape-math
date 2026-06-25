@@ -36,7 +36,7 @@ public class NormalDistribution implements IContinuousDistribution, Serializable
     
     /**
      * 构造函数，创建标准正态分布（均值为0，标准差为1）
-     * Constructor for standard normal distribution (mean=0, stdDev=1)
+Constructor for standard normal distribution (mean=0, stdDev=1)
      */
     public NormalDistribution() {
         this(0.0, 1.0);
@@ -137,7 +137,7 @@ public class NormalDistribution implements IContinuousDistribution, Serializable
     
     /**
      * 获取均值
-     * Get mean
+Get mean
      * 
      * @return 均值 / Mean
      */

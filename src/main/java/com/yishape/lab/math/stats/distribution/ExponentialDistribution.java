@@ -148,7 +148,7 @@ public class ExponentialDistribution implements IContinuousDistribution, Seriali
     
     /**
      * 获取均值
-     * Get mean
+Get mean
      * 
      * @return 均值 / Mean
      */
@@ -237,7 +237,7 @@ public class ExponentialDistribution implements IContinuousDistribution, Seriali
     
     /**
      * 获取均值
-     * Get mean
+Get mean
      * 
      * @return 均值 / Mean
      */
