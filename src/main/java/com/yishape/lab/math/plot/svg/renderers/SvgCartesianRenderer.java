@@ -5,6 +5,7 @@ import com.yishape.lab.math.plot.PlotAxisScale;
 import com.yishape.lab.math.plot.ChartConfig;
 import com.yishape.lab.math.plot.SeriesData;
 import com.yishape.lab.math.plot.ThemeManager;
+import com.yishape.lab.math.plot.svg.AxisScaleMapping;
 import com.yishape.lab.math.plot.svg.RereSvgBuilder;
 
 import java.util.ArrayList;
@@ -37,6 +38,7 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
         renderBackground(config);
         renderTitle(config);
         renderMultiSeries(sb, seriesList, config, themeManager);
+        renderLegend(seriesList, config, themeManager);
         buildFooter(sb);
         return sb.toString();
     }
@@ -47,9 +49,9 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
         if (dataList.isEmpty()) return;
         String[] palette = themeManager.getColorPalette();
 
-        double[] xRange = rangeX(dataList);
-        double[] yRange = rangeY(dataList, 0);
-        double[] y2Range = hasSecondaryY(dataList) ? rangeY(dataList, 1) : null;
+        double[] xRange = rangeX(dataList, config);
+        double[] yRange = rangeY(dataList, 0, config);
+        double[] y2Range = hasSecondaryY(dataList) ? rangeY(dataList, 1, config) : null;
 
         drawBoxOnly(config, xRange[0], xRange[1], yRange[0], yRange[1],
                  config.xlabel, config.ylabel);
@@ -67,7 +69,7 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
             double yMin = s.yAxisIndex == 0 ? yRange[0] : y2Range[0];
             double yMax = s.yAxisIndex == 0 ? yRange[1] : y2Range[1];
             PlotAxisScale yScale = s.yAxisIndex == 1 ? PlotAxisScale.LINEAR : config.yAxisScale;
-            String color = palette[si % palette.length];
+            String color = resolveSeriesColor(s, si);
 
             if ("ci_band".equals(t)) {
                 drawCiBand(s, config, xRange[0], xRange[1], yMin, yMax, yScale, color);
@@ -131,17 +133,17 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
         return false;
     }
 
-    private double[] rangeX(List<SeriesData> data) {
+    private double[] rangeX(List<SeriesData> data, ChartConfig config) {
         double min = Double.POSITIVE_INFINITY, max = Double.NEGATIVE_INFINITY;
         for (SeriesData s : data) {
             if (s.x == null) continue;
             for (int i = 0; i < s.x.length(); i++) { min = Math.min(min, s.x.get(i)); max = Math.max(max, s.x.get(i)); }
         }
-        return padRange(min, max);
+        return AxisScaleMapping.padRange(min, max, config.xAxisScale);
     }
 
     @SuppressWarnings("unchecked")
-    private double[] rangeY(List<SeriesData> data, int yAxisIndex) {
+    private double[] rangeY(List<SeriesData> data, int yAxisIndex, ChartConfig config) {
         double min = Double.POSITIVE_INFINITY, max = Double.NEGATIVE_INFINITY;
         for (SeriesData s : data) {
             if (s.yAxisIndex != yAxisIndex) continue;
@@ -171,7 +173,8 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
                 if (hi != null) for (int i = 0; i < hi.length(); i++) { max = Math.max(max, hi.get(i)); }
             }
         }
-        return padRange(min, max);
+        PlotAxisScale scale = yAxisIndex == 1 ? PlotAxisScale.LINEAR : config.yAxisScale;
+        return AxisScaleMapping.padRange(min, max, scale);
     }
 
     private double[] padRange(double min, double max) {
@@ -197,7 +200,7 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
         for (int k = 0; k < ord.size(); k++) {
             int i = ord.get(k);
             double px = dataToX(config, s.x.get(i), xMin, xMax);
-            double py = dataToY(config, s.y.get(i), yMin, yMax);
+            double py = dataToY(config, s.y.get(i), yMin, yMax, yScale);
             d.append(k == 0 ? "M" : "L")
              .append(String.format("%.1f %.1f", px, py));
         }
@@ -211,7 +214,7 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
         svg.g().fill(color).open();
         for (int i = 0; i < s.x.length(); i++) {
             double px = dataToX(config, s.x.get(i), xMin, xMax);
-            double py = dataToY(config, s.y.get(i), yMin, yMax);
+            double py = dataToY(config, s.y.get(i), yMin, yMax, yScale);
             svg.circle(px, py, 4).done();
         }
         svg.gEnd();
@@ -229,7 +232,7 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
         svg.g().fill(color).opacity(0.7).open();
         for (int i = 0; i < s.x.length(); i++) {
             double px = dataToX(config, s.x.get(i), xMin, xMax);
-            double py = dataToY(config, s.y.get(i), yMin, yMax);
+            double py = dataToY(config, s.y.get(i), yMin, yMax, yScale);
             double r = sizes != null && i < sizes.length()
                 ? Math.max(4, (sizes.get(i) / maxSize) * 30) : 8;
             svg.circle(px, py, r).done();
@@ -246,7 +249,7 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
         for (int k = 0; k < ord.size(); k++) {
             int i = ord.get(k);
             double px = dataToX(config, s.x.get(i), xMin, xMax);
-            double py = dataToY(config, s.y.get(i), yMin, yMax);
+            double py = dataToY(config, s.y.get(i), yMin, yMax, yScale);
             path.append(k == 0 ? "M" : "L").append(String.format("%.1f %.1f", px, py));
         }
         int last = ord.get(ord.size() - 1);
@@ -265,13 +268,13 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
         for (int k = 0; k < ord.size(); k++) {
             int i = ord.get(k);
             double px = dataToX(config, s.x.get(i), xMin, xMax);
-            double py = dataToY(config, s.y.get(i), yMin, yMax);
+            double py = dataToY(config, s.y.get(i), yMin, yMax, yScale);
             if (k == 0) {
                 svg.path(String.format("M%.1f %.1f", px, py)).done();
             } else {
                 int ip = ord.get(k - 1);
                 double pxPrev = dataToX(config, s.x.get(ip), xMin, xMax);
-                double pyPrev = dataToY(config, s.y.get(ip), yMin, yMax);
+                double pyPrev = dataToY(config, s.y.get(ip), yMin, yMax, yScale);
                 svg.path(String.format("M%.1f %.1fH%.1fV%.1f", pxPrev, pyPrev, px, py)).done();
             }
         }
@@ -286,8 +289,8 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
         double cap = 5;
         for (int i = 0; i < s.x.length() && i < err.length(); i++) {
             double px = dataToX(config, s.x.get(i), xMin, xMax);
-            double pyTop = dataToY(config, s.y.get(i) + err.get(i), yMin, yMax);
-            double pyBot = dataToY(config, s.y.get(i) - err.get(i), yMin, yMax);
+            double pyTop = dataToY(config, s.y.get(i) + err.get(i), yMin, yMax, yScale);
+            double pyBot = dataToY(config, s.y.get(i) - err.get(i), yMin, yMax, yScale);
             svg.g().stroke(color).strokeWidth(1.25).open();
             svg.line(px, pyTop, px, pyBot).done();
             svg.line(px - cap, pyTop, px + cap, pyTop).done();
@@ -326,13 +329,13 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
         for (int k = 0; k < ord.size(); k++) {
             int i = ord.get(k);
             double px = dataToX(config, s.x.get(i), xMin, xMax);
-            double pyHi = dataToY(config, hi.get(i), yMin, yMax);
+            double pyHi = dataToY(config, hi.get(i), yMin, yMax, yScale);
             path.append(k == 0 ? "M" : "L").append(String.format("%.1f %.1f", px, pyHi));
         }
         for (int k = ord.size() - 1; k >= 0; k--) {
             int i = ord.get(k);
             double px = dataToX(config, s.x.get(i), xMin, xMax);
-            double pyLo = dataToY(config, lo.get(i), yMin, yMax);
+            double pyLo = dataToY(config, lo.get(i), yMin, yMax, yScale);
             path.append("L").append(String.format("%.1f %.1f", px, pyLo));
         }
         path.append(" Z");

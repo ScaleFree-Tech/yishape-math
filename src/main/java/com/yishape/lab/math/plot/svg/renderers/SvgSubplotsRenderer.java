@@ -11,8 +11,7 @@ import java.util.List;
 import com.yishape.lab.util.Messages;
 
 /**
- * 子图网格 SVG：普通笛卡尔格子、pairplot（p×p 与 JavaFx facet 同构）、jointplot（委托 {@link SvgJointplotRenderer}）。
- */
+ * 子图网格 SVG：普通笛卡尔格子、pairplot（p×p �?JavaFx facet 同构）、jointplot（委�?{@link SvgJointplotRenderer}）�? */
 public class SvgSubplotsRenderer extends AbstractSvgChartRenderer {
 
     private static final int PAIR_LEFT_TICK_BAND = 34;
@@ -42,6 +41,11 @@ public class SvgSubplotsRenderer extends AbstractSvgChartRenderer {
         syn.extraData.put("xData", series.extraData.get("xData"));
         syn.extraData.put("yData", series.extraData.get("yData"));
         syn.extraData.put("marginal", series.extraData.getOrDefault("marginal", "hist"));
+        for (String kdeKey : new String[] { "kdeXGrid", "kdeXDensity", "kdeYGrid", "kdeYDensity" }) {
+            if (series.extraData.containsKey(kdeKey)) {
+                syn.extraData.put(kdeKey, series.extraData.get(kdeKey));
+            }
+        }
         SvgJointplotRenderer jr = new SvgJointplotRenderer();
         jr.svg = this.svg;
         jr.applyTheme(themeManager);
@@ -104,19 +108,37 @@ public class SvgSubplotsRenderer extends AbstractSvgChartRenderer {
             double innerH = cellH - 4;
             SeriesData sub = subplotSeries.get(idx);
             String color = cellColor(sub, idx);
+            double[] colMinArr = series.extraData != null
+                ? (double[]) series.extraData.get("pairplotColMin") : null;
+            double[] colMaxArr = series.extraData != null
+                ? (double[]) series.extraData.get("pairplotColMax") : null;
+            double colXMin = 0, colXMax = 1, rowYMin = 0, rowYMax = 1;
+            if (colMinArr != null && col < colMinArr.length) {
+                colXMin = colMinArr[col];
+                colXMax = colMaxArr[col];
+            }
+            if (colMinArr != null && row < colMinArr.length) {
+                rowYMin = colMinArr[row];
+                rowYMax = colMaxArr[row];
+            }
             if (sub == null || "empty".equals(sub.type)) {
-                drawEmptyFacetCell(x, y, innerW, innerH);
+                drawEmptyFacetCell(x, y, innerW, innerH, row, col, rows, cols,
+                    colXMin, colXMax, rowYMin, rowYMax);
                 continue;
             }
             String t = sub.type != null ? sub.type : "scatter";
             if ("histogram".equals(t)) {
-                drawMiniHistogramFromY(sb, sub, x, y, innerW, innerH, color);
+                drawMiniHistogramFromY(sb, sub, x, y, innerW, innerH, color,
+                    row, col, rows, cols, colXMin, colXMax);
             } else if ("line".equals(t)) {
-                drawMiniLine(sb, sub, x, y, innerW, innerH, color);
+                drawMiniLine(sb, sub, x, y, innerW, innerH, color,
+                    row, col, rows, cols, colXMin, colXMax, rowYMin, rowYMax);
             } else if ("scatter".equals(t)) {
-                drawMiniScatter(sb, sub, x, y, innerW, innerH, color);
+                drawMiniScatter(sb, sub, x, y, innerW, innerH, color,
+                    row, col, rows, cols, colXMin, colXMax, rowYMin, rowYMax);
             } else {
-                drawEmptyFacetCell(x, y, innerW, innerH);
+                drawEmptyFacetCell(x, y, innerW, innerH, row, col, rows, cols,
+                    colXMin, colXMax, rowYMin, rowYMax);
             }
         }
     }
@@ -128,15 +150,37 @@ public class SvgSubplotsRenderer extends AbstractSvgChartRenderer {
         return colorPalette[idx % colorPalette.length];
     }
 
-    private void drawEmptyFacetCell(double x, double y, double w, double h) {
-        svg.rect(x, y, w, h).fill("none").stroke(axisColor)
-           .strokeWidth(0.5).strokeDasharray("3,2").done();
+    private void drawPairplotAxisFrame(double plotLeft, double plotRight, double plotTop, double plotBottom,
+                                       int row, int col, int rows, int cols,
+                                       double xMin, double xMax, double yMin, double yMax,
+                                       double cellY, double cellH) {
+        svg.line(plotLeft, plotBottom, plotRight, plotBottom).stroke(axisColor).strokeWidth(0.5).done();
+        svg.line(plotLeft, plotTop, plotLeft, plotBottom).stroke(axisColor).strokeWidth(0.5).done();
+        if (col == 0) {
+            drawLeftYTicksOnly(plotLeft, plotTop, plotBottom, yMin, yMax, 3);
+        }
+        if (row == rows - 1) {
+            drawInsetBottomXTicksInCell(plotLeft, plotRight, plotBottom, cellY + cellH - 2, xMin, xMax, 3);
+        }
+    }
+
+    private void drawEmptyFacetCell(double x, double y, double w, double h,
+                                    int row, int col, int rows, int cols,
+                                    double xMin, double xMax, double yMin, double yMax) {
+        double plotLeft = x + PAIR_LEFT_TICK_BAND;
+        double plotRight = x + w - PAIR_RIGHT_PAD;
+        double plotTop = y + PAIR_TOP_PAD;
+        double plotBottom = y + h - PAIR_BOTTOM_TICK_BAND;
+        drawPairplotAxisFrame(plotLeft, plotRight, plotTop, plotBottom,
+            row, col, rows, cols, xMin, xMax, yMin, yMax, y, h);
     }
 
     private void drawMiniHistogramFromY(StringBuilder sb, SeriesData sub,
-                                        double x, double y, double w, double h, String color) {
+                                        double x, double y, double w, double h, String color,
+                                        int row, int col, int rows, int cols,
+                                        double xMin, double xMax) {
         if (sub.y == null || sub.y.length() == 0) {
-            drawEmptyFacetCell(x, y, w, h);
+            drawEmptyFacetCell(x, y, w, h, row, col, rows, cols, xMin, xMax, 0, 1);
             return;
         }
         double plotLeft = x + PAIR_LEFT_TICK_BAND;
@@ -152,8 +196,8 @@ public class SvgSubplotsRenderer extends AbstractSvgChartRenderer {
             data[i] = sub.y.get(i);
         }
         java.util.Arrays.sort(data);
-        double dataMin = data[0];
-        double dataMax = data[data.length - 1];
+        double dataMin = xMin;
+        double dataMax = xMax;
         double dataRange = dataMax - dataMin;
         if (dataRange <= 0) {
             dataRange = 1;
@@ -186,32 +230,22 @@ public class SvgSubplotsRenderer extends AbstractSvgChartRenderer {
             double by = plotBottom - barHeight;
             svg.rect(bx, by, binW - 1, barHeight).fill(color).opacity(0.6).done();
         }
-        svg.line(plotLeft, plotBottom, plotRight, plotBottom).stroke(axisColor).strokeWidth(0.5).done();
-        svg.line(plotLeft, plotTop, plotLeft, plotBottom).stroke(axisColor).strokeWidth(0.5).done();
-        drawInsetBottomXTicksInCell(plotLeft, plotRight, plotBottom, y + h - 2, dataMin, dataMax, 3);
-        drawLeftYTicksOnly(plotLeft, plotTop, plotBottom, 0, maxCount, 2);
+        drawPairplotAxisFrame(plotLeft, plotRight, plotTop, plotBottom,
+            row, col, rows, cols, dataMin, dataMax, 0, maxCount, y, h);
     }
 
     private void drawMiniLine(StringBuilder sb, SeriesData sub,
-                              double x, double y, double w, double h, String color) {
+                              double x, double y, double w, double h, String color,
+                              int row, int col, int rows, int cols,
+                              double xMin, double xMax, double yMin, double yMax) {
         if (sub.x == null || sub.y == null) {
-            drawEmptyFacetCell(x, y, w, h);
+            drawEmptyFacetCell(x, y, w, h, row, col, rows, cols, xMin, xMax, yMin, yMax);
             return;
         }
         int n = Math.min(sub.x.length(), sub.y.length());
         if (n < 2) {
-            drawEmptyFacetCell(x, y, w, h);
+            drawEmptyFacetCell(x, y, w, h, row, col, rows, cols, xMin, xMax, yMin, yMax);
             return;
-        }
-        double xMin = Double.MAX_VALUE, xMax = -Double.MAX_VALUE;
-        double yMin = Double.MAX_VALUE, yMax = -Double.MAX_VALUE;
-        for (int i = 0; i < n; i++) {
-            double xv = sub.x.get(i);
-            double yv = sub.y.get(i);
-            xMin = Math.min(xMin, xv);
-            xMax = Math.max(xMax, xv);
-            yMin = Math.min(yMin, yv);
-            yMax = Math.max(yMax, yv);
         }
         double xRange = xMax - xMin;
         double yRange = yMax - yMin;
@@ -234,33 +268,23 @@ public class SvgSubplotsRenderer extends AbstractSvgChartRenderer {
             double py = plotBottom - pad - (sub.y.get(i) - yMin) / yRange * ih;
             path.append(i == 0 ? "M" : "L").append((int) px).append(",").append((int) py);
         }
-        svg.line(plotLeft, plotBottom, plotRight, plotBottom).stroke(axisColor).strokeWidth(0.5).done();
-        svg.line(plotLeft, plotTop, plotLeft, plotBottom).stroke(axisColor).strokeWidth(0.5).done();
-        drawInsetBottomXTicksInCell(plotLeft, plotRight, plotBottom, y + h - 2, xMin, xMax, 3);
-        drawLeftYTicksOnly(plotLeft, plotTop, plotBottom, yMin, yMax, 3);
+        drawPairplotAxisFrame(plotLeft, plotRight, plotTop, plotBottom,
+            row, col, rows, cols, xMin, xMax, yMin, yMax, y, h);
         svg.path(path.toString()).fill("none").stroke(color).strokeWidth(1.5).done();
     }
 
     private void drawMiniScatter(StringBuilder sb, SeriesData sub,
-                                 double x, double y, double w, double h, String color) {
+                                 double x, double y, double w, double h, String color,
+                                 int row, int col, int rows, int cols,
+                                 double xMin, double xMax, double yMin, double yMax) {
         if (sub.x == null || sub.y == null) {
-            drawEmptyFacetCell(x, y, w, h);
+            drawEmptyFacetCell(x, y, w, h, row, col, rows, cols, xMin, xMax, yMin, yMax);
             return;
         }
         int n = Math.min(sub.x.length(), sub.y.length());
         if (n == 0) {
-            drawEmptyFacetCell(x, y, w, h);
+            drawEmptyFacetCell(x, y, w, h, row, col, rows, cols, xMin, xMax, yMin, yMax);
             return;
-        }
-        double xMin = Double.MAX_VALUE, xMax = -Double.MAX_VALUE;
-        double yMin = Double.MAX_VALUE, yMax = -Double.MAX_VALUE;
-        for (int i = 0; i < n; i++) {
-            double xv = sub.x.get(i);
-            double yv = sub.y.get(i);
-            xMin = Math.min(xMin, xv);
-            xMax = Math.max(xMax, xv);
-            yMin = Math.min(yMin, yv);
-            yMax = Math.max(yMax, yv);
         }
         double xRange = xMax - xMin;
         double yRange = yMax - yMin;
@@ -277,13 +301,11 @@ public class SvgSubplotsRenderer extends AbstractSvgChartRenderer {
         double pad = 4;
         double iw = Math.max(1e-9, plotRight - plotLeft - 2 * pad);
         double ih = Math.max(1e-9, plotBottom - plotTop - 2 * pad);
-        svg.line(plotLeft, plotBottom, plotRight, plotBottom).stroke(axisColor).strokeWidth(0.5).done();
-        svg.line(plotLeft, plotTop, plotLeft, plotBottom).stroke(axisColor).strokeWidth(0.5).done();
-        drawInsetBottomXTicksInCell(plotLeft, plotRight, plotBottom, y + h - 2, xMin, xMax, 3);
-        drawLeftYTicksOnly(plotLeft, plotTop, plotBottom, yMin, yMax, 3);
+        drawPairplotAxisFrame(plotLeft, plotRight, plotTop, plotBottom,
+            row, col, rows, cols, xMin, xMax, yMin, yMax, y, h);
         for (int i = 0; i < n; i++) {
             double px = plotLeft + pad + (sub.x.get(i) - xMin) / xRange * iw;
-            double py = plotTop + pad + (sub.y.get(i) - yMin) / yRange * ih;
+            double py = plotBottom - pad - (sub.y.get(i) - yMin) / yRange * ih;
             svg.circle(px, py, 2).fill(color).opacity(0.55).done();
         }
     }
@@ -301,7 +323,7 @@ public class SvgSubplotsRenderer extends AbstractSvgChartRenderer {
         if (cols <= 0) cols = 1;
 
         if (subplotSeries == null || subplotSeries.isEmpty()) {
-            svg.text(50, 50, "Subplots requires subplotSeries data")
+            svg.text(50, 50, Messages.get("plot.renderer.subplots.no_grid_data"))
                .textAnchor("middle").fill("#9ca3af").fontSize(13).done();
             return;
         }
@@ -325,9 +347,18 @@ public class SvgSubplotsRenderer extends AbstractSvgChartRenderer {
             double x = marginLeft + col * (cellW + gap);
             double y = marginTop + row * (cellH + gap);
 
+            if (sub == null) {
+                svg.rect(x, y, cellW, cellH).fill("none").stroke(axisColor)
+                   .strokeWidth(0.5).strokeDasharray("3,2").done();
+                continue;
+            }
             IVector<Double> xs = sub.x;
             IVector<Double> ys = sub.y;
-            if (xs == null || ys == null) continue;
+            if (xs == null || ys == null) {
+                svg.rect(x, y, cellW, cellH).fill("none").stroke(axisColor)
+                   .strokeWidth(0.5).strokeDasharray("3,2").done();
+                continue;
+            }
 
             int n = Math.min(xs.length(), ys.length());
             double xMin = Double.MAX_VALUE, xMax = -Double.MAX_VALUE;

@@ -2,7 +2,9 @@ package com.yishape.lab.math.plot.svg.renderers;
 
 import com.yishape.lab.math.plot.ChartConfig;
 import com.yishape.lab.math.plot.SeriesData;
+import com.yishape.lab.math.plot.PlotAxisScale;
 import com.yishape.lab.math.plot.ThemeManager;
+import com.yishape.lab.math.plot.svg.AxisScaleMapping;
 import com.yishape.lab.math.plot.LegendPositions;
 import com.yishape.lab.math.plot.svg.RereSvgBuilder;
 
@@ -103,6 +105,64 @@ public abstract class AbstractSvgChartRenderer {
         }
     }
 
+    /** PlotStyle 构造器占位色；多序列时应用主题色板索引色（与 Cartesian 绘制一致）。 */
+    private static final String PLOT_STYLE_FACTORY_COLOR = "#5470c6";
+
+    protected String resolveSeriesColor(SeriesData s, int index) {
+        String paletteColor = colorPalette[index % colorPalette.length];
+        if (s.style == null) {
+            return paletteColor;
+        }
+        String c = s.style.getColor();
+        if (c == null || c.isEmpty() || PLOT_STYLE_FACTORY_COLOR.equalsIgnoreCase(c)) {
+            return paletteColor;
+        }
+        return c;
+    }
+
+    private static String legendLineDash(String lineStyle) {
+        if (lineStyle == null || lineStyle.isEmpty()) {
+            return null;
+        }
+        return switch (lineStyle.toLowerCase()) {
+            case "dashed", "--" -> "5,5";
+            case "dotted", ":" -> "2,3";
+            case "dashdot", "-." -> "5,3,2,3";
+            default -> null;
+        };
+    }
+
+    private void drawLegendSwatch(SeriesData s, String color, double lx, double yRow) {
+        String t = s.type != null ? s.type : "line";
+        double cy = yRow + 12;
+        switch (t) {
+            case "scatter", "bubble" -> {
+                double r = s.style != null && s.style.getMarkerSize() > 0
+                    ? Math.max(2.5, s.style.getMarkerSize() * 0.55) : 4;
+                svg.circle(lx + 7.5, cy, r / 2).fill(color).stroke(color).strokeWidth(1).done();
+            }
+            case "area" -> svg.rect(lx, yRow + 5, 15, 11).fill(color).opacity(0.45)
+                .stroke(color).strokeWidth(0.85).rx(3).done();
+            case "ci_band" -> svg.rect(lx, yRow + 5, 15, 11).fill(color).opacity(0.35)
+                .stroke(color).strokeWidth(0.85).rx(3).done();
+            case "errorbar" -> {
+                svg.line(lx + 7.5, yRow + 4, lx + 7.5, yRow + 18).stroke(color).strokeWidth(1.5).done();
+                svg.line(lx + 3, cy, lx + 12, cy).stroke(color).strokeWidth(1.5).done();
+            }
+            default -> {
+                double lw = s.style != null && s.style.getLineWidth() > 0
+                    ? Math.min(s.style.getLineWidth(), 2.6) : 1.75;
+                String dash = s.style != null ? legendLineDash(s.style.getLineStyle()) : null;
+                RereSvgBuilder.LineBuilder lb = svg.line(lx + 1.5, cy, lx + 13.5, cy)
+                    .stroke(color).strokeWidth(lw).strokeLinecap("round");
+                if (dash != null) {
+                    lb.strokeDasharray(dash);
+                }
+                lb.done();
+            }
+        }
+    }
+
     /**
      * Render legend as inline SVG elements. Position is controlled by {@code config.legendPosition}.
      */
@@ -170,11 +230,9 @@ public abstract class AbstractSvgChartRenderer {
 
         for (int i = 0; i < n; i++) {
             SeriesData s = seriesList.get(i);
-            String color = s.style != null && s.style.getColor() != null
-                ? s.style.getColor() : colorPalette[i % colorPalette.length];
+            String color = resolveSeriesColor(s, i);
             double yRow = ly + i * itemH;
-            svg.rect(lx, yRow + 5, 14, 14).fill(color)
-               .stroke(axisColor).strokeWidth(0.8).rx(2).done();
+            drawLegendSwatch(s, color, lx, yRow);
             String name = s.name != null ? s.name : "Series " + (i + 1);
             svg.text(lx + 22, yRow + 14, name)
                .cssClass("tick-label").fontSize(11).done();
@@ -202,11 +260,13 @@ public abstract class AbstractSvgChartRenderer {
         if (config.showGrid) {
             svg.g().stroke(gridColor).strokeWidth(0.8).opacity(0.7).open();
             for (int i = 0; i <= yTicks; i++) {
-                double y = cTop + i * cHeight / yTicks;
+                double val = AxisScaleMapping.tickValue(yMin, yMax, i, yTicks, config.yAxisScale);
+                double y = AxisScaleMapping.toScreenY(config, val, yMin, yMax, config.yAxisScale);
                 svg.line(cLeft, y, cRight, y).done();
             }
             for (int i = 0; i <= xTicks; i++) {
-                double x = cLeft + i * cWidth / xTicks;
+                double val = AxisScaleMapping.tickValue(xMin, xMax, i, xTicks, config.xAxisScale);
+                double x = AxisScaleMapping.toScreenX(config, val, xMin, xMax, config.xAxisScale);
                 svg.line(x, cTop, x, cBottom).done();
             }
             svg.gEnd();
@@ -219,8 +279,8 @@ public abstract class AbstractSvgChartRenderer {
 
         // X axis tick labels
         for (int i = 0; i <= xTicks; i++) {
-            double x = cLeft + i * cWidth / xTicks;
-            double val = xMin + i * (xMax - xMin) / xTicks;
+            double val = AxisScaleMapping.tickValue(xMin, xMax, i, xTicks, config.xAxisScale);
+            double x = AxisScaleMapping.toScreenX(config, val, xMin, xMax, config.xAxisScale);
             svg.text(x, cBottom + 16, formatTickLabel(val))
                .textAnchor("middle").cssClass("tick-label").done();
             svg.line(x, cBottom, x, cBottom + 4).stroke(axisColor).strokeWidth(0.8).done();
@@ -228,8 +288,8 @@ public abstract class AbstractSvgChartRenderer {
 
         // Y axis tick labels
         for (int i = 0; i <= yTicks; i++) {
-            double y = cBottom - i * cHeight / yTicks;
-            double val = yMin + i * (yMax - yMin) / yTicks;
+            double val = AxisScaleMapping.tickValue(yMin, yMax, i, yTicks, config.yAxisScale);
+            double y = AxisScaleMapping.toScreenY(config, val, yMin, yMax, config.yAxisScale);
             svg.text(cLeft - 6, y + 4, formatTickLabel(val))
                .textAnchor("end").cssClass("tick-label").done();
             svg.line(cLeft, y, cLeft - 4, y).stroke(axisColor).strokeWidth(0.8).done();
@@ -479,13 +539,15 @@ public abstract class AbstractSvgChartRenderer {
     // ==================== 数据映射工具 ====================
 
     protected double dataToX(ChartConfig config, double xVal, double xMin, double xMax) {
-        double chartWidth = config.width - config.paddingLeft - config.paddingRight;
-        return config.paddingLeft + (xVal - xMin) / (xMax - xMin) * chartWidth;
+        return AxisScaleMapping.toScreenX(config, xVal, xMin, xMax, config.xAxisScale);
     }
 
     protected double dataToY(ChartConfig config, double yVal, double yMin, double yMax) {
-        double chartHeight = config.height - config.paddingTop - config.paddingBottom;
-        return config.height - config.paddingBottom - (yVal - yMin) / (yMax - yMin) * chartHeight;
+        return dataToY(config, yVal, yMin, yMax, config.yAxisScale);
+    }
+
+    protected double dataToY(ChartConfig config, double yVal, double yMin, double yMax, PlotAxisScale scale) {
+        return AxisScaleMapping.toScreenY(config, yVal, yMin, yMax, scale);
     }
 
     // ==================== 分位数计算（seaborn标准，Type 7线性插值） ====================

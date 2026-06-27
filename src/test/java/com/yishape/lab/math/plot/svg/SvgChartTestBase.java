@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public abstract class SvgChartTestBase {
 
-    protected static final String OUTPUT_DIR = "images_javafx_svg";
+    protected static final String OUTPUT_DIR = "plot-visual-audit/svg";
     protected static int testCount = 0;
     protected static int passCount = 0;
     protected static boolean initialized = false;

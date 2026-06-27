@@ -10,7 +10,7 @@ import com.yishape.lab.math.plot.svg.SvgPlot;
 
 /**
  * 绘图静态工厂：通过 {@link #of()}、{@link #theme(String)} 等入口创建 {@link IPlot}， 具体渲染后端由
- * {@link PlotProvider} 决定（当前为 SVG 矢量后端）。
+ * {@link PlotProvider} 决定（默认 SVG；JavaFX / ECharts 需可选库 yishape-plot-ext）。
  * <p>
  * Static entry points for charts; each method delegates to {@link IPlot} on a
  * fresh plot instance. Use {@link IPlot} for the complete method list; this
@@ -31,7 +31,15 @@ public final class Plots {
      * @param provider 后端枚举，不可为 {@code null}
      */
     public static void setProvider(PlotProvider provider) {
+        if (provider == null) {
+            throw new IllegalArgumentException("provider must not be null");
+        }
         Plots.provider = provider;
+    }
+
+    /** 当前全局默认绘图后端 */
+    public static PlotProvider getProvider() {
+        return provider;
     }
 
 //    private Plots() {
@@ -45,11 +53,11 @@ public final class Plots {
      * @return 可链式调用的 {@link IPlot}（实现由当前 {@link PlotProvider} 决定）
      */
     public static IPlot of() {
-        return new SvgPlot();
+        return PlotFactory.create(provider);
     }
 
     public static IPlot of(PlotProvider provider) {
-        return new SvgPlot();
+        return PlotFactory.create(provider);
     }
 
     /**
@@ -60,7 +68,7 @@ public final class Plots {
      * @return 可链式调用的 {@link IPlot}
      */
     public static IPlot of(int width, int height) {
-        return new SvgPlot(width, height);
+        return PlotFactory.create(provider, width, height);
     }
 
     /**
@@ -72,7 +80,33 @@ public final class Plots {
      * @return 可链式调用的 {@link IPlot}
      */
     public static IPlot of(int width, int height, String theme) {
-        return new SvgPlot(width, height, theme);
+        return PlotFactory.create(provider, width, height, theme);
+    }
+
+    /** JavaFX 后端（需 yishape-plot-ext） */
+    public static IPlot ofJavaFx() {
+        return PlotFactory.create(PlotProvider.JavaFx);
+    }
+
+    public static IPlot ofJavaFx(int width, int height) {
+        return PlotFactory.create(PlotProvider.JavaFx, width, height);
+    }
+
+    public static IPlot ofJavaFx(int width, int height, String theme) {
+        return PlotFactory.create(PlotProvider.JavaFx, width, height, theme);
+    }
+
+    /** ECharts 后端（需 yishape-plot-ext） */
+    public static IPlot ofEcharts() {
+        return PlotFactory.create(PlotProvider.Echarts);
+    }
+
+    public static IPlot ofEcharts(int width, int height) {
+        return PlotFactory.create(PlotProvider.Echarts, width, height);
+    }
+
+    public static IPlot ofEcharts(int width, int height, String theme) {
+        return PlotFactory.create(PlotProvider.Echarts, width, height, theme);
     }
 
     /**

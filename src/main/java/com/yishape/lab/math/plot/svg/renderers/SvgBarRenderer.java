@@ -24,6 +24,7 @@ public class SvgBarRenderer extends AbstractSvgChartRenderer {
         renderBackground(config);
         renderTitle(config);
         renderMultiSeries(sb, dataList, config, themeManager);
+        renderLegend(dataList, config, themeManager);
         buildFooter(sb);
         return sb.toString();
     }

@@ -1,5 +1,7 @@
 package com.yishape.lab.math.plot.svg.renderers;
 
+import com.yishape.lab.math.linalg.IVector;
+import com.yishape.lab.math.linalg.Linalg;
 import com.yishape.lab.math.plot.ChartConfig;
 import com.yishape.lab.math.plot.SeriesData;
 import com.yishape.lab.math.plot.ThemeManager;
@@ -21,6 +23,9 @@ public class SvgJointplotRenderer extends AbstractSvgChartRenderer {
                .textAnchor("middle").fill("#9ca3af").fontSize(13).done();
             return;
         }
+        String marginal = series.extraData != null
+            ? (String) series.extraData.getOrDefault("marginal", "hist") : "hist";
+        boolean useKde = "kde".equalsIgnoreCase(marginal);
 
         double marginTop = config.paddingTop;
         double marginBottom = config.paddingBottom;
@@ -53,13 +58,20 @@ public class SvgJointplotRenderer extends AbstractSvgChartRenderer {
         // Draw scatter points
         for (int i = 0; i < xData.length; i++) {
             double px = scatterX + pad + (xData[i] - xMinP) / xRangeP * (scatterW - 2 * pad);
-            double py = scatterY + pad + (yData[i] - yMinP) / yRangeP * (scatterH - 2 * pad);
+            double py = scatterY + pad + (yMaxP - yData[i]) / yRangeP * (scatterH - 2 * pad);
             svg.circle(px, py, 3).fill(colorPalette[0]).opacity(0.5).done();
         }
 
         drawInnerBox(scatterX, scatterY, scatterX + scatterW, scatterY + scatterH,
             xMinP, xMaxP, yMinP, yMaxP, 4, 4, true);
 
+        String jointColor = colorPalette[0];
+        if (useKde) {
+            drawMarginalKdeFromArrays(series, "kdeXGrid", "kdeXDensity", true,
+                scatterX, scatterY, scatterW, scatterH, marginalSize, xMinP, xMaxP, xRangeP, pad, jointColor);
+            drawMarginalKdeFromArrays(series, "kdeYGrid", "kdeYDensity", false,
+                scatterX, scatterY, scatterW, scatterH, marginalSize, yMinP, yMaxP, yRangeP, pad, jointColor);
+        } else {
         // Draw marginal on bottom (histogram - bars grow UPWARD from baseline)
         int bins = Math.min(20, xData.length / 3);
         bins = Math.max(bins, 2);
@@ -79,7 +91,7 @@ public class SvgJointplotRenderer extends AbstractSvgChartRenderer {
             double barHeight = (xMaxCount > 0) ? xCounts[b] / xMaxCount * margBarH : 0;
             double bx = scatterX + b * binW;
             double by = histBaselineY;
-            svg.rect(bx, by, binW - 1, barHeight).fill(colorPalette[0]).opacity(0.6).done();
+            svg.rect(bx, by, binW - 1, barHeight).fill(jointColor).opacity(0.6).done();
         }
 
         // Draw marginal on right (histogram - bars grow RIGHTWARD from baseline)
@@ -101,8 +113,54 @@ public class SvgJointplotRenderer extends AbstractSvgChartRenderer {
             double barWidth = (yMaxCount > 0) ? yCounts[b] / yMaxCount * margBarW : 0;
             double bx = histBaselineX;
             double by = scatterY + scatterH - (b + 1) * binH;
-            svg.rect(bx, by, barWidth, binH - 1).fill(colorPalette[0]).opacity(0.6).done();
+            svg.rect(bx, by, barWidth, binH - 1).fill(jointColor).opacity(0.6).done();
         }
+        }
+    }
+
+
+    private void drawMarginalKdeFromArrays(SeriesData series, String gridKey, String densityKey, boolean horizontal,
+            double scatterX, double scatterY, double scatterW, double scatterH, double marginalSize,
+            double axisMinP, double axisMaxP, double axisRangeP, double pad, String color) {
+        double[] grid = series.extraData != null ? (double[]) series.extraData.get(gridKey) : null;
+        double[] density = series.extraData != null ? (double[]) series.extraData.get(densityKey) : null;
+        if (grid == null || density == null || grid.length < 2 || grid.length != density.length) {
+            return;
+        }
+        IVector<Double> dVec = Linalg.vector(density);
+        double maxD = dVec.maxValue();
+        if (maxD <= 0 || !Double.isFinite(maxD)) {
+            maxD = 1;
+        }
+        StringBuilder path = new StringBuilder();
+        if (horizontal) {
+            double margBarH = marginalSize - 10;
+            double histBaselineY = scatterY + scatterH + 5;
+            double plotW = scatterW - 2 * pad;
+            path.append(String.format("M %.2f %.2f", scatterX + pad, histBaselineY));
+            for (int k = 0; k < grid.length; k++) {
+                double t = (grid[k] - axisMinP) / axisRangeP;
+                if (t < 0 || t > 1) continue;
+                double px = scatterX + pad + t * plotW;
+                double h = density[k] / maxD * margBarH;
+                path.append(String.format(" L %.2f %.2f", px, histBaselineY + h));
+            }
+            path.append(String.format(" L %.2f %.2f Z", scatterX + scatterW - pad, histBaselineY));
+        } else {
+            double margBarW = marginalSize - 10;
+            double histBaselineX = scatterX + scatterW + 5;
+            double plotH = scatterH - 2 * pad;
+            path.append(String.format("M %.2f %.2f", histBaselineX, scatterY + scatterH - pad));
+            for (int k = 0; k < grid.length; k++) {
+                double t = (axisMaxP - grid[k]) / axisRangeP;
+                if (t < 0 || t > 1) continue;
+                double py = scatterY + pad + t * plotH;
+                double w = density[k] / maxD * margBarW;
+                path.append(String.format(" L %.2f %.2f", histBaselineX + w, py));
+            }
+            path.append(String.format(" L %.2f %.2f Z", histBaselineX, scatterY + pad));
+        }
+        svg.path(path.toString()).fill(color).fillOpacity(0.55).stroke(color).strokeWidth(1.2).done();
     }
 
     private double min(double[] arr) {

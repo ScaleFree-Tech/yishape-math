@@ -129,24 +129,30 @@ public class SvgSankeyRenderer extends AbstractSvgChartRenderer {
             int s = (int) lg[0];
             int t = (int) lg[1];
             double v = lg[2];
+            double srcH = nodeBot[s] - nodeTop[s];
+            double tgtH = nodeBot[t] - nodeTop[t];
+            double srcBand = outSum[s] > 1e-9 ? v / outSum[s] * srcH : v;
+            double tgtBand = inSum[t] > 1e-9 ? v / inSum[t] * tgtH : v;
+
             double[] oc = outCursor.get("n" + s);
             double[] ic = inCursor.get("n" + t);
             double y0a = oc[0];
-            double y1a = oc[0] + v;
+            double y1a = y0a + srcBand;
             oc[0] = y1a;
             double y0b = ic[0];
-            double y1b = ic[0] + v;
+            double y1b = y0b + tgtBand;
             ic[0] = y1b;
 
             double xs = nodeX[s];
             double xt = nodeX[t];
-            double dx = Math.max(48, (xt - xs) * 0.42);
+            double span = Math.abs(xt - xs);
+            double dx = Math.min(36, Math.max(8, span * 0.28));
             String color = colorPalette[s % colorPalette.length];
             String d = String.format(Locale.US,
                 "M %.2f %.2f C %.2f %.2f %.2f %.2f %.2f %.2f L %.2f %.2f C %.2f %.2f %.2f %.2f %.2f %.2f Z",
                 xs, y0a, xs + dx, y0a, xt - dx, y0b, xt, y0b,
                 xt, y1b, xt - dx, y1b, xs + dx, y1a, xs, y1a);
-            svg.path(d).fill(color).fillOpacity(0.38).stroke("none").done();
+            svg.path(d).fill(color).fillOpacity(0.42).stroke("none").done();
         }
 
         double barHalf = 5;

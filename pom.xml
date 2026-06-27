@@ -100,6 +100,25 @@
             <version>2.2</version>
         </dependency>
 
+
+        <!-- Batik: SVG rasterization for SvgPlotFigureWindow preview/export -->
+        <dependency>
+            <groupId>org.apache.xmlgraphics</groupId>
+            <artifactId>batik-transcoder</artifactId>
+            <version>1.17</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.xmlgraphics</groupId>
+            <artifactId>batik-codec</artifactId>
+            <version>1.17</version>
+        </dependency>
+        <!-- PDFBox: PDF export from figure window -->
+        <dependency>
+            <groupId>org.apache.pdfbox</groupId>
+            <artifactId>pdfbox</artifactId>
+            <version>3.0.4</version>
+        </dependency>
+
         <!-- SLF4J API：库内记录日志，由应用提供绑定实现 -->
         <dependency>
             <groupId>org.slf4j</groupId>

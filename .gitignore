@@ -6,6 +6,7 @@ target/
 .obsidian/
 images_javafx/
 images_javafx_svg/
+plot-visual-audit/
 promotion/
 temp/
 tmp/

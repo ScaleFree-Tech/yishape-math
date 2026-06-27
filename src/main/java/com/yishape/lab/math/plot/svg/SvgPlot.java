@@ -32,6 +32,8 @@ import com.yishape.lab.math.plot.PlotAxisScale;
 import com.yishape.lab.math.plot.IPlot;
 import com.yishape.lab.math.plot.PlotException;
 import com.yishape.lab.math.plot.PlotHostBridge;
+import com.yishape.lab.math.plot.figure.SvgPlotFigureSupport;
+import com.yishape.lab.math.plot.swing.SvgPlotFigureWindow;
 import com.yishape.lab.math.plot.ChartConfig;
 import com.yishape.lab.math.plot.ThemeManager;
 import com.yishape.lab.math.plot.SeriesData;
@@ -41,6 +43,7 @@ import com.yishape.lab.math.plot.PlotKde;
 import com.yishape.lab.math.plot.PairplotDiagonal;
 import com.yishape.lab.math.plot.JointplotMarginal;
 import com.yishape.lab.math.plot.LegendPositions;
+import com.yishape.lab.util.Messages;
 
 import java.awt.Desktop;
 import java.nio.charset.StandardCharsets;
@@ -69,6 +72,7 @@ public class SvgPlot implements IPlot {
     private String legendPosition = LegendPositions.TOP_RIGHT;
     private String theme = "default";
     private Integer pendingBins = null;
+    private Boolean pendingFittingLine = null;
 
     /** IPlot subplots / subplot：按格子暂存序列，在 {@link #toSvgString()} 时合成 subplots 图层 */
     private boolean facetMode;
@@ -82,6 +86,8 @@ public class SvgPlot implements IPlot {
      */
     private String pendingFacetLayout;
     private List<String> pendingFacetColumnNames;
+    private double[] pendingPairplotColMin;
+    private double[] pendingPairplotColMax;
 
     private final Map<String, AbstractSvgChartRenderer> renderers = Map.ofEntries(
         Map.entry("line", new SvgCartesianRenderer()),
@@ -146,6 +152,8 @@ public class SvgPlot implements IPlot {
         facetCells = null;
         pendingFacetLayout = null;
         pendingFacetColumnNames = null;
+        pendingPairplotColMin = null;
+        pendingPairplotColMax = null;
     }
 
     /** 单序列：子图模式写入当前格，否则替换 {@link #seriesList} */
@@ -155,21 +163,31 @@ public class SvgPlot implements IPlot {
             facetCells[facetCursor] = s;
             return;
         }
-        seriesList.clear();
+        if (!seriesList.isEmpty() && !sameRendererGroup(seriesList.get(0).type, s.type)) {
+            seriesList.clear();
+        }
         seriesList.add(s);
+    }
+
+    /** 同渲染器组可叠加多序列（与 JavaFx {@code addSeries} 一致，供 legend / 多线叠加）。 */
+    private static boolean sameRendererGroup(String existing, String incoming) {
+        return rendererGroupKey(existing).equals(rendererGroupKey(incoming));
+    }
+
+    private static String rendererGroupKey(String type) {
+        if (type == null) {
+            return "";
+        }
+        return switch (type) {
+            case "line", "scatter", "area", "step", "bubble", "errorbar", "ci_band" -> "cartesian";
+            case "bar" -> "bar";
+            default -> type;
+        };
     }
 
     /** 将子图格子合并为 type=subplots 的单一图层，供 {@link SvgSubplotsRenderer} 渲染 */
     private void finalizeFacetSubplotsIfNeeded() {
         if (!facetMode || facetCells == null) return;
-        boolean any = false;
-        for (SeriesData s : facetCells) {
-            if (s != null) {
-                any = true;
-                break;
-            }
-        }
-        if (!any) return;
         List<SeriesData> cellList = new ArrayList<>(Arrays.asList(facetCells));
         SeriesData holder = new SeriesData("Subplots", null, null, new PlotStyle(), "subplots");
         holder.extraData.put("subplotSeries", cellList);
@@ -179,9 +197,15 @@ public class SvgPlot implements IPlot {
             if (pendingFacetColumnNames != null) {
                 holder.extraData.put("columnNames", new ArrayList<>(pendingFacetColumnNames));
             }
+            if (pendingPairplotColMin != null) {
+                holder.extraData.put("pairplotColMin", pendingPairplotColMin);
+                holder.extraData.put("pairplotColMax", pendingPairplotColMax);
+            }
         }
         pendingFacetLayout = null;
         pendingFacetColumnNames = null;
+        pendingPairplotColMin = null;
+        pendingPairplotColMax = null;
         seriesList.clear();
         seriesList.add(holder);
         facetMode = false;
@@ -397,6 +421,10 @@ public class SvgPlot implements IPlot {
             series.extraData.put("bins", pendingBins);
             pendingBins = null;
         }
+        if (pendingFittingLine != null) {
+            series.extraData.put("fittingLine", pendingFittingLine);
+            pendingFittingLine = null;
+        }
         assignPrimaryOrFacet(series, ChartType.HIST);
         return this;
     }
@@ -584,12 +612,14 @@ public class SvgPlot implements IPlot {
 
     @Override
     public IPlot legend() {
+        chartConfig.showLegend = true;
         return legend(LegendPositions.BEST);
     }
 
     @Override
     public IPlot legend(String position) {
         this.legendPosition = LegendPositions.sanitize(position);
+        chartConfig.showLegend = true;
         return this;
     }
 
@@ -604,6 +634,9 @@ public class SvgPlot implements IPlot {
     @Override
     public SvgPlot show() {
         if (PlotHostBridge.trySendToIde(this)) {
+            return this;
+        }
+        if (SvgPlotFigureWindow.tryOpen(this)) {
             return this;
         }
         try {
@@ -628,7 +661,7 @@ public class SvgPlot implements IPlot {
         try {
             Files.writeString(Path.of(filename), toSvgString(), StandardCharsets.UTF_8);
         } catch (Exception e) {
-            throw new RuntimeException("SVG保存失败: " + e.getMessage(), e);
+            throw new PlotException(Messages.get("plot.save_failed", e.getMessage()), e);
         }
         return this;
     }
@@ -645,6 +678,14 @@ public class SvgPlot implements IPlot {
         return placeholderSvg();
     }
 
+
+    private static String escapeXmlText(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        return raw.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
     private String placeholderSvg() {
         return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
                "<svg xmlns=\"http://www.w3.org/2000/svg\" " +
@@ -652,7 +693,7 @@ public class SvgPlot implements IPlot {
                "<rect width=\"100%\" height=\"100%\" fill=\"#f9fafb\"/>\n" +
                "<text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" " +
                "font-family=\"Arial\" font-size=\"14\" fill=\"#6b7280\">" +
-               "SVG暂不支持此图表类型: " + currentChartType + "</text>\n</svg>\n";
+               escapeXmlText(Messages.get("plot.unsupported_chart", currentChartType)) + "</text>\n</svg>\n";
     }
 
     // ──────────────────────────────────────────────────────
@@ -672,10 +713,10 @@ public class SvgPlot implements IPlot {
         line(y); return this;
     }
     @Override public IPlot line(IVector x, IVector y, List<String> hue) {
-        return line(x, y);
+        return assignHueGroupedCartesianSeries(x, y, hue, "line");
     }
     @Override public IPlot line(IVector x, IVector y, List<String> hue, List<String> styleGroup) {
-        return line(x, y);
+        return assignHueGroupedCartesianSeries(x, y, hue, "line");
     }
 
     @Override public IPlot scatter(IVector x, IVector y, String styleString) {
@@ -685,7 +726,7 @@ public class SvgPlot implements IPlot {
         scatter(x, y); return this;
     }
     @Override public IPlot scatter(IVector x, IVector y, List<String> hue) {
-        return scatter(x, y);
+        return assignHueGroupedCartesianSeries(x, y, hue, "scatter");
     }
 
     @Override public IPlot pie(IVector x, String styleString) {
@@ -695,10 +736,57 @@ public class SvgPlot implements IPlot {
         pie(x); return this;
     }
     @Override public IPlot pie(IVector x, List<String> labels, PlotStyle style) {
-        return pie(x);
+        pie(x);
+        applyPieLabels(labels);
+        return this;
     }
     @Override public IPlot pie(IVector x, List<String> labels, String styleString) {
-        return pie(x);
+        pie(x);
+        applyPieLabels(labels);
+        return this;
+    }
+
+
+    private IPlot assignHueGroupedCartesianSeries(IVector x, IVector y, List<String> hue, String type) {
+        if (hue == null || hue.isEmpty() || x == null || y == null) {
+            return "line".equals(type) ? line(x, y) : scatter(x, y);
+        }
+        int n = Math.min(x.length(), Math.min(y.length(), hue.size()));
+        if (n <= 0) {
+            return "line".equals(type) ? line(x, y) : scatter(x, y);
+        }
+        java.util.LinkedHashMap<String, java.util.List<Integer>> buckets = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < n; i++) {
+            String key = hue.get(i) != null ? hue.get(i) : ("G" + i);
+            buckets.computeIfAbsent(key, k -> new java.util.ArrayList<>()).add(i);
+        }
+        if (buckets.size() <= 1) {
+            return "line".equals(type) ? line(x, y) : scatter(x, y);
+        }
+        abandonFacet();
+        currentChartType = ChartType.LINE;
+        seriesList.clear();
+        chartConfig.showLegend = true;
+        for (java.util.Map.Entry<String, java.util.List<Integer>> e : buckets.entrySet()) {
+            java.util.List<Integer> idx = e.getValue();
+            double[] xs = new double[idx.size()];
+            double[] ys = new double[idx.size()];
+            for (int j = 0; j < idx.size(); j++) {
+                int k = idx.get(j);
+                xs[j] = ((Number) x.get(k)).doubleValue();
+                ys[j] = ((Number) y.get(k)).doubleValue();
+            }
+            SeriesData s = new SeriesData(e.getKey(), Linalg.vector(xs), Linalg.vector(ys), new PlotStyle(), type);
+            seriesList.add(s);
+        }
+        return this;
+    }
+
+    private void applyPieLabels(List<String> labels) {
+        if (labels == null || seriesList.isEmpty()) {
+            return;
+        }
+        seriesList.get(0).labels = new ArrayList<>(labels);
     }
 
     @Override public IPlot bar(IVector y, String styleString) {
@@ -721,15 +809,19 @@ public class SvgPlot implements IPlot {
     }
 
     @Override public IPlot hist(IVector x, boolean fittingLine) {
+        pendingFittingLine = fittingLine;
         return histogram(x);
     }
     @Override public IPlot hist(IVector x, boolean fittingLine, String styleString) {
+        pendingFittingLine = fittingLine;
         return histogram(x);
     }
     @Override public IPlot hist(IVector x, boolean fittingLine, PlotStyle style) {
+        pendingFittingLine = fittingLine;
         return histogram(x);
     }
     @Override public IPlot hist(IVector x, boolean fittingLine, PlotStyle style, Integer bins) {
+        pendingFittingLine = fittingLine;
         return histogram(x, bins != null ? bins : 10);
     }
 
@@ -869,8 +961,18 @@ public class SvgPlot implements IPlot {
     // IPlot: Seaborn/Matplotlib-style Cartesian extensions
     // ──────────────────────────────────────────────────────
 
-    @Override public IPlot xscale(PlotAxisScale scale) { return this; }
-    @Override public IPlot yscale(PlotAxisScale scale) { return this; }
+    @Override public IPlot xscale(PlotAxisScale scale) {
+        if (scale != null) {
+            chartConfig.xAxisScale = scale;
+        }
+        return this;
+    }
+    @Override public IPlot yscale(PlotAxisScale scale) {
+        if (scale != null) {
+            chartConfig.yAxisScale = scale;
+        }
+        return this;
+    }
     @Override public IPlot y2label(String label) {
         chartConfig.y2AxisLabel = label != null ? label : "";
         return this;
@@ -887,12 +989,12 @@ public class SvgPlot implements IPlot {
     @Override public IPlot barStacked(List<String> categories, IMatrix values, List<String> layerNames) {
         abandonFacet();
         if (values == null || categories == null) {
-            throw new PlotException("categories 与 values 不能为 null");
+            throw new PlotException(Messages.get("plot.parallel.categories_null"));
         }
         int rows = values.getRowNum();
         int cols = values.getColNum();
         if (cols != categories.size()) {
-            throw new PlotException("类别数量必须与矩阵列数一致");
+            throw new PlotException(Messages.get("plot.parallel.category_count_mismatch"));
         }
         String[] palette = new ThemeManager(theme).getColorPalette();
         currentChartType = ChartType.BAR;
@@ -1001,7 +1103,7 @@ public class SvgPlot implements IPlot {
         currentChartType = ChartType.REGPLOT;
         seriesList.clear();
         seriesList.add(s);
-        title("回归图");
+        title(Messages.get("plot.default_title.regplot"));
         return this;
     }
 
@@ -1041,7 +1143,7 @@ public class SvgPlot implements IPlot {
 
     @Override public IPlot subplots(int rows, int cols) {
         if (rows < 1 || cols < 1) {
-            throw new PlotException("subplots: 行列数须至少为 1");
+            throw new PlotException(Messages.get("plot.subplots.min_size"));
         }
         pendingFacetLayout = null;
         pendingFacetColumnNames = null;
@@ -1056,10 +1158,10 @@ public class SvgPlot implements IPlot {
 
     @Override public IPlot subplot(int row, int col) {
         if (!facetMode || facetCells == null) {
-            throw new PlotException("请先调用 subplots(rows, cols)");
+            throw new PlotException(Messages.get("plot.subplots.call_first"));
         }
         if (row < 0 || col < 0 || row >= facetRows || col >= facetCols) {
-            throw new PlotException("subplot(row,col) 越界");
+            throw new PlotException(Messages.get("plot.subplot_out_of_bounds", row, col));
         }
         facetCursor = row * facetCols + col;
         return this;
@@ -1075,7 +1177,7 @@ public class SvgPlot implements IPlot {
     @Override public IPlot pairplot(IMatrix data, List<String> columnNames, PairplotDiagonal diagonal) {
         abandonFacet();
         if (data == null || data.getColNum() < 1 || data.getRowNum() < 1) {
-            throw new PlotException("pairplot: 数据矩阵不能为空");
+            throw new PlotException(Messages.get("plot.pairplot.empty_matrix"));
         }
         int p = data.getColNum();
         List<String> names = new ArrayList<>();
@@ -1089,6 +1191,16 @@ public class SvgPlot implements IPlot {
         facetCols = p;
         facetCells = new SeriesData[p * p];
         PairplotDiagonal d = diagonal != null ? diagonal : PairplotDiagonal.KDE;
+        pendingPairplotColMin = new double[p];
+        pendingPairplotColMax = new double[p];
+        for (int j = 0; j < p; j++) {
+            IVector<Double> colRange = matrixColumnForPairplot(data, j);
+            pendingPairplotColMin[j] = colRange.minValue();
+            pendingPairplotColMax[j] = colRange.maxValue();
+            if (pendingPairplotColMax[j] - pendingPairplotColMin[j] == 0) {
+                pendingPairplotColMax[j] = pendingPairplotColMin[j] + 1;
+            }
+        }
         for (int i = 0; i < p; i++) {
             for (int j = 0; j < p; j++) {
                 int idx = i * p + j;
@@ -1125,13 +1237,25 @@ public class SvgPlot implements IPlot {
         return this;
     }
 
+
+    private static void putKdeMarginals(SeriesData holder, double[] xArr, double[] yArr) {
+        IVector<Double> xv = Linalg.vector(xArr);
+        IVector<Double> yv = Linalg.vector(yArr);
+        IVector<Double>[] xPair = PlotKde.toVectors(PlotKde.evaluate(xv, 0, 128));
+        IVector<Double>[] yPair = PlotKde.toVectors(PlotKde.evaluate(yv, 0, 128));
+        holder.extraData.put("kdeXGrid", ((com.yishape.lab.math.linalg.IDoubleVector) xPair[0]).getData());
+        holder.extraData.put("kdeXDensity", ((com.yishape.lab.math.linalg.IDoubleVector) xPair[1]).getData());
+        holder.extraData.put("kdeYGrid", ((com.yishape.lab.math.linalg.IDoubleVector) yPair[0]).getData());
+        holder.extraData.put("kdeYDensity", ((com.yishape.lab.math.linalg.IDoubleVector) yPair[1]).getData());
+    }
+
     @Override public IPlot jointplot(IVector x, IVector y, JointplotMarginal marginal) {
         abandonFacet();
         if (x == null || y == null) {
-            throw new PlotException("jointplot: x 与 y 不能为 null");
+            throw new PlotException(Messages.get("plot.data_null", "jointplot x/y"));
         }
         if (x.length() != y.length()) {
-            throw new PlotException("jointplot: x 与 y 长度须相同");
+            throw new PlotException(Messages.get("plot.vector_length_mismatch", x.length(), y.length()));
         }
         double[] xArr = new double[x.length()];
         double[] yArr = new double[y.length()];
@@ -1144,6 +1268,9 @@ public class SvgPlot implements IPlot {
         holder.extraData.put("xData", xArr);
         holder.extraData.put("yData", yArr);
         holder.extraData.put("marginal", marginal != null ? marginal.name().toLowerCase() : "hist");
+        if (marginal == JointplotMarginal.KDE) {
+            putKdeMarginals(holder, xArr, yArr);
+        }
         seriesList.clear();
         seriesList.add(holder);
         currentChartType = ChartType.JOINTPLOT;
@@ -1209,27 +1336,67 @@ public class SvgPlot implements IPlot {
     // IPlot: Export methods
     // ──────────────────────────────────────────────────────
 
-    @Override public IPlot saveAsHtml(String filename) {
-        throw new UnsupportedOperationException("SVG backend does not support HTML export");
+    @Override
+    public SvgPlot saveAsHtml(String filename) {
+        finalizeFacetSubplotsIfNeeded();
+        if (seriesList.isEmpty()) {
+            return this;
+        }
+        try {
+            SvgPlotHtmlExport.saveAsHtml(this, filename);
+        } catch (Exception e) {
+            throw new PlotException(Messages.get("plot.export.html_failed", e.getMessage()), e);
+        }
+        return this;
     }
-    @Override public IPlot saveAsPng(String filename) {
-        throw new UnsupportedOperationException("SVG backend does not support PNG export");
+
+    @Override
+    public SvgPlot saveAsPng(String filename) {
+        finalizeFacetSubplotsIfNeeded();
+        if (seriesList.isEmpty()) {
+            return this;
+        }
+        try {
+            SvgPlotFigureSupport.exportPng(this, new java.io.File(filename));
+        } catch (PlotException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new PlotException(Messages.get("plot.export.png_failed", e.getMessage()), e);
+        }
+        return this;
     }
 
     @Override
     public IPlot saveAsPdf(String filename) {
         throw new PlotException(
-            "SvgPlot 暂不支持 PDF 导出；请使用 saveAsSvg() 获得矢量图后再转换。");
+            Messages.get("plot.export.pdf_unsupported"));
     }
 
     @Override public String toBase64Svg() {
         return Base64.getEncoder().encodeToString(toSvgString().getBytes(StandardCharsets.UTF_8));
     }
-    @Override public String toBase64Png() {
-        throw new UnsupportedOperationException("SVG backend does not support PNG encoding");
+    @Override
+    public String toBase64Png() {
+        finalizeFacetSubplotsIfNeeded();
+        if (seriesList.isEmpty()) {
+            return "";
+        }
+        try {
+            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+            javax.imageio.ImageIO.write(SvgPlotFigureSupport.rasterizePlot(this), "png", baos);
+            return Base64.getEncoder().encodeToString(baos.toByteArray());
+        } catch (Exception e) {
+            throw new PlotException(Messages.get("plot.export.png_encode_failed", e.getMessage()), e);
+        }
     }
-    @Override public String toHtml() {
-        throw new UnsupportedOperationException("SVG backend does not support HTML export");
+
+    @Override
+    public String toHtml() {
+        finalizeFacetSubplotsIfNeeded();
+        if (seriesList.isEmpty()) {
+            return SvgPlotHtmlExport.toHtml(this);
+        }
+        return SvgPlotHtmlExport.toHtml(this);
     }
     @Override public String toJson() {
         return "{}";
