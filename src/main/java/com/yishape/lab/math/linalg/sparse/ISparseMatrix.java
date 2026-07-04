@@ -696,36 +696,13 @@ public interface ISparseMatrix {
 
         private void ensureCsr() {
             if (cachedCsrRowPtr != null) return;
-            if (this.format == SparseFormat.CSR) {
-                // Copy to prevent external mutation leaking
-                cachedCsrRowPtr = this.rowPtr.clone();
-                cachedCsrColInd = this.colInd.clone();
-                cachedCsrValues = this.values.clone();
-            } else {
-                // Convert COO/CSC → CSR via toDenseArray(): iterate → build CSR
-                double[][] dense = this.toDenseArray();
-                int nz = 0;
-                cachedCsrRowPtr = new int[rows + 1];
-                cachedCsrColInd = new int[values.length];
-                cachedCsrValues = new double[values.length];
-                cachedCsrRowPtr[0] = 0;
-                for (int i = 0; i < rows; i++) {
-                    cachedCsrRowPtr[i + 1] = cachedCsrRowPtr[i];
-                    for (int j = 0; j < cols; j++) {
-                        if (Math.abs(dense[i][j]) > 1e-300) {
-                            cachedCsrColInd[nz] = j;
-                            cachedCsrValues[nz] = dense[i][j];
-                            nz++;
-                            cachedCsrRowPtr[i + 1]++;
-                        }
-                    }
-                }
-                // Trim if densified to fewer nonzeros
-                if (nz < cachedCsrValues.length) {
-                    cachedCsrColInd = java.util.Arrays.copyOf(cachedCsrColInd, nz);
-                    cachedCsrValues = java.util.Arrays.copyOf(cachedCsrValues, nz);
-                }
-            }
+            // Convert in-place to CSR using O(nnz) sparse-to-sparse conversion
+            // (cooToCsr for COO, toCSR for CSC, no-op for CSR)
+            ensureCSR();
+            // Cache defensive copies so callers cannot mutate internal arrays
+            cachedCsrRowPtr = this.rowPtr.clone();
+            cachedCsrColInd = this.colInd.clone();
+            cachedCsrValues = this.values.clone();
         }
 
         @Override public int[] csrRowPtr() { ensureCsr(); return cachedCsrRowPtr; }

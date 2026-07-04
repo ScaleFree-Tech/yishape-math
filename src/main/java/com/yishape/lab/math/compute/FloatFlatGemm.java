@@ -334,4 +334,33 @@ public final class FloatFlatGemm {
             }
         }
     }
+
+    // ── Fused GEMM + activation (mirrors DoubleFlatGemm) ──────────
+
+    /** Fused GEMM+ReLU: C = relu(A × B). */
+    public static void flatMmulRelu(float[] a, float[] b, float[] cOut, int m, int n, int k) {
+        flatMmul(a, m, k, b, n, cOut, 0);
+        for (int i = 0; i < cOut.length; i++) {
+            if (cOut[i] < 0) cOut[i] = 0;
+        }
+    }
+
+    /** Fused GEMM+GELU: C = gelu(A × B). */
+    public static void flatMmulGelu(float[] a, float[] b, float[] cOut, int m, int n, int k) {
+        flatMmul(a, m, k, b, n, cOut, 0);
+        for (int i = 0; i < cOut.length; i++) {
+            float x = cOut[i];
+            float cbrt = 0.044715f * x * x * x;
+            cOut[i] = 0.5f * x * (1.0f + (float)Math.tanh(0.7978845608028654 * (x + cbrt)));
+        }
+    }
+
+    /** Fused GEMM+SiLU: C = silu(A × B) = (A×B) * sigmoid(A×B). */
+    public static void flatMmulSilu(float[] a, float[] b, float[] cOut, int m, int n, int k) {
+        flatMmul(a, m, k, b, n, cOut, 0);
+        for (int i = 0; i < cOut.length; i++) {
+            float x = cOut[i];
+            cOut[i] = x / (1.0f + (float)Math.exp(-x)); // x * sigmoid(x)
+        }
+    }
 }
