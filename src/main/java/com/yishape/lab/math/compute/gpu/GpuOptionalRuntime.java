@@ -14,6 +14,11 @@ public final class GpuOptionalRuntime {
     private static final YishapeLogger log = YishapeLogger.getLogger(GpuOptionalRuntime.class);
     private static final String GPU_CLASS = "com.yishape.lab.gpu.YishapeGpu";
 
+    /** Track whether we've already warned about GPU unavailability (once per JVM). */
+    private static volatile boolean GPU_UNAVAILABLE_WARNED = false;
+    /** Track whether we've warned about isolated worker failure (once per JVM). */
+    private static volatile boolean GPU_ISOLATED_FAIL_WARNED = false;
+
     private static final Class<?> GPU;
     private static final Method M_IS_AVAILABLE;
     private static final Method M_DEVICE_NAME;
@@ -514,7 +519,14 @@ public final class GpuOptionalRuntime {
      * would create a wgpu Device in the JVM and trigger the Storage::remove abort).</p>
      */
     public static byte[] tryExecuteGraphBinary(byte[] data) {
-        if (GPU == null || !isGpuAvailable()) return null;
+        if (GPU == null || !isGpuAvailable()) {
+            if (!GPU_UNAVAILABLE_WARNED) {
+                GPU_UNAVAILABLE_WARNED = true;
+                log.warn("GPU binary execution unavailable (GPU class={}, available={}) — using CPU",
+                    GPU != null ? "loaded" : "not found", isGpuAvailable());
+            }
+            return null;
+        }
         // Priority 1: Try process-isolated worker subprocess (no GPU context created)
         try {
             Method isolatedM = GPU.getMethod("executeGraphBinaryIsolated", byte[].class);
@@ -526,6 +538,13 @@ public final class GpuOptionalRuntime {
             // Do NOT fall back to in-process — that would create a wgpu Device in the
             // JVM and trigger the same Storage::remove non-unwinding abort.
             // Returning null lets callers fall back to CPU/HPC safely.
+            if (!GPU_ISOLATED_FAIL_WARNED) {
+                GPU_ISOLATED_FAIL_WARNED = true;
+                log.warn("GPU isolated worker returned null (daemon may have crashed or GPU unavailable) — using CPU. "
+                    + "Subsequent isolated worker failures suppressed.");
+            } else if (log.isDebugEnabled()) {
+                log.debug("GPU isolated worker returned null — using CPU fallback");
+            }
             return null;
         } catch (NoSuchMethodException e) {
             // executeGraphBinaryIsolated not available (older yishape-math-gpu) — fall through
@@ -548,6 +567,10 @@ public final class GpuOptionalRuntime {
         // callers fall back to CPU/HPC. (Documented platform limitation: GPU graph
         // execution is Windows-only until a non-Windows worker is built.)
         if (!isWindows()) {
+            if (!GPU_UNAVAILABLE_WARNED) {
+                GPU_UNAVAILABLE_WARNED = true;
+                log.warn("GPU binary execution not available on non-Windows platform — using CPU");
+            }
             return null;
         }
         try {

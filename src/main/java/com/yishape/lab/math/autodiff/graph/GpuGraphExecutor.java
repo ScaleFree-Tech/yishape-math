@@ -68,6 +68,11 @@ public final class GpuGraphExecutor {
 
     /** Tracks which unsupported ops have already been reported to stderr, to suppress duplicates. */
     private static final java.util.Set<String> REPORTED_UNSUPPORTED_OPS = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** Track whether we've already warned about GPU being unavailable/disabled (once per JVM). */
+    private static volatile boolean GPU_UNAVAILABLE_WARNED = false;
+    private static volatile boolean GPU_COOLDOWN_WARNED = false;
+    private static volatile boolean GPU_BINARY_FAIL_WARNED = false;
+    private static volatile boolean GPU_JSON_FAIL_WARNED = false;
 
     /**
      * Ops supported in tensor-native GPU execution.
@@ -174,6 +179,7 @@ public final class GpuGraphExecutor {
         NativeGraphResult r = executeBinaryFromTrace(trace.leaves(), data);
         if (r != null) {
             GPU_COOLDOWN.get()[0] = 0;
+            GPU_COOLDOWN_WARNED = false;
         }
         return r;
     }
@@ -267,12 +273,29 @@ public final class GpuGraphExecutor {
         if (log.isDebugEnabled()) {
             log.debug("tryExecutePure called for op={} shape={}", root.opTag(), java.util.Arrays.toString(root.shape()));
         }
-        if (!GpuConfig.allowAttempts()) { return null; }
-        if (!GpuOptionalRuntime.isGpuAvailable()) { return null; }
+        if (!GpuConfig.allowAttempts()) {
+            if (!GPU_UNAVAILABLE_WARNED) {
+                GPU_UNAVAILABLE_WARNED = true;
+                log.warn("GPU graph execution disabled (GpuConfig.allowAttempts=false) — using CPU");
+            }
+            return null;
+        }
+        if (!GpuOptionalRuntime.isGpuAvailable()) {
+            if (!GPU_UNAVAILABLE_WARNED) {
+                GPU_UNAVAILABLE_WARNED = true;
+                log.warn("GPU not available (no GPU device or native library missing) — using CPU");
+            }
+            return null;
+        }
 
         // GPU cooldown: skip after repeated consecutive failures (per-thread)
         int[] cd = GPU_COOLDOWN.get();
         if (cd[1] > 0) {
+            if (!GPU_COOLDOWN_WARNED) {
+                GPU_COOLDOWN_WARNED = true;
+                log.warn("GPU in cooldown after {} consecutive failures — using CPU for {} steps",
+                    cd[0], COOLDOWN_STEPS);
+            }
             cd[1]--;
             return null;
         }
@@ -413,6 +436,7 @@ public final class GpuGraphExecutor {
         }
         if (binaryResult != null) {
             GPU_COOLDOWN.get()[0] = 0; // reset on success
+            GPU_COOLDOWN_WARNED = false;
             // Build cache skeleton AFTER successful execution. The pure path does NOT
             // detach, so the graph structure is intact for serialization regardless.
             if (cacheEntry.cachedGraph == null) {
@@ -432,7 +456,13 @@ public final class GpuGraphExecutor {
                 + "' — likely unsupported op, protocol mismatch, or Rust bug. "
                 + "Run without -Dyishape.strictNative to fall back to JSON.");
         }
-        log.debug("GPU binary path returned null for op={}, trying JSON fallback", root.opTag());
+        if (!GPU_BINARY_FAIL_WARNED) {
+            GPU_BINARY_FAIL_WARNED = true;
+            log.warn("GPU binary path failed for op='{}' ({} nodes, {} leaves) — falling back to JSON/CPU. "
+                + "Subsequent binary failures suppressed.", root.opTag(), order.size(), leaves.size());
+        } else if (log.isDebugEnabled()) {
+            log.debug("GPU binary path returned null for op={}, trying JSON fallback", root.opTag());
+        }
 
         // NOTE: The isolated worker guard that blocked JSON fallback has been REMOVED.
         // Previously, when an isolated worker existed and binary path failed, the guard
@@ -459,7 +489,12 @@ public final class GpuGraphExecutor {
             log.debug("GPU toJson returned {} chars", json != null ? json.length() : 0);
         }
         if (json == null) {
-            log.debug("GPU tensor graph fallback: JSON export failed");
+            if (!GPU_JSON_FAIL_WARNED) {
+                GPU_JSON_FAIL_WARNED = true;
+                log.warn("GPU tensor graph fallback: JSON export failed ({} nodes) — using CPU", order.size());
+            } else if (log.isDebugEnabled()) {
+                log.debug("GPU tensor graph fallback: JSON export failed");
+            }
             return null;
         }
         if (order.size() > BINARY_THRESHOLD) {
@@ -469,7 +504,11 @@ public final class GpuGraphExecutor {
 
         String resultJson = GpuOptionalRuntime.tryExecuteGraph(json);
         if (resultJson == null) {
-            if (isVerbose() && log.isDebugEnabled()) {
+            if (!GPU_JSON_FAIL_WARNED) {
+                GPU_JSON_FAIL_WARNED = true;
+                log.warn("GPU JSON execution returned null ({} nodes, {} leaves) — using CPU. "
+                    + "Subsequent JSON failures suppressed.", order.size(), leaves.size());
+            } else if (isVerbose() && log.isDebugEnabled()) {
                 log.debug("GPU Rust execution returned null, nodes={} leaves={}", order.size(), leaves.size());
             }
             trackGpuFailure();
@@ -485,6 +524,7 @@ public final class GpuGraphExecutor {
             NativeGraphResult r = parseTensorGradientsFromJson(leaves, resultJson);
             if (r != null) {
                 GPU_COOLDOWN.get()[0] = 0; // reset cooldown on success
+                GPU_COOLDOWN_WARNED = false;
             }
             return r;
         } catch (Exception e) {
@@ -598,6 +638,7 @@ public final class GpuGraphExecutor {
     public static void resetCooldown() {
         GPU_COOLDOWN.get()[0] = 0;
         GPU_COOLDOWN.get()[1] = 0;
+        GPU_COOLDOWN_WARNED = false;
     }
 
     // ── Binary execution with skeleton cache (same pattern as HpcGraphExecutor) ──
