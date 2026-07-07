@@ -254,6 +254,58 @@ public final class ScalarParamEncoding {
     }
 
     /**
+     * Encoding for convTranspose2d (transposed convolution).
+     *
+     * <pre>
+     * scalarParam  (64 bits):
+     *   [unused:24] [kH:16] [kW:8] [stride:8]
+     *
+     * scalarParam2 (64 bits):
+     *   [unused:32] [pad:16] [outCh:16]
+     * </pre>
+     *
+     * <p>Note: GPU/HPC backends decode kH/kW as 8-bit fields
+     * ({@code (bits>>16)&0xFF}, {@code (bits>>8)&0xFF}), but the Java-side
+     * encoding uses 16-bit kH (bits 31-16) as {@code (kH<<16)} for
+     * forward-compatibility. With the 8-bit mask on the Rust side, values
+     * 0–255 are correctly decoded; larger kernels (≥256) would overflow and
+     * require a protocol version bump.</p>
+     */
+    public static final class ConvTranspose2d {
+        private ConvTranspose2d() {}
+
+        // scalarParam layout — matching GPU/HPC: (kH<<16)|(kW<<8)|stride
+        public static final int KH_SHIFT   = 16;
+        public static final int KW_SHIFT   = 8;
+        public static final int STRIDE_SHIFT = 0;
+        public static final long KH_MASK   = 0xFFFFL;
+        public static final long KW_MASK   = 0xFFL;
+        public static final long STRIDE_MASK = 0xFFL;
+
+        // scalarParam2 layout — matching GPU/HPC: (pad<<16)|outCh
+        public static final int PAD_SHIFT  = 16;
+        public static final int OUTC_SHIFT = 0;
+        public static final long PAD_MASK  = 0xFFFFL;
+        public static final long OUTC_MASK = 0xFFFFL;
+
+        public static double packScalarParam(int kH, int kW, int stride) {
+            return Double.longBitsToDouble(
+                ((long) kH << KH_SHIFT) | ((long) kW << KW_SHIFT) | ((long) stride));
+        }
+
+        public static double packScalarParam2(int pad, int outCh) {
+            return Double.longBitsToDouble(
+                ((long) pad << PAD_SHIFT) | ((long) outCh & OUTC_MASK));
+        }
+
+        public static int unpackKH(long bits)       { return (int) ((bits >>> KH_SHIFT) & KH_MASK); }
+        public static int unpackKW(long bits)       { return (int) ((bits >>> KW_SHIFT) & KW_MASK); }
+        public static int unpackStride(long bits)   { return (int) (bits & STRIDE_MASK); }
+        public static int unpackPad(long bits2)     { return (int) ((bits2 >>> PAD_SHIFT) & PAD_MASK); }
+        public static int unpackOutCh(long bits2)   { return (int) (bits2 & OUTC_MASK); }
+    }
+
+    /**
      * Encoding for reduce ops (sum/mean with dim argument).
      *
      * <pre>
