@@ -27,16 +27,21 @@ public final class GpuGraphExecutor {
     public static final int BINARY_THRESHOLD = 500;
 
     /**
-     * Default minimum total element count for GPU execution. Graphs with fewer total
-     * elements skip GPU to avoid kernel launch overhead dominating compute time.
+     * Default minimum total leaf-element count for GPU execution. Graphs whose sum
+     * of leaf-tensor sizes falls below this skip GPU to avoid kernel-launch and
+     * serialization overhead dominating compute time.
      *
      * <p>The <strong>live</strong> threshold is read dynamically from the
      * {@code yishape.gpu.minElements} system property on each call via
      * {@link #minElements()}, so it can be changed at runtime (e.g. by tests via
      * {@code System.setProperty}) regardless of when this class is first loaded.
-     * This constant is retained as the documented default value.
+     *
+     * <p>Prior to 2026-07-08 this was 1_000 and counted all intermediate tensors,
+     * not just leaves. That let through graphs with many tiny ops (e.g. 640-node
+     * LSTM unrolling) whose total element sum was inflated by intermediates while
+     * the actual GPU data transfer was negligible.</p>
      */
-    public static final int MIN_ELEMENTS = 1000;
+    public static final int MIN_ELEMENTS = 10_000;
 
     /**
      * Live GPU min-elements threshold, read from {@code yishape.gpu.minElements}
@@ -310,17 +315,42 @@ public final class GpuGraphExecutor {
         // before GPU serialization, so native execution reads the latest weights.
         com.yishape.lab.math.autodiff.impl.FloatDiffTensor.syncFloatLeaves(order);
 
-        // Smart threshold: skip GPU for tiny graphs where kernel launch overhead
-        // would dominate compute time. Controlled by -Dyishape.gpu.minElements.
+        // Smart threshold: skip GPU for graphs where kernel launch overhead would
+        // dominate compute time. Two gates controlled by system properties:
+        //
+        //   yishape.gpu.minElements  (default 10_000) — leaf elements threshold.
+        //     Graphs whose total leaf-tensor elements fall below this skip GPU.
+        //     Leaf elements measure the actual data uploaded to GPU; intermediate
+        //     nodes can massively inflate the old all-node sum (a 640-node LSTM
+        //     graph with 32-dim tensors reported 64K "elements" from intermediates
+        //     but only ~10K of real data — GPU kernel-launch overhead dominated).
+        //
+        //   yishape.gpu.minAvgNodeElems (default 500) — average elements per node.
+        //     Graphs where (totalElements / nodeCount) < threshold skip GPU.
+        //     Protects against many-tiny-op graphs (RNN unrolling, small-dim
+        //     transformers) where per-kernel-launch overhead exceeds compute.
+        //
+        // Both gates must pass for GPU execution to proceed.
         long totalElements = 0;
+        long leafElements = 0;
         for (RereDiffTensor v : order) {
             totalElements += v.totalSize();
+            if (v.isLeaf()) leafElements += v.totalSize();
         }
+        int nodeCount = order.size();
         int minElements = minElements();
-        if (totalElements < minElements) {
+        if (leafElements < minElements) {
             if (log.isDebugEnabled()) {
-                log.debug("GPU skipped: graph has {} total elements (<{} threshold)",
-                    totalElements, minElements);
+                log.debug("GPU skipped: graph has {} leaf elements (<{} threshold for {} nodes)",
+                    leafElements, minElements, nodeCount);
+            }
+            return null;
+        }
+        int minAvg = Integer.getInteger("yishape.gpu.minAvgNodeElems", 500);
+        if (nodeCount > 0 && totalElements / nodeCount < minAvg) {
+            if (log.isDebugEnabled()) {
+                log.debug("GPU skipped: avg {} elements/node (<{} threshold for {} nodes, {} total)",
+                    totalElements / nodeCount, minAvg, nodeCount, totalElements);
             }
             return null;
         }

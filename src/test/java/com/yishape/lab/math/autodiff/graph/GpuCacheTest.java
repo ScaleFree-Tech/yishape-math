@@ -21,7 +21,8 @@ import com.yishape.lab.math.compute.gpu.GpuOptionalRuntime;
  *   <li>Structure hash change invalidates cache</li>
  * </ul>
  *
- * <p>Tensors are sized ≥MIN_ELEMENTS=1000 to avoid GPU skip threshold.</p>
+ * <p>GPU min-elements threshold is disabled ({@code yishape.gpu.minElements=0})
+ * so the cache path is exercised even on small test tensors.</p>
  */
 public class GpuCacheTest {
 
@@ -31,6 +32,9 @@ public class GpuCacheTest {
     static void checkGpu() {
         gpuPresent = GpuOptionalRuntime.isGpuAvailable();
         GpuGraphExecutor.resetCooldown();
+        // Disable min-elements threshold — this test verifies cache behavior on
+        // small tensors, not GPU sizing heuristics.
+        System.setProperty("yishape.gpu.minElements", "0");
         if (gpuPresent) {
             System.out.println("[GpuCacheTest] GPU present — running cache tests");
         } else {

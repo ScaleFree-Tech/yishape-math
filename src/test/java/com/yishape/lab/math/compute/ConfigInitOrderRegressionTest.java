@@ -46,8 +46,8 @@ public class ConfigInitOrderRegressionTest {
         // Class is already loaded (this test references it). A baked field would
         // be frozen at its default (1000); the dynamic getter must reflect the
         // property set HERE, after load.
-        assertEquals(1000, GpuGraphExecutor.minElements(),
-            "default minElements should be 1000");
+        assertEquals(10_000, GpuGraphExecutor.minElements(),
+            "default minElements should be 10_000");
 
         System.setProperty("yishape.gpu.minElements", "0");
         assertEquals(0, GpuGraphExecutor.minElements(),
