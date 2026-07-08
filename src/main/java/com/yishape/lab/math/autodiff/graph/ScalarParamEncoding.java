@@ -306,6 +306,103 @@ public final class ScalarParamEncoding {
     }
 
     /**
+     * Encoding for lstmStep (single and batched LSTM timestep).
+     *
+     * <pre>
+     * scalarParam (64 bits):
+     *   hiddenSize stored as raw f64 value (compatible with GPU {@code scalar as usize})
+     *
+     * scalarParam2 (64 bits) — two modes:
+     *   Single-step: inputSize stored as raw f64 value (backward compatible)
+     *   Batched:     [reserved:32] [seqLen:16] [inputSize:16]  bit-packed
+     *
+     * Discrimination: if scalarParam2 > 65535 it's a batched encoding
+     * (seqLen occupies upper bits); otherwise it's raw inputSize.
+     * </pre>
+     */
+    public static final class LSTMStep {
+        private LSTMStep() {}
+
+        // Single-step encoding (Phase 1, backward compatible)
+
+        public static double packScalarParam(int hiddenSize) {
+            return (double) hiddenSize;
+        }
+
+        public static double packScalarParam2(int inputSize) {
+            return (double) inputSize;
+        }
+
+        // Batch encoding (Phase 2)
+
+        public static final int BATCH_INPUT_SHIFT = 0;
+        public static final int BATCH_SEQLEN_SHIFT = 16;
+        public static final long BATCH_INPUT_MASK = 0xFFFFL;
+        public static final long BATCH_SEQLEN_MASK = 0xFFFFL;
+
+        /** Pack scalarParam2 for batched mode: (seqLen&lt;&lt;16) | inputSize. */
+        public static double packBatchScalarParam2(int seqLen, int inputSize) {
+            return Double.longBitsToDouble(
+                ((long) seqLen << BATCH_SEQLEN_SHIFT) | ((long) inputSize & BATCH_INPUT_MASK));
+        }
+
+        /** True if scalarParam2 uses the batched bit-packed encoding. */
+        public static boolean isBatchMode(double scalarParam2) {
+            long bits = Double.doubleToRawLongBits(scalarParam2);
+            return (bits >> BATCH_SEQLEN_SHIFT) > 0;
+        }
+
+        public static int unpackSeqLen(long bits2) {
+            return (int) ((bits2 >>> BATCH_SEQLEN_SHIFT) & BATCH_SEQLEN_MASK);
+        }
+
+        public static int unpackBatchInputSize(long bits2) {
+            return (int) ((bits2 >>> BATCH_INPUT_SHIFT) & BATCH_INPUT_MASK);
+        }
+
+        // Unpack helpers for both modes
+
+        public static int unpackHiddenSize(long bits) {
+            return (int) Double.longBitsToDouble(bits);
+        }
+
+        /** Unpack inputSize from scalarParam2 (handles both raw and bit-packed modes). */
+        public static int unpackInputSize(long bits2) {
+            return isBatchMode(Double.longBitsToDouble(bits2))
+                ? unpackBatchInputSize(bits2)
+                : (int) Double.longBitsToDouble(bits2);
+        }
+    }
+
+    /**
+     * Encoding for gruStep (single and batched GRU timestep).
+     * Same encoding as LSTMStep — hiddenSize raw f64, inputSize raw (or bit-packed for batch).
+     */
+    public static final class GRUStep {
+        private GRUStep() {}
+
+        public static double packScalarParam(int hiddenSize) {
+            return (double) hiddenSize;
+        }
+
+        public static double packScalarParam2(int inputSize) {
+            return (double) inputSize;
+        }
+
+        public static final int BATCH_INPUT_SHIFT = 0;
+        public static final int BATCH_SEQLEN_SHIFT = 16;
+        public static final long BATCH_INPUT_MASK = 0xFFFFL;
+
+        public static double packBatchScalarParam2(int seqLen, int inputSize) {
+            return Double.longBitsToDouble(
+                ((long) seqLen << BATCH_SEQLEN_SHIFT) | ((long) inputSize & BATCH_INPUT_MASK));
+        }
+
+        public static int unpackHiddenSize(long bits) { return (int) Double.longBitsToDouble(bits); }
+        public static int unpackInputSize(long bits2) { return (int) Double.longBitsToDouble(bits2); }
+    }
+
+    /**
      * Encoding for reduce ops (sum/mean with dim argument).
      *
      * <pre>

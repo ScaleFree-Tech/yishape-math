@@ -366,6 +366,35 @@ public final class GraphOpSchema {
     }
 
     // ========================================================================
+    // 7b. GRU Timestep (Gated Recurrent Unit)
+    // ========================================================================
+
+    public static final class GRUStep {
+        public static final String TAG = "gruStep";
+
+        // Without bias (len=4)
+        public static final int X = 0;      // [inputSize]
+        public static final int H_PREV = 1; // [hiddenSize]
+        public static final int WI = 2;     // [3H * inputSize] (r, z, n gates concatenated)
+        public static final int WH = 3;     // [3H * hiddenSize]
+
+        // With bias (len=6)
+        public static final int BIAS_I = 4; // [3H]
+        public static final int BIAS_H = 5; // [3H]
+
+        public static final int LEN_NO_BIAS = 4;
+        public static final int LEN_WITH_BIAS = 6;
+
+        // Backward
+        public static final int GRAD_DX = 0;
+        public static final int GRAD_DHPREV = 1;
+        public static final int GRAD_DWI = 2;
+        public static final int GRAD_DWH = 3;
+        public static final int GRAD_DBIASI = 4; // conditional
+        public static final int GRAD_DBIASH = 5; // conditional
+    }
+
+    // ========================================================================
     // 8. Embedding Lookup
     // ========================================================================
 
@@ -547,6 +576,7 @@ public final class GraphOpSchema {
             case "trapezoidalScan" -> "Trapezoidal Scan (Mamba SSM)";
             case "embedding" -> "Embedding Lookup";
             case "lstmStep" -> "LSTM Timestep";
+            case "gruStep" -> "GRU Timestep";
             case "softmax" -> "Softmax";
             case "logSoftmax" -> "Log Softmax";
             case "logSumExp" -> "Log-Sum-Exp";
@@ -797,6 +827,7 @@ public static final class FusedTagRegistry {
             "gather",
             "gelu",
             "gridSample",
+            "gruStep",
             "groupNorm",
             "hardtanh",
             "instanceNorm",
@@ -901,6 +932,7 @@ public static final class FusedTagRegistry {
             "gather",
             "gelu",
             "gridSample",
+            "gruStep",
             "groupNorm",
             "hardtanh",
             "instanceNorm",
