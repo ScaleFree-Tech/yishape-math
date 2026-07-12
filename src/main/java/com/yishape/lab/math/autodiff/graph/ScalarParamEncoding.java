@@ -335,30 +335,34 @@ public final class ScalarParamEncoding {
 
         // Batch encoding (Phase 2)
 
+        // Batch encoding: 48-bit packed in f64 mantissa (52 bits available)
+        //  [63:48 reserved] [47:32 totalSeqLen] [31:16 sampleSeqLen] [15:0 inputSize]
+        // totalSeqLen = B * seqLen (all timesteps), sampleSeqLen = per-sample boundary
+        // When sampleSeqLen==0 → no boundaries (single sample, or boundary = totalSeqLen)
         public static final int BATCH_INPUT_SHIFT = 0;
-        public static final int BATCH_SEQLEN_SHIFT = 16;
+        public static final int BATCH_SAMPLELEN_SHIFT = 16;
+        public static final int BATCH_TOTALLEN_SHIFT = 32;
         public static final long BATCH_INPUT_MASK = 0xFFFFL;
-        public static final long BATCH_SEQLEN_MASK = 0xFFFFL;
+        public static final long BATCH_SAMPLELEN_MASK = 0xFFFFL;
+        public static final long BATCH_TOTALLEN_MASK = 0xFFFFL;
 
-        /** Pack scalarParam2 for batched mode: (seqLen&lt;&lt;16) | inputSize. */
-        public static double packBatchScalarParam2(int seqLen, int inputSize) {
+        /** Pack scalarParam2 for batched mode: (totalLen&lt;&lt;32) | (sampleLen&lt;&lt;16) | inputSize. */
+        public static double packBatchScalarParam2(int totalLen, int sampleLen, int inputSize) {
             return Double.longBitsToDouble(
-                ((long) seqLen << BATCH_SEQLEN_SHIFT) | ((long) inputSize & BATCH_INPUT_MASK));
+                ((long) totalLen << BATCH_TOTALLEN_SHIFT)
+                | ((long) sampleLen << BATCH_SAMPLELEN_SHIFT)
+                | ((long) inputSize & BATCH_INPUT_MASK));
         }
 
         /** True if scalarParam2 uses the batched bit-packed encoding. */
         public static boolean isBatchMode(double scalarParam2) {
             long bits = Double.doubleToRawLongBits(scalarParam2);
-            return (bits >> BATCH_SEQLEN_SHIFT) > 0;
+            return (bits >> 16) > 0; // any bits above inputSize → batch encoding
         }
 
-        public static int unpackSeqLen(long bits2) {
-            return (int) ((bits2 >>> BATCH_SEQLEN_SHIFT) & BATCH_SEQLEN_MASK);
-        }
-
-        public static int unpackBatchInputSize(long bits2) {
-            return (int) ((bits2 >>> BATCH_INPUT_SHIFT) & BATCH_INPUT_MASK);
-        }
+        public static int unpackTotalLen(long bits)   { return (int)((bits >>> BATCH_TOTALLEN_SHIFT) & BATCH_TOTALLEN_MASK); }
+        public static int unpackSampleLen(long bits)  { return (int)((bits >>> BATCH_SAMPLELEN_SHIFT) & BATCH_SAMPLELEN_MASK); }
+        public static int unpackBatchInputSize(long bits) { return (int)(bits & BATCH_INPUT_MASK); }
 
         // Unpack helpers for both modes
 
@@ -390,12 +394,15 @@ public final class ScalarParamEncoding {
         }
 
         public static final int BATCH_INPUT_SHIFT = 0;
-        public static final int BATCH_SEQLEN_SHIFT = 16;
+        public static final int BATCH_SAMPLELEN_SHIFT = 16;
+        public static final int BATCH_TOTALLEN_SHIFT = 32;
         public static final long BATCH_INPUT_MASK = 0xFFFFL;
 
-        public static double packBatchScalarParam2(int seqLen, int inputSize) {
+        public static double packBatchScalarParam2(int totalLen, int sampleLen, int inputSize) {
             return Double.longBitsToDouble(
-                ((long) seqLen << BATCH_SEQLEN_SHIFT) | ((long) inputSize & BATCH_INPUT_MASK));
+                ((long) totalLen << BATCH_TOTALLEN_SHIFT)
+                | ((long) sampleLen << BATCH_SAMPLELEN_SHIFT)
+                | ((long) inputSize & BATCH_INPUT_MASK));
         }
 
         public static int unpackHiddenSize(long bits) { return (int) Double.longBitsToDouble(bits); }

@@ -56,7 +56,12 @@ public class RegWrapper {
      * 从 JSON 文件加载回归模型。
      */
     public static IRegression loadRegression(String modelPath) {
+        // Try YSD format first
         ISerializableModel model = ISerializableModel.load(modelPath);
+        if (model == null) {
+            // Fall back to legacy JSON format
+            model = ISerializableModel.loadLegacyJson(modelPath);
+        }
         if (model instanceof IRegression reg) {
             return reg;
         }

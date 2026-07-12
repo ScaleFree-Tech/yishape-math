@@ -296,12 +296,24 @@ public class ClfWrapper {
      */
     public IClassifier loadClassifier(String modelPath) {
         try {
+            // Try YSD format first
             ISerializableModel model = ISerializableModel.load(modelPath);
-            return (IClassifier) model;
+            if (model != null) {
+                return (IClassifier) model;
+            }
         } catch (Exception e) {
-            log.error("Failed to load classifier from: {}", modelPath, e);
-            throw new IllegalStateException("Failed to load classifier from: " + modelPath, e);
+            log.debug("YSD load failed, trying legacy JSON: {}", modelPath);
         }
+        // Fall back to legacy JSON format (with @type envelope)
+        try {
+            ISerializableModel model = ISerializableModel.loadLegacyJson(modelPath);
+            if (model != null) {
+                return (IClassifier) model;
+            }
+        } catch (Exception e) {
+            log.error("Legacy JSON load also failed for: {}", modelPath, e);
+        }
+        throw new IllegalStateException("Failed to load classifier from: " + modelPath);
     }
     
     /**

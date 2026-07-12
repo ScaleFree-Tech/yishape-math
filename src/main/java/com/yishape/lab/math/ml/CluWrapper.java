@@ -158,7 +158,12 @@ public class CluWrapper {
      */
     public static IClustering loadClustering(String modelPath) {
         try {
+            // Try YSD format first
             ISerializableModel model = ISerializableModel.load(modelPath);
+            if (model == null) {
+                // Fall back to legacy JSON format
+                model = ISerializableModel.loadLegacyJson(modelPath);
+            }
             return (IClustering) model;
         } catch (Exception e) {
             log.error("Failed to load clustering model from: {}", modelPath, e);
