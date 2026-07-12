@@ -230,11 +230,13 @@ public final class JsonUtil {
                 pos++; // skip ','
             }
 
-            // Coerce to typed array if homogeneous
+            // Coerce to typed array if homogeneous (verify ALL elements first
+            // to avoid ArrayStoreException on mixed-type arrays like
+            // ["ByteLevel", {"type":"Sequence"}, true]).
             if (list.isEmpty()) return new double[0];
             Object first = list.get(0);
             if (first instanceof List<?>) {
-                // double[][]
+                for (Object o : list) { if (!(o instanceof List<?>)) return list; }
                 double[][] mat = new double[list.size()][];
                 for (int i = 0; i < list.size(); i++) {
                     @SuppressWarnings("unchecked")
@@ -244,12 +246,15 @@ public final class JsonUtil {
                 return mat;
             }
             if (first instanceof String) {
+                for (Object o : list) { if (!(o instanceof String)) return list; }
                 return list.toArray(new String[0]);
             }
             if (first instanceof Number) {
+                for (Object o : list) { if (!(o instanceof Number)) return list; }
                 return doublesFromList(list);
             }
-            // fallback: return list as-is
+            // Map and Boolean arrays: keep as List (caller can cast)
+            // fallback: return list as-is (mixed types or unsupported element type)
             return list;
         }
 

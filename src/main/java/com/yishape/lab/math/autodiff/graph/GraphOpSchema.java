@@ -189,6 +189,27 @@ public final class GraphOpSchema {
 
     // ========================================================================
     // 2. Fully Connected (Linear)
+    //
+    // ## WEIGHT FORMAT CONTRACT — READ BEFORE MODIFYING ##
+    //
+    // WEIGHT is stored as [outFeatures × inFeatures] ROW-MAJOR.
+    // This is the TRAINING format (Java Linear layer), NOT the ONNX format.
+    //
+    // GPU:   weight [outF, inF] row-major → linear shader needs TRANSP_B (2)
+    //        so B is read as logical [inF, outF] for GEMM C = A @ B^T.
+    // HPC:   faer column-major — row-major [outF, inF] is equivalent to
+    //        col-major [inF, outF] (same flat memory). Uses from_column_major_slice.
+    //
+    // The ONNX MatMul op uses "matmul" tag with standard [inF, outF] format.
+    // DO NOT confuse "linear" (training) with "matmul" (ONNX).
+    //
+    // ⛔ Square weights ([768,768]) silently hide transp bugs.
+    //    Only rectangular weights ([768,3072]) expose mismatches.
+    // ⛔ When changing WEIGHT format, update ALL 4 locations:
+    //    1. This file (Java)
+    //    2. yishape_math_rust/src/op_schema.rs
+    //    3. yishape_math_gpu/src/ops/op_schema.rs
+    //    4. CUSTOM_OP_CONTRACT.md §Linear
     // ========================================================================
 
     public static final class Linear {
@@ -196,7 +217,11 @@ public final class GraphOpSchema {
 
         /** Input x, shape [batch * inFeatures] */
         public static final int X = 0;
-        /** Weight matrix, shape [outFeatures * inFeatures] (row-major) */
+        /**
+         * Weight matrix, shape [outFeatures × inFeatures] ROW-MAJOR.
+         * ⛔ TRAINING FORMAT — NOT the ONNX [inF, outF] format.
+         * See class-level javadoc for cross-backend contract details.
+         */
         public static final int WEIGHT = 1;
         /** Bias vector, shape [outFeatures] (only when hasBias, index=2) */
         public static final int BIAS = 2;

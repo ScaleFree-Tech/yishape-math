@@ -354,8 +354,13 @@ public final class ScalarParamEncoding {
                 | ((long) inputSize & BATCH_INPUT_MASK));
         }
 
-        /** True if scalarParam2 uses the batched bit-packed encoding. */
+        /**
+         * True if scalarParam2 uses the batched bit-packed encoding.
+         * ⛔ NaN guard: NaN bit pattern has all exponent bits set,
+         *    causing false-positive batch detection. Default NaN = single-step.
+         */
         public static boolean isBatchMode(double scalarParam2) {
+            if (Double.isNaN(scalarParam2)) return false;
             long bits = Double.doubleToRawLongBits(scalarParam2);
             return (bits >> 16) > 0; // any bits above inputSize → batch encoding
         }
