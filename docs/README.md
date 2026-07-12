@@ -45,6 +45,7 @@ This directory contains conceptual notes, API summaries, and runnable examples u
 | [Signal-Processing.md](Signal-Processing.md) | 信号处理 / Signal processing |
 | [Audio-Operations.md](Audio-Operations.md) | 音频分析 / Audio analysis |
 | [HPC-Performance.md](HPC-Performance.md) | HPC / SIMD / SISD 性能对比与后端选择指南 / HPC/SIMD/SISD performance comparison and backend selection guide |
+| [YSD-Model-Serialization.md](YSD-Model-Serialization.md) | YSD 模型序列化协议规范与使用指南 / YSD model serialization protocol specification and usage guide |
 | [examples/](examples/) | 各主题示例代码片段（矩阵示例文首含广播与相关 API 速查）/ Topic example snippets (matrix examples start with broadcasting quick reference) |
 
 ## 使用示例代码时的注意 / Notes on example code

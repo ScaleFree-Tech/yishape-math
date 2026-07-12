@@ -582,7 +582,9 @@ The main logistic regression implementation class that implements the following 
 - `IClassifier`: 分类模型接口(字符串标签、批量与概率预测)/ Classification API with string labels and batch/probability prediction
 - `IGradientFunction`: 梯度计算接口 / Gradient calculation interface
 - `IObjectiveFunction`: 目标函数接口 / Objective function interface
-- `ISerializableModel`: 可序列化模型标记 / Serializable model marker
+- `ISerializableModel`: 可序列化模型标记 / Serializable model marker。
+
+  > **模型持久化请参阅**：[YSD-Model-Serialization.md](YSD-Model-Serialization.md) — YSD 序列化协议规范，包含保存/加载/兼容性设计的完整指南。
 
 ### 正则化参数与 API(`RereLogisticRegression`)/ Regularization (logistic)
 

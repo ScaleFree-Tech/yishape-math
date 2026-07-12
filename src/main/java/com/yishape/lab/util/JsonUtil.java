@@ -291,9 +291,14 @@ public final class JsonUtil {
                 return Double.parseDouble(numStr);
             }
             try {
-                return Integer.parseInt(numStr);
+                long v = Long.parseLong(numStr);
+                // Backward compatible: values fitting in int stay as Integer
+                if (v >= Integer.MIN_VALUE && v <= Integer.MAX_VALUE) {
+                    return (int) v;
+                }
+                return v; // Large integers stay as Long (preserves precision)
             } catch (NumberFormatException e) {
-                return Double.parseDouble(numStr);
+                return Double.parseDouble(numStr); // Beyond Long range — fallback to double
             }
         }
 

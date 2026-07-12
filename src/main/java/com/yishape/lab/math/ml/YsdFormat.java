@@ -33,7 +33,9 @@ import java.util.zip.ZipOutputStream;
  * <h3>Compatibility</h3>
  * {@link #loadParams(YsdArchive, Map, Map)} matches by parameter <b>name</b>:
  * <ul>
- *   <li>Name matches → data is copied (size mismatch → warning, skipped)</li>
+ *   <li>Name matches + same size → copy in-place</li>
+ *   <li>Name matches + different size → replace with newly-allocated array
+ *       (handles lazy-init placeholders with length-0 arrays)</li>
  *   <li>In file, not in target → skipped</li>
  *   <li>In target, not in file → keeps default value</li>
  * </ul>
@@ -94,7 +96,12 @@ public final class YsdFormat {
             // 4. Write parameter blobs
             for (var entry : archive.params().entrySet()) {
                 double[] data = entry.getValue();
-                ByteBuffer bb = ByteBuffer.allocate(data.length * 8)
+                long byteSize = (long) data.length * 8;
+                if (byteSize > Integer.MAX_VALUE) {
+                    throw new IOException("Parameter '" + entry.getKey()
+                            + "' too large: " + data.length + " doubles (" + byteSize + " bytes)");
+                }
+                ByteBuffer bb = ByteBuffer.allocate((int) byteSize)
                         .order(ByteOrder.LITTLE_ENDIAN);
                 bb.asDoubleBuffer().put(data);
                 zos.putNextEntry(new ZipEntry(PARAM_PREFIX + entry.getKey()));
@@ -156,14 +163,19 @@ public final class YsdFormat {
      *
      * <p>This is the core compatibility mechanism:
      * <ul>
-     *   <li>Matching names → copy data (size mismatch → warning + skip)</li>
+     *   <li>Matching names + same size → copy data in-place</li>
+     *   <li>Matching names + different size → replace target array entry with a
+     *       newly-allocated copy (handles lazy-init placeholders with length 0)</li>
      *   <li>Archive-only names → skipped (old parameter removed from model)</li>
      *   <li>Target-only names → keep default (new parameter added to model)</li>
      * </ul>
      *
-     * @param archive    the loaded YSD archive
-     * @param targetParams target model's named parameters (name → data array, mutated in-place)
-     * @param targetShapes target model's named shapes (name → int[], mutated in-place)
+     * <p>The {@code targetParams} map is mutated: mismatched-size entries are
+     * replaced with new arrays. Shape entries are also updated.</p>
+     *
+     * @param archive      the loaded YSD archive
+     * @param targetParams target model's named parameters (name → data array, mutated)
+     * @param targetShapes target model's named shapes (name → int[], mutated)
      * @return number of parameters successfully loaded
      */
     public static int loadParams(YsdArchive archive,
@@ -177,6 +189,13 @@ public final class YsdFormat {
             String name = targetEntry.getKey();
             double[] dst = targetEntry.getValue();
 
+            // Defensive: skip entries with null data (shouldn't happen, but guard)
+            if (dst == null) {
+                YishapeLogger.getLogger(YsdFormat.class)
+                        .warn("YSD load: parameter '{}' has null target data — skipped", name);
+                continue;
+            }
+
             double[] src = srcParams.get(name);
             if (src == null) {
                 // New parameter in model, not in archive — keep default value
@@ -186,10 +205,17 @@ public final class YsdFormat {
             if (src.length == dst.length) {
                 System.arraycopy(src, 0, dst, 0, dst.length);
                 loaded++;
+            } else if (src.length > 0) {
+                // Size mismatch: allocate new array and replace in map
+                // (handles lazy-init placeholders with length-0 arrays)
+                double[] newData = new double[src.length];
+                System.arraycopy(src, 0, newData, 0, src.length);
+                targetEntry.setValue(newData);
+                loaded++;
             } else {
+                // Zero-length source: skip silently (shouldn't happen in practice)
                 YishapeLogger.getLogger(YsdFormat.class)
-                        .warn("YSD load: parameter '{}' size mismatch (archive={}, model={}) — skipped",
-                                name, src.length, dst.length);
+                        .warn("YSD load: parameter '{}' has empty source data — skipped", name);
             }
 
             // Update shape if available
@@ -273,11 +299,16 @@ public final class YsdFormat {
         if (paramsList instanceof java.util.List<?> list) {
             for (Object item : list) {
                 if (item instanceof Map<?, ?> m) {
+                    @SuppressWarnings("unchecked")
                     Map<String, Object> desc = (Map<String, Object>) m;
                     String name = (String) desc.get("name");
                     Object shapeObj = desc.get("shape");
                     if (name != null) {
-                        if (shapeObj instanceof int[] shape) {
+                        if (shapeObj instanceof int[] iShape) {
+                            archive.shapes().put(name, iShape);
+                        } else if (shapeObj instanceof double[] dShape) {
+                            int[] shape = new int[dShape.length];
+                            for (int i = 0; i < dShape.length; i++) shape[i] = (int) dShape[i];
                             archive.shapes().put(name, shape);
                         } else if (shapeObj instanceof java.util.List<?> sl) {
                             int[] shape = new int[sl.size()];
