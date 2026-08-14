@@ -52,6 +52,8 @@ public final class JsonUtil {
             writeStringArray(sb, arr);
         } else if (value instanceof double[][] mat) {
             writeDoubleMatrix(sb, mat);
+        } else if (value instanceof double[][][] mat) {
+            writeDoubleMatrix3D(sb, mat);
         } else if (value instanceof Map<?, ?> m) {
             @SuppressWarnings("unchecked")
             Map<String, Object> sm = (Map<String, Object>) m;
@@ -118,6 +120,15 @@ public final class JsonUtil {
             writeDoubleArray(sb, mat[i]);
         }
         sb.append("\n]");
+    }
+
+    private static void writeDoubleMatrix3D(StringBuilder sb, double[][][] mat) {
+        sb.append('[');
+        for (int i = 0; i < mat.length; i++) {
+            if (i > 0) sb.append(", ");
+            writeDoubleMatrix(sb, mat[i]);
+        }
+        sb.append(']');
     }
 
     private static void writeList(StringBuilder sb, List<?> list, int indent) {
@@ -235,6 +246,27 @@ public final class JsonUtil {
             // ["ByteLevel", {"type":"Sequence"}, true]).
             if (list.isEmpty()) return new double[0];
             Object first = list.get(0);
+            // 数值矩阵：内层数组已在递归 parseArray 中被归一化为 double[]/double[][]（而非 List），
+            // 因此下面的 List<?> 分支实际不会命中；这里按 first 的维度还原为 double[][] / double[][][]，
+            // 否则会以 List 返回，导致调用方 (double[][]) / (double[][][]) 强转失败（ClassCastException）。
+            // 注意 double[][] 不是 double[] 的子类型，需用独立分支判断维度。
+            if (first instanceof double[][]) {
+                // 三维：元素为 double[][]（如 QDA 的 rotations）
+                for (Object o : list) { if (!(o instanceof double[][])) return list; }
+                double[][][] mat = new double[list.size()][][];
+                for (int i = 0; i < list.size(); i++) {
+                    mat[i] = (double[][]) list.get(i);
+                }
+                return mat;
+            } else if (first instanceof double[]) {
+                // 二维：元素为 double[]
+                for (Object o : list) { if (!(o instanceof double[])) return list; }
+                double[][] mat = new double[list.size()][];
+                for (int i = 0; i < list.size(); i++) {
+                    mat[i] = (double[]) list.get(i);
+                }
+                return mat;
+            }
             if (first instanceof List<?>) {
                 for (Object o : list) { if (!(o instanceof List<?>)) return list; }
                 double[][] mat = new double[list.size()][];
@@ -245,9 +277,11 @@ public final class JsonUtil {
                 }
                 return mat;
             }
+            // 字符串数组保持为 List<String>（与 Jackson 默认行为一致），
+            // 否则 fromParams 中的 (List<String>) 强转会因 String[] 而失败。
             if (first instanceof String) {
                 for (Object o : list) { if (!(o instanceof String)) return list; }
-                return list.toArray(new String[0]);
+                return list;
             }
             if (first instanceof Number) {
                 for (Object o : list) { if (!(o instanceof Number)) return list; }

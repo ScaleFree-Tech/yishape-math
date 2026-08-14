@@ -126,6 +126,10 @@ public final class GraphOpSchema {
         public static final int GRAD_DWO = 3;
         /** d_outBias gradient (only when hasBias) */
         public static final int GRAD_DOUTBIAS = 4;
+        /** Backward gradient count without bias */
+        public static final int GRAD_LEN_NO_BIAS = 3;  // DX, DWQKV, DWO
+        /** Backward gradient count with bias */
+        public static final int GRAD_LEN_WITH_BIAS = 5; // + DQKVBIAS, DOUTBIAS
     }
 
     // ========================================================================
@@ -243,6 +247,10 @@ public final class GraphOpSchema {
         public static final int GRAD_DX = 0;
         public static final int GRAD_DWEIGHT = 1;
         public static final int GRAD_DBIAS = 2; // conditional
+        /** Backward gradient count without bias */
+        public static final int GRAD_LEN_NO_BIAS = 2;
+        /** Backward gradient count with bias */
+        public static final int GRAD_LEN_WITH_BIAS = 3;
     }
 
     // ========================================================================
@@ -263,6 +271,10 @@ public final class GraphOpSchema {
         public static final int GRAD_DX = 0;
         public static final int GRAD_DWEIGHT = 1;
         public static final int GRAD_DBIAS = 2; // conditional
+        /** Backward gradient count without bias */
+        public static final int GRAD_LEN_NO_BIAS = 2;
+        /** Backward gradient count with bias */
+        public static final int GRAD_LEN_WITH_BIAS = 3;
     }
 
     // ========================================================================
@@ -283,6 +295,10 @@ public final class GraphOpSchema {
         public static final int GRAD_DX = 0;
         public static final int GRAD_DWEIGHT = 1;
         public static final int GRAD_DBIAS = 2; // conditional
+        /** Backward gradient count without bias */
+        public static final int GRAD_LEN_NO_BIAS = 2;
+        /** Backward gradient count with bias */
+        public static final int GRAD_LEN_WITH_BIAS = 3;
     }
 
     // ========================================================================
@@ -388,6 +404,10 @@ public final class GraphOpSchema {
         public static final int GRAD_DWH = 4;
         public static final int GRAD_DBIASI = 5; // conditional
         public static final int GRAD_DBIASH = 6; // conditional
+        /** Backward gradient count without bias */
+        public static final int GRAD_LEN_NO_BIAS = 5; // DX, DHPREV, DCPREV, DWI, DWH
+        /** Backward gradient count with bias */
+        public static final int GRAD_LEN_WITH_BIAS = 7; // + DBIASI, DBIASH
     }
 
     // ========================================================================
@@ -417,6 +437,10 @@ public final class GraphOpSchema {
         public static final int GRAD_DWH = 3;
         public static final int GRAD_DBIASI = 4; // conditional
         public static final int GRAD_DBIASH = 5; // conditional
+        /** Backward gradient count without bias */
+        public static final int GRAD_LEN_NO_BIAS = 4; // DX, DHPREV, DWI, DWH
+        /** Backward gradient count with bias */
+        public static final int GRAD_LEN_WITH_BIAS = 6; // + DBIASI, DBIASH
     }
 
     /** Batched GRU: entire sequence in a single graph node (same inputs as GRUStep). */
@@ -508,6 +532,10 @@ public final class GraphOpSchema {
         public static final int GRAD_DB = 3;
         public static final int GRAD_DC = 4;
         public static final int GRAD_DD = 5; // conditional
+        /** Backward gradient count (all grads, including optional D) */
+        public static final int GRAD_LEN = 6;  // DU, DDELTA, DA, DB, DC, DD
+        /** Backward gradient count without D */
+        public static final int GRAD_LEN_NO_D = 5;
     }
 
     /** Selective Scan variant 2 (chunked parallel scan). */
