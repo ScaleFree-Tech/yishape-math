@@ -5,7 +5,6 @@ import com.yishape.lab.math.autodiff.graph.binary.TensorBinaryProtocol;
 import com.yishape.lab.math.autodiff.graph.trace.GraphTrace;
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 import com.yishape.lab.math.autodiff.impl.RereDiffVector;
-import com.yishape.lab.math.compute.hpc.HpcAutodiff;
 import com.yishape.lab.math.compute.hpc.HpcOptionalRuntime;
 import com.yishape.lab.math.linalg.IDoubleVector;
 import com.yishape.lab.util.YishapeLogger;
@@ -280,73 +279,14 @@ public final class HpcGraphExecutor {
                 + "' — likely unsupported op, protocol mismatch, or Rust bug. "
                 + "Run without -Dyishape.strictNative to fall back to JSON.");
         }
-        if (log.isDebugEnabled()) log.debug("Binary path returned null, falling back to JSON (nodes={})", order.size());
-
-        // JSON fallback
-        String json = TensorGraphExporter.toJson(root);
-        if (json == null) {
-            log.debug("HPC tensor graph fallback: JSON export failed for {} nodes", order.size());
-            return null;
+        // JSON fallback removed: JSON serialization inlines raw tensor data, which for
+        // large graphs or broadcast-node graphs bloats to tens of MB and the HPC Rust JSON
+        // parser then fails (e.g. "JSON parse error ... column N"). On binary failure we
+        // return null so the caller falls back to CPU loss.backward() (correct, just slower).
+        if (log.isDebugEnabled()) {
+            log.debug("HPC binary path returned null; skipping JSON fallback, returning to CPU backward (nodes={})", order.size());
         }
-        if (order.size() > BINARY_THRESHOLD) {
-            log.warn("HPC graph has {} nodes (>{}); JSON path should be avoided — "
-                + "binary protocol is preferred. Check why binary path failed.", order.size(), BINARY_THRESHOLD);
-        }
-        double[][] result = HpcAutodiff.tryExecute(json);
-        if (result == null || result.length < 2 || result[0] == null) {
-            log.debug("HPC tensor graph fallback: Rust execution returned null or invalid result (nodes={})",
-                order.size());
-            trackHpcFailure();
-            return null;
-        }
-
-        // NOTE: Do NOT derive batchSize from root.scalarParam.
-        // scalarParam is overloaded: exponent (pow/powSum/powMean), divisor n (mean/div),
-        // activation alpha, etc. Treating it as batchSize causes incorrect loss/grad scaling.
-        // Each HPC op must produce self-contained, correctly-scaled results.
-        double loss = result[0][0];
-        // Validate gradient count and lengths — any mismatch means the HPC graph
-        // is inconsistent with the Java graph; fall back to CPU to avoid silent errors.
-        if (result.length - 1 != leaves.size()) {
-            log.warn("HPC tensor gradient count mismatch: got {} gradients for {} leaves — falling back to CPU",
-                    result.length - 1, leaves.size());
-            trackHpcFailure();
-            return null;
-        }
-        // Two-pass: validate null + length for EVERY leaf BEFORE building the result.
-        // A mid-loop mismatch must not return a partial grad list — the caller's
-        // CPU-fallback backward() would accumulate on top, silently doubling them.
-        for (int i = 0; i < leaves.size(); i++) {
-            if (result[i + 1] == null) {
-                log.warn("HPC tensor gradient[{}] is null — falling back to CPU (no grads written)", i);
-                trackHpcFailure();
-                return null;
-            }
-            int gradLen = result[i + 1].length;
-            // M3: guard Math.toIntExact — a leaf with >2^31 elements would otherwise throw
-            // ArithmeticException here and crash the caller instead of falling back to CPU.
-            long total = leaves.get(i).totalSize();
-            if (total < 0 || total > Integer.MAX_VALUE) {
-                log.warn("HPC tensor leaf {} totalSize {} exceeds int range — falling back to CPU (no grads written)",
-                        i, total);
-                trackHpcFailure();
-                return null;
-            }
-            int leafLen = (int) total;
-            if (gradLen != leafLen) {
-                log.warn("HPC tensor gradient length mismatch at leaf {}: got {} expected {} — falling back to CPU (no grads written)",
-                        i, gradLen, leafLen);
-                trackHpcFailure();
-                return null;
-            }
-        }
-        // Pure: build the result WITHOUT accGrad — caller applies explicitly.
-        java.util.List<double[]> grads = new java.util.ArrayList<>(leaves.size());
-        for (int i = 0; i < leaves.size(); i++) {
-            grads.add(result[i + 1]);
-        }
-        HPC_COOLDOWN.get()[0] = 0; // reset cooldown on success
-        return new NativeGraphResult(loss, new java.util.ArrayList<>(leaves), grads);
+        return null;
     }
 
     /**
