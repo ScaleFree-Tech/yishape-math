@@ -1,10 +1,9 @@
 package com.yishape.lab.math.autodiff;
 
-import java.util.List;
 import java.util.function.Function;
 
-import com.yishape.lab.math.linalg.IDoubleMatrix;
-import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatMatrix;
+import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.IMatrix;
 import com.yishape.lab.math.linalg.IVector;
 
@@ -62,25 +61,25 @@ public final class BatchedDiffVector implements IDiffVector {
 
     @Override
     public IDiffVector sum() {
-        IDiffMatrix mat = data.reshape(batch, dim);
+        IDiffMatrix mat = (IDiffMatrix) data.reshape(batch, dim);
         return mat.sum(1);
     }
 
     @Override
     public IDiffVector mean() {
-        IDiffMatrix mat = data.reshape(batch, dim);
-        return mat.sum(1).div((double) dim);
+        IDiffMatrix mat = (IDiffMatrix) data.reshape(batch, dim);
+        return mat.sum(1).div((float) dim);
     }
 
     // ---- accessors ----
 
     @Override
-    public IDoubleVector getValue() {
+    public IFloatVector getValue() {
         return data.getValue();
     }
 
     @Override
-    public IDoubleVector getGradient() {
+    public IFloatVector getGradient() {
         return data.getGradient();
     }
 
@@ -95,7 +94,7 @@ public final class BatchedDiffVector implements IDiffVector {
     }
 
     @Override
-    public void backward(IDoubleVector initialGradient) {
+    public void backward(IFloatVector initialGradient) {
         data.backward(initialGradient);
     }
 
@@ -125,6 +124,21 @@ public final class BatchedDiffVector implements IDiffVector {
     }
 
     @Override
+    public IFloatMatrix asColumnVector() {
+        return data.asColumnVector();
+    }
+
+    @Override
+    public IMatrix<Float> hessianMatrix() {
+        return data.hessianMatrix();
+    }
+
+    @Override
+    public IMatrix<Float> reshape(int rows, int cols) {
+        return data.reshape(rows, cols);
+    }
+
+    @Override
     public IDiffVector detach() { return data.detach(); }
 
     @Override
@@ -138,44 +152,44 @@ public final class BatchedDiffVector implements IDiffVector {
     }
 
     @Override
-    public IDiffVector mulInPlace(double scalar) {
+    public IDiffVector mulInPlace(float scalar) {
         return wrap(data.mulInPlace(scalar));
     }
 
-    // ---- IDoubleVector in-place operations (delegate, no wrapping) ----
+    // ---- IFloatVector in-place operations (delegate, no wrapping) ----
 
     @Override
-    public IDoubleVector negInPlace() {
+    public IFloatVector negInPlace() {
         return data.negInPlace();
     }
 
     @Override
-    public IDoubleVector addScalarInPlace(double p) {
+    public IFloatVector addScalarInPlace(double p) {
         return data.addScalarInPlace(p);
     }
 
     @Override
-    public IDoubleVector subScalarInPlace(double p) {
+    public IFloatVector subScalarInPlace(double p) {
         return data.subScalarInPlace(p);
     }
 
     @Override
-    public IDoubleVector multiplyByScalarInPlace(double p) {
+    public IFloatVector multiplyByScalarInPlace(double p) {
         return data.multiplyByScalarInPlace(p);
     }
 
     @Override
-    public IDoubleVector addInPlace(IVector<Double> vec) {
+    public IFloatVector addInPlace(IVector<Float> vec) {
         return data.addInPlace(vec);
     }
 
     @Override
-    public IDoubleVector subInPlace(IVector<Double> vec) {
+    public IFloatVector subInPlace(IVector<Float> vec) {
         return data.subInPlace(vec);
     }
 
     @Override
-    public IDoubleVector multiplyInPlace(IVector<Double> vec) {
+    public IFloatVector multiplyInPlace(IVector<Float> vec) {
         return data.multiplyInPlace(vec);
     }
 
@@ -204,32 +218,32 @@ public final class BatchedDiffVector implements IDiffVector {
     // ---- arithmetic with scalar ----
 
     @Override
-    public IDiffVector add(double scalar) {
+    public IDiffVector add(float scalar) {
         return wrap(data.add(scalar));
     }
 
     @Override
-    public IDiffVector sub(double scalar) {
+    public IDiffVector sub(float scalar) {
         return wrap(data.sub(scalar));
     }
 
     @Override
-    public IDiffVector mul(double scalar) {
+    public IDiffVector mul(float scalar) {
         return wrap(data.mul(scalar));
     }
 
     @Override
-    public IDiffVector div(double scalar) {
+    public IDiffVector div(float scalar) {
         return wrap(data.div(scalar));
     }
 
     @Override
-    public IDiffVector rsub(double scalar) {
+    public IDiffVector rsub(float scalar) {
         return wrap(data.rsub(scalar));
     }
 
     @Override
-    public IDiffVector rdiv(double scalar) {
+    public IDiffVector rdiv(float scalar) {
         return wrap(data.rdiv(scalar));
     }
 
@@ -241,8 +255,13 @@ public final class BatchedDiffVector implements IDiffVector {
     }
 
     @Override
-    public IDiffVector pow(double n) {
+    public IDiffVector pow(float n) {
         return wrap(data.pow(n));
+    }
+
+    @Override
+    public IFloatVector pow(double n) {
+        return data.pow(n);
     }
 
     // ---- element-wise math ----
@@ -293,12 +312,12 @@ public final class BatchedDiffVector implements IDiffVector {
     }
 
     @Override
-    public IDiffVector leakyRelu(double alpha) {
+    public IDiffVector leakyRelu(float alpha) {
         return wrap(data.leakyRelu(alpha));
     }
 
     @Override
-    public IDiffVector elu(double alpha) {
+    public IDiffVector elu(float alpha) {
         return wrap(data.elu(alpha));
     }
 
@@ -318,17 +337,17 @@ public final class BatchedDiffVector implements IDiffVector {
     }
 
     @Override
-    public IDiffVector softplus(double beta) {
+    public IDiffVector softplus(float beta) {
         return wrap(data.softplus(beta));
     }
 
     @Override
-    public IDiffVector hardtanh(double minVal, double maxVal) {
+    public IDiffVector hardtanh(float minVal, float maxVal) {
         return wrap(data.hardtanh(minVal, maxVal));
     }
 
     @Override
-    public IDiffVector clamp(double min, double max) {
+    public IDiffVector clamp(float min, float max) {
         return wrap(data.clamp(min, max));
     }
 
@@ -350,17 +369,17 @@ public final class BatchedDiffVector implements IDiffVector {
     // ---- normalization ----
 
     @Override
-    public IDiffVector layerNorm(IDiffVector gamma, IDiffVector beta, double eps) {
+    public IDiffVector layerNorm(IDiffVector gamma, IDiffVector beta, float eps) {
         throw unsupported("layerNorm");
     }
 
     @Override
-    public IDiffVector batchNorm(IDiffVector gamma, IDiffVector beta, double eps) {
+    public IDiffVector batchNorm(IDiffVector gamma, IDiffVector beta, float eps) {
         throw unsupported("batchNorm");
     }
 
     @Override
-    public IDiffVector dropout(double p) {
+    public IDiffVector dropout(float p) {
         return wrap(data.dropout(p));
     }
 
@@ -398,36 +417,86 @@ public final class BatchedDiffVector implements IDiffVector {
         throw unsupported("cat");
     }
 
-    // ---- IVector<Double> variants ----
+    // ---- IVector<Float> variants ----
 
     @Override
-    public IDiffVector add(IVector<Double> vec) {
+    public IDiffVector add(IVector<Float> vec) {
         return wrap(data.add(vec));
     }
 
     @Override
-    public IDiffVector sub(IVector<Double> vec) {
+    public IDiffVector sub(IVector<Float> vec) {
         return wrap(data.sub(vec));
     }
 
     @Override
-    public IDiffVector multiply(IVector<Double> vec) {
+    public IDiffVector multiply(IVector<Float> vec) {
         return wrap(data.multiply(vec));
     }
 
     @Override
-    public IDiffVector divide(IVector<Double> other) {
+    public IDiffVector divide(IVector<Float> other) {
         return wrap(data.divide(other));
     }
 
     @Override
-    public IDiffVector innerProduct(IVector<Double> vec) {
+    public IDiffVector innerProduct(IVector<Float> vec) {
         throw unsupported("innerProduct");
     }
 
     @Override
-    public IDiffVector dot(IVector<Double> vec) {
+    public IDiffVector dot(IVector<Float> vec) {
         throw unsupported("dot(IVector)");
+    }
+
+    @Override
+    public double[] toDoubleArray() {
+        return data.toDoubleArray();
+    }
+
+    @Override
+    public double median() {
+        return data.median();
+    }
+
+    @Override
+    public double percentile(double q) {
+        return data.percentile(q);
+    }
+
+    @Override
+    public double mode() {
+        return data.mode();
+    }
+
+    @Override
+    public double normInf() {
+        return data.normInf();
+    }
+
+    @Override
+    public double skewness() {
+        return data.skewness();
+    }
+
+    @Override
+    public double kurtosis() {
+        return data.kurtosis();
+    }
+
+    @Override
+    public double dtw(IVector<Float> other) {
+        return data.dtw(other);
+    }
+
+    @Override
+    public double corr(IVector<Float> other) {
+        return data.corr(other);
+    }
+
+    @Override
+    public double cov(IVector<Float> other) {
+        return data.cov(other);
     }
 
     // ---- helpers ----

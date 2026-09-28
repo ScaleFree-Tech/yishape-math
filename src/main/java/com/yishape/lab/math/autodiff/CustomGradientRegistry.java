@@ -4,7 +4,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
-import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatVector;
 
 /**
  * Global registry for user-defined custom backward functions.
@@ -20,7 +20,7 @@ import com.yishape.lab.math.linalg.IDoubleVector;
 @Deprecated
 public class CustomGradientRegistry {
 
-    private static final Map<String, Function<IDoubleVector, IDoubleVector[]>> registry = new ConcurrentHashMap<>();
+    private static final Map<String, Function<IFloatVector, IFloatVector[]>> registry = new ConcurrentHashMap<>();
 
     private CustomGradientRegistry() {}
 
@@ -28,11 +28,11 @@ public class CustomGradientRegistry {
      * Registers a backward function: given upstream gradient {@code gradOut}, returns per-input gradients.
      * 注册反向函数：给定上游梯度 {@code gradOut}，返回各输入的梯度数组。
      */
-    public static void register(String name, Function<IDoubleVector, IDoubleVector[]> backwardFn) {
+    public static void register(String name, Function<IFloatVector, IFloatVector[]> backwardFn) {
         registry.put(name, backwardFn);
     }
 
-    public static Function<IDoubleVector, IDoubleVector[]> get(String name) {
+    public static Function<IFloatVector, IFloatVector[]> get(String name) {
         return registry.get(name);
     }
 

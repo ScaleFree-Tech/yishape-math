@@ -41,8 +41,21 @@ public record GraphTrace(
     long structureHash64,
     TapeOp[] ops,
     List<RereDiffTensor> leaves,
-    int lossSlot
+    int lossSlot,
+    /** Indices into {@code leaves} that are weight/parameter leaves (Adam-updated), in leaf order.
+     *  null = unknown (fall back to positional heuristic). */
+    java.util.List<Integer> weightLeafIndices
 ) {
     /** Number of leaf slots (== {@code leaves.size()}). */
     public int leafCount() { return leaves.size(); }
+
+    /** Convenience constructor without weight leaf info (backward compatible). */
+    public GraphTrace(long structureHash64, TapeOp[] ops, List<RereDiffTensor> leaves, int lossSlot) {
+        this(structureHash64, ops, leaves, lossSlot, null);
+    }
+
+    /** Return a new trace with weight leaf indices set. */
+    public GraphTrace withWeightLeafIndices(java.util.List<Integer> indices) {
+        return new GraphTrace(structureHash64, ops, leaves, lossSlot, indices);
+    }
 }

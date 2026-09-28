@@ -25,8 +25,15 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.StampedLock;
 import java.util.function.Predicate;
 import com.yishape.lab.math.vecidx.IDisMetric;
-import com.yishape.lab.math.vecidx.IFloatVecIdx;
-import com.yishape.lab.math.vecidx.IMutableVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
+
+import com.yishape.lab.math.vecidx.IdxType;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 /**
  * 纯 Java 实现的 HNSW（Hierarchical Navigable Small World）单精度向量索引。
@@ -44,7 +51,7 @@ import com.yishape.lab.math.vecidx.IMutableVecIdx;
  * <p>线程安全：{@link StampedLock} 实现多读单写。搜索可并发，
  * 插入/删除/清空互斥。当前不支持 {@code remove}（与 Rust FFI 版行为一致）。</p>
  */
-public class RereHnswFloatVecIdx implements IFloatVecIdx, IMutableVecIdx<Float> {
+public class RereHnswFloatVecIdx implements IMutableFloatVecIdx {
 
     private static final long serialVersionUID = 1L;
 
@@ -150,6 +157,23 @@ public class RereHnswFloatVecIdx implements IFloatVecIdx, IMutableVecIdx<Float> 
     }
 
     // ==================== 构造函数 ====================
+
+    /** 内部构造：用于 loadFromDisk，不触发构建。 */
+    private RereHnswFloatVecIdx(int dimensions, IDisMetric<Float> metric, VecSearchOption options) {
+        this.dimensions = dimensions;
+        this.metric = Objects.requireNonNull(metric, "metric");
+        this.options = options != null ? options : VecSearchOption.DEFAULT;
+        MetricType mt = metric.type();
+        this.distanceIsSquared = mt == MetricType.SQUARED_EUCLIDEAN;
+        this.normalize = mt == MetricType.COSINE;
+        this.M = Math.max(2, this.options.hnswM());
+        this.M0 = 2 * this.M;
+        this.efConstruction = Math.max(1, this.options.hnswEfConstruction());
+        this.efSearch = Math.max(1, this.options.hnswEfSearch());
+        this.currentEfSearch = this.efSearch;
+        this.mL = 1.0 / Math.log(this.M);
+        this.random = new Random(42);
+    }
 
     public RereHnswFloatVecIdx(float[][] data, String[] ids,
             IDisMetric<Float> metric, VecSearchOption options) {
@@ -562,8 +586,9 @@ public class RereHnswFloatVecIdx implements IFloatVecIdx, IMutableVecIdx<Float> 
 
     private int randomLevel() {
         double r = random.nextDouble();
+        if (r <= 0.0) r = Double.MIN_VALUE; // guard: -log(0)=Infinity → int overflow
         int level = (int) Math.floor(-Math.log(r) * mL);
-        return Math.max(0, level);
+        return Math.min(Math.max(0, level), 32);
     }
 
     // ==================== 距离计算（内联优化）====================
@@ -608,7 +633,7 @@ public class RereHnswFloatVecIdx implements IFloatVecIdx, IMutableVecIdx<Float> 
         return IVector.of(v).normalize().toFloatArray();
     }
 
-    // ==================== IFloatVecIdx / IMutableVecIdx API ====================
+    // ==================== IMutableFloatVecIdx / IMutableVecIdx API ====================
 
     @Override
     public int dimensions() {
@@ -679,6 +704,10 @@ public class RereHnswFloatVecIdx implements IFloatVecIdx, IMutableVecIdx<Float> 
         for (Candidate c : candidates) {
             if (buf.size() >= k) {
                 break;
+            }
+            // 跳过已删除节点（从 nodes map 中移除的）
+            if (!nodes.containsKey(c.node.id)) {
+                continue;
             }
             if (ex.contains(c.node.id) || (filter != null && !filter.test(c.node.id))) {
                 continue;
@@ -788,6 +817,104 @@ public class RereHnswFloatVecIdx implements IFloatVecIdx, IMutableVecIdx<Float> 
         }
     }
 
+    // ==================== 批量操作 ====================
+
+    @Override
+    public void addAll(Map<String, ? extends IVector<Float>> vectors) {
+        Objects.requireNonNull(vectors, "vectors");
+        if (vectors.isEmpty()) return;
+        long stamp = lock.writeLock();
+        try {
+            for (var entry : vectors.entrySet()) {
+                String id = entry.getKey();
+                IVector<Float> vector = entry.getValue();
+                Objects.requireNonNull(id, "id");
+                Objects.requireNonNull(vector, "vector");
+                if (vector.length() != dimensions) {
+                    throw new IllegalArgumentException("vector dimension must be " + dimensions);
+                }
+                if (nodes.containsKey(id)) {
+                    throw new IllegalArgumentException("duplicate ID: " + id);
+                }
+                float[] vec = normalize ? normalize(vector.toFloatArray()) : vector.toFloatArray();
+                insertNode(id, vec);
+            }
+        } finally {
+            lock.unlockWrite(stamp);
+        }
+    }
+
+    @Override
+    public void removeAll(Collection<String> ids) {
+        Objects.requireNonNull(ids, "ids");
+        if (ids.isEmpty()) return;
+        long stamp = lock.writeLock();
+        try {
+            boolean needEntryUpdate = false;
+            for (String id : ids) {
+                Node node = nodes.remove(id);
+                if (node == null) continue;
+
+                int nodeLevel = node.connections.length - 1;
+                for (int level = 0; level <= nodeLevel; level++) {
+                    ArrayList<Node> neighbors = node.connections[level];
+                    for (Node neighbor : neighbors) {
+                        neighbor.connections[level].remove(node);
+                    }
+                    neighbors.clear();
+                }
+                if (node == entryPoint) needEntryUpdate = true;
+            }
+            if (needEntryUpdate) {
+                if (nodes.isEmpty()) {
+                    entryPoint = null;
+                    maxLevel = 0;
+                } else {
+                    recalcEntryPoint();
+                }
+            } else {
+                // BUG2 修复：即使 entryPoint 未被删除，也要检查 maxLevel 是否仍然有效
+                recalcMaxLevelIfNeeded();
+            }
+        } finally {
+            lock.unlockWrite(stamp);
+        }
+    }
+
+    /** 重新计算 entryPoint 和 maxLevel（从所有存活节点中选最高层）。 */
+    private void recalcEntryPoint() {
+        Node newEntry = null;
+        int newMaxLevel = -1;
+        for (Node n : nodes.values()) {
+            int level = n.connections.length - 1;
+            if (level > newMaxLevel) {
+                newMaxLevel = level;
+                newEntry = n;
+            }
+        }
+        entryPoint = newEntry;
+        maxLevel = newMaxLevel;
+    }
+
+    /** 检查 maxLevel 是否仍然有效，如果当前 maxLevel 没有节点则降低。 */
+    private void recalcMaxLevelIfNeeded() {
+        if (maxLevel <= 0) return;
+        boolean hasNodeAtMaxLevel = false;
+        for (Node n : nodes.values()) {
+            if (n.connections.length - 1 >= maxLevel) {
+                hasNodeAtMaxLevel = true;
+                break;
+            }
+        }
+        if (!hasNodeAtMaxLevel) {
+            int newMaxLevel = 0;
+            for (Node n : nodes.values()) {
+                newMaxLevel = Math.max(newMaxLevel, n.connections.length - 1);
+            }
+            maxLevel = newMaxLevel;
+        }
+    }
+
     @Override
     public boolean contains(String id) {
         return nodes.containsKey(id);
@@ -806,8 +933,185 @@ public class RereHnswFloatVecIdx implements IFloatVecIdx, IMutableVecIdx<Float> 
         }
     }
 
+    // ==================== 持久化 ====================
+
+    @Override
+    public void save(Path directory) throws IOException {
+        long stamp = lock.readLock();
+        try {
+            int N = nodes.size();
+            if (N == 0) {
+                Files.createDirectories(directory);
+                HnswBinaryFormat.MetaData meta = new HnswBinaryFormat.MetaData();
+                meta.N = 0; meta.dim = dimensions; meta.M = M; meta.M0 = M0;
+                meta.entryPoint = -1; meta.maxLevel = -1;
+                meta.metricType = HnswBinaryFormat.metricToByte(metric.type());
+                meta.normalize = normalize; meta.idTable = new String[0];
+                HnswBinaryFormat.writeMeta(directory, meta);
+                HnswBinaryFormat.writeVectors(directory, new float[0], 0, dimensions);
+                HnswBinaryFormat.GraphData g = new HnswBinaryFormat.GraphData();
+                g.maxConnPerLevel = M; g.maxConnLevel0 = M0; g.totalNeighborSlots = 0;
+                g.levelCounts = new byte[0]; g.neighborOffsets = new int[]{0}; g.neighborIds = new int[0];
+                HnswBinaryFormat.writeGraph(directory, g);
+                return;
+            }
+
+            // 1. 建立 Node → 连续索引映射（Node.intId 可能有间隙）
+            Node[] nodeArray = new Node[N];
+            String[] idTable = new String[N];
+            int[] intIdToIdx = new int[nextIntId.get()]; // intId → 连续索引
+            java.util.Arrays.fill(intIdToIdx, -1);
+            int idx = 0;
+            for (Node node : nodes.values()) {
+                nodeArray[idx] = node;
+                idTable[idx] = node.id;
+                intIdToIdx[node.intId] = idx;
+                idx++;
+            }
+
+            // 2. 提取向量到 flat 数组
+            float[] flatVectors = new float[N * dimensions];
+            for (int i = 0; i < N; i++) {
+                System.arraycopy(nodeArray[i].vector, 0, flatVectors, i * dimensions, dimensions);
+            }
+
+            // 3. 提取图结构到 CSR 格式
+            int[] offsets = new int[N + 1];
+            int totalSlots = 0;
+            for (int i = 0; i < N; i++) {
+                offsets[i] = totalSlots;
+                int lc = nodeArray[i].connections.length - 1;
+                totalSlots += (lc == 0 ? M0 : M0 + lc * M);
+            }
+            offsets[N] = totalSlots;
+
+            byte[] levelCounts = new byte[N];
+            int[] neighborIds = new int[totalSlots];
+            java.util.Arrays.fill(neighborIds, -1);
+
+            for (int i = 0; i < N; i++) {
+                Node node = nodeArray[i];
+                int offset = offsets[i];
+                int lc = node.connections.length - 1;
+                levelCounts[i] = (byte) lc;
+
+                // Layer 0
+                ArrayList<Node> conn0 = node.connections[0];
+                int count0 = Math.min(conn0.size(), M0);
+                for (int j = 0; j < count0; j++) {
+                    neighborIds[offset + j] = intIdToIdx[conn0.get(j).intId];
+                }
+
+                // Higher layers
+                for (int level = 1; level <= lc; level++) {
+                    int levelOffset = offset + M0 + (level - 1) * M;
+                    ArrayList<Node> connL = node.connections[level];
+                    int countL = Math.min(connL.size(), M);
+                    for (int j = 0; j < countL; j++) {
+                        neighborIds[levelOffset + j] = intIdToIdx[connL.get(j).intId];
+                    }
+                }
+            }
+
+            // 4. 写入三文件
+            Files.createDirectories(directory);
+
+            HnswBinaryFormat.MetaData meta = new HnswBinaryFormat.MetaData();
+            meta.N = N; meta.dim = dimensions; meta.M = M; meta.M0 = M0;
+            meta.entryPoint = entryPoint != null ? intIdToIdx[entryPoint.intId] : -1;
+            meta.maxLevel = maxLevel;
+            meta.metricType = HnswBinaryFormat.metricToByte(metric.type());
+            meta.normalize = normalize; meta.idTable = idTable;
+            HnswBinaryFormat.writeMeta(directory, meta);
+
+            HnswBinaryFormat.writeVectors(directory, flatVectors, N, dimensions);
+
+            HnswBinaryFormat.GraphData graph = new HnswBinaryFormat.GraphData();
+            graph.maxConnPerLevel = M; graph.maxConnLevel0 = M0;
+            graph.totalNeighborSlots = totalSlots;
+            graph.levelCounts = levelCounts;
+            graph.neighborOffsets = offsets;
+            graph.neighborIds = neighborIds;
+            HnswBinaryFormat.writeGraph(directory, graph);
+        } finally {
+            lock.unlockRead(stamp);
+        }
+    }
+
     @Override
     public void close() {
         clear();
+    }
+
+    /**
+     * 从磁盘加载索引（全内存，重建 Node 图，支持增量增删）。
+     *
+     * <p>读取 CSR 三文件，重建 Node+ArrayList 图结构。
+     * 加载后可正常使用 add/remove/search。</p>
+     */
+    public static RereHnswFloatVecIdx loadFromDisk(Path directory, IDisMetric<Float> metric) throws IOException {
+        HnswBinaryFormat.MetaData meta = HnswBinaryFormat.readMeta(directory);
+        HnswBinaryFormat.GraphData graph = HnswBinaryFormat.readGraph(directory);
+        float[] vectors = HnswBinaryFormat.readVectors(directory, meta.N, meta.dim);
+
+        // 创建空实例（不触发构建）
+        VecSearchOption opts = new VecSearchOption(
+                IdxType.HNSW, meta.M, 200, 200, 0, 0, 0, 0, 256, false);
+        RereHnswFloatVecIdx idx = new RereHnswFloatVecIdx(meta.dim, metric, opts);
+
+        if (meta.N == 0) return idx;
+
+        // 重建 Node 对象
+        Node[] nodeArray = new Node[meta.N];
+        for (int i = 0; i < meta.N; i++) {
+            float[] vec = new float[meta.dim];
+            System.arraycopy(vectors, i * meta.dim, vec, 0, meta.dim);
+            byte lc = graph.levelCounts[i];
+            int nodeLevel = lc & 0xFF;
+            // entryPoint 必须覆盖 maxLevel
+            if (i == meta.entryPoint) {
+                nodeLevel = Math.max(nodeLevel, meta.maxLevel);
+            }
+            Node node = new Node(meta.idTable[i], i, vec, nodeLevel,
+                    graph.maxConnLevel0, graph.maxConnPerLevel);
+            nodeArray[i] = node;
+            idx.nodes.put(meta.idTable[i], node);
+        }
+
+        // 重建连接（从 CSR 格式）
+        for (int i = 0; i < meta.N; i++) {
+            int offset = graph.neighborOffsets[i];
+            Node node = nodeArray[i];
+
+            // Layer 0
+            for (int j = 0; j < graph.maxConnLevel0; j++) {
+                int nid = graph.neighborIds[offset + j];
+                if (nid >= 0 && nid < meta.N) {
+                    node.connections[0].add(nodeArray[nid]);
+                }
+            }
+
+            // Higher layers
+            byte lc = graph.levelCounts[i];
+            int nodeLevels = lc & 0xFF;
+            for (int level = 1; level <= nodeLevels; level++) {
+                int levelOffset = offset + graph.maxConnLevel0 + (level - 1) * graph.maxConnPerLevel;
+                for (int j = 0; j < graph.maxConnPerLevel; j++) {
+                    int nid = graph.neighborIds[levelOffset + j];
+                    if (nid >= 0 && nid < meta.N) {
+                        node.connections[level].add(nodeArray[nid]);
+                    }
+                }
+            }
+        }
+
+        // 设置 entryPoint 和 maxLevel
+        if (meta.entryPoint >= 0 && meta.entryPoint < meta.N) {
+            idx.entryPoint = nodeArray[meta.entryPoint];
+        }
+        idx.maxLevel = meta.maxLevel;
+        idx.nextIntId.set(meta.N);
+
+        return idx;
     }
 }

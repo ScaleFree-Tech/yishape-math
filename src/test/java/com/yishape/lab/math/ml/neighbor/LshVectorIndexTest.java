@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.yishape.lab.math.vecidx.IDisMetric;
-import com.yishape.lab.math.vecidx.IFloatVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
 
 /**
  * Learned LSH 向量索引的单元测试。
@@ -249,7 +249,7 @@ class LshVectorIndexTest {
 
         LshFloatVecIdx lsh = new LshFloatVecIdx(
                 data, ids, EuclideanMetric.FLOAT, opts);
-        IFloatVecIdx brute = new BruteForceFloatVecIdx(
+        IMutableFloatVecIdx brute = new BruteForceFloatVecIdx(
                 data, ids, EuclideanMetric.FLOAT);
 
         // 用 10 个随机 query 测试召回率

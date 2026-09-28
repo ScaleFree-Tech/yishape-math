@@ -63,12 +63,15 @@ public final class YsdFormat {
 
     /**
      * Save a {@link YsdArchive} to a {@code .ysd} file.
+     * When {@code archive.dataType()} is {@code FLOAT32}, parameters are written as
+     * 4-byte little-endian float blobs; otherwise 8-byte double blobs (default).
      *
      * @param archive the archive to save
      * @param path    target file path (convention: {@code .ysd} extension)
      * @throws IOException on I/O error
      */
     public static void save(YsdArchive archive, Path path) throws IOException {
+        boolean useFp32 = archive.dataType() == YsdArchive.DataType.FLOAT32;
         try (var zos = new ZipOutputStream(new FileOutputStream(path.toFile()))) {
 
             // 1. Write ysd.json manifest
@@ -94,24 +97,70 @@ public final class YsdFormat {
             }
 
             // 4. Write parameter blobs
-            for (var entry : archive.params().entrySet()) {
-                double[] data = entry.getValue();
-                long byteSize = (long) data.length * 8;
-                if (byteSize > Integer.MAX_VALUE) {
-                    throw new IOException("Parameter '" + entry.getKey()
-                            + "' too large: " + data.length + " doubles (" + byteSize + " bytes)");
+            // Collect all parameter names: prefer floatParams when FP32
+            java.util.Set<String> allParamNames = new java.util.LinkedHashSet<>(archive.params().keySet());
+            allParamNames.addAll(archive.floatParams().keySet());
+
+            for (String key : allParamNames) {
+                String paramName = PARAM_PREFIX + key;
+                if (paramName.contains("..") || paramName.startsWith("/") || paramName.startsWith("\\")) {
+                    throw new IOException("Invalid parameter name (path traversal): " + key);
                 }
-                ByteBuffer bb = ByteBuffer.allocate((int) byteSize)
-                        .order(ByteOrder.LITTLE_ENDIAN);
-                bb.asDoubleBuffer().put(data);
-                zos.putNextEntry(new ZipEntry(PARAM_PREFIX + entry.getKey()));
-                zos.write(bb.array());
+                zos.putNextEntry(new ZipEntry(paramName));
+
+                float[] fData = archive.floatParams().get(key);
+                if (useFp32 && fData != null) {
+                    // Direct float[] path: write 4-byte float blobs without conversion
+                    long byteSize = (long) fData.length * 4;
+                    if (byteSize > Integer.MAX_VALUE) {
+                        throw new IOException("Parameter '" + key
+                                + "' too large: " + fData.length + " floats (" + byteSize + " bytes)");
+                    }
+                    ByteBuffer bb = ByteBuffer.allocate((int) byteSize)
+                            .order(ByteOrder.LITTLE_ENDIAN);
+                    bb.asFloatBuffer().put(fData);
+                    zos.write(bb.array());
+                } else {
+                    double[] data = archive.params().get(key);
+                    if (data == null) {
+                        // float[] exists but we're not in FP32 mode — convert to double
+                        data = new double[fData.length];
+                        for (int i = 0; i < fData.length; i++) data[i] = fData[i];
+                    }
+                    if (useFp32) {
+                        // FP32 but no float[] stored — convert double[] to float
+                        long byteSize = (long) data.length * 4;
+                        if (byteSize > Integer.MAX_VALUE) {
+                            throw new IOException("Parameter '" + key
+                                    + "' too large: " + data.length + " floats (" + byteSize + " bytes)");
+                        }
+                        ByteBuffer bb = ByteBuffer.allocate((int) byteSize)
+                                .order(ByteOrder.LITTLE_ENDIAN);
+                        for (double v : data) bb.putFloat((float) v);
+                        zos.write(bb.array());
+                    } else {
+                        // Write as 8-byte double blobs (default)
+                        long byteSize = (long) data.length * 8;
+                        if (byteSize > Integer.MAX_VALUE) {
+                            throw new IOException("Parameter '" + key
+                                    + "' too large: " + data.length + " doubles (" + byteSize + " bytes)");
+                        }
+                        ByteBuffer bb = ByteBuffer.allocate((int) byteSize)
+                                .order(ByteOrder.LITTLE_ENDIAN);
+                        bb.asDoubleBuffer().put(data);
+                        zos.write(bb.array());
+                    }
+                }
                 zos.closeEntry();
             }
 
             // 5. Write extra entries
             for (var extra : archive.extraEntries().entrySet()) {
-                zos.putNextEntry(new ZipEntry(extra.getKey()));
+                String entryName = extra.getKey();
+                if (entryName.contains("..") || entryName.startsWith("/") || entryName.startsWith("\\")) {
+                    throw new IOException("Invalid extra entry name (path traversal): " + entryName);
+                }
+                zos.putNextEntry(new ZipEntry(entryName));
                 zos.write(extra.getValue());
                 zos.closeEntry();
             }
@@ -143,7 +192,25 @@ public final class YsdFormat {
                     default -> {
                         if (name.startsWith(PARAM_PREFIX)) {
                             String paramName = name.substring(PARAM_PREFIX.length());
-                            double[] data = bytesToDoubles(entryData);
+                            // Determine whether this blob is f32 or f64:
+                            // 1) Use dataType from manifest if available
+                            // 2) Fall back to auto-detection from blob size
+                            boolean isFp32 = false;
+                            if (archive.dataType() == YsdArchive.DataType.FLOAT32) {
+                                isFp32 = true;
+                            } else if (archive.dataType() == null
+                                    && entryData.length % 4 == 0 && entryData.length % 8 != 0) {
+                                // Blob size is multiple of 4 but not 8 → likely f32
+                                isFp32 = true;
+                            }
+                            double[] data;
+                            if (isFp32) {
+                                float[] fData = bytesToFloats(entryData);
+                                data = new double[fData.length];
+                                for (int i = 0; i < fData.length; i++) data[i] = fData[i];
+                            } else {
+                                data = bytesToDoubles(entryData);
+                            }
                             archive.params().put(paramName, data);
                             // Shape will be filled from manifest if available
                         } else {
@@ -241,20 +308,113 @@ public final class YsdFormat {
         }
         manifest.put("created", archive.created() != null ? archive.created() : "");
 
+        // ══════════════════════════════════════════════════════════
+        // v3 第二层：模型身份
+        // ══════════════════════════════════════════════════════════
+        if (archive.hasIdentity()) {
+            Map<String, Object> identity = new LinkedHashMap<>();
+            identity.put("name", archive.identityName());
+            if (archive.identityVersion() != null) identity.put("version", archive.identityVersion());
+            if (archive.identityAuthor() != null) identity.put("author", archive.identityAuthor());
+            if (archive.identityLicense() != null) identity.put("license", archive.identityLicense());
+            if (archive.identityDescription() != null) identity.put("description", archive.identityDescription());
+            if (archive.identityTags() != null) identity.put("tags", java.util.Arrays.asList(archive.identityTags()));
+            if (archive.identityHomepage() != null) identity.put("homepage", archive.identityHomepage());
+            if (archive.identityPaper() != null) identity.put("paper", archive.identityPaper());
+            manifest.put("identity", identity);
+        }
+
+        // ══════════════════════════════════════════════════════════
+        // v3 第三层：模型分类（兼容 v2 字段）
+        // ══════════════════════════════════════════════════════════
+        if (archive.modelType() != null) {
+            manifest.put("modelType", archive.modelType().name());
+        }
+        if (archive.dataType() != null) {
+            manifest.put("dataType", archive.dataType().name());
+        }
+        if (archive.framework() != null) {
+            manifest.put("framework", archive.framework());
+        }
+
+        // ══════════════════════════════════════════════════════════
+        // v3 第四层：输入/输出 Schema 数组
+        // ══════════════════════════════════════════════════════════
+        if (archive.hasInputs()) {
+            manifest.put("inputs", archive.inputs());
+        }
+        if (archive.hasOutputs()) {
+            manifest.put("outputs", archive.outputs());
+        }
+
+        // ══════════════════════════════════════════════════════════
+        // v3 第五层：依赖与 Pipeline
+        // ══════════════════════════════════════════════════════════
+        if (archive.hasDependencies()) {
+            manifest.put("dependencies", archive.dependencies());
+        }
+        if (archive.hasPipeline()) {
+            manifest.put("pipeline", archive.pipeline());
+        }
+
+        // ══════════════════════════════════════════════════════════
+        // v3 第六层：推理能力声明
+        // ══════════════════════════════════════════════════════════
+        if (archive.hasCapabilities()) {
+            manifest.put("capabilities", archive.capabilities());
+        }
+
+        // ══════════════════════════════════════════════════════════
+        // v3 第七层：模型卡片
+        // ══════════════════════════════════════════════════════════
+        if (archive.hasModelCard()) {
+            manifest.put("modelCard", archive.modelCard());
+        }
+
+        // ══════════════════════════════════════════════════════════
+        // v2 兼容字段（v3 必须保留）
+        // ══════════════════════════════════════════════════════════
+        if (archive.inputShape() != null) {
+            manifest.put("inputShape", archive.inputShape());
+        }
+        if (archive.outputShape() != null) {
+            manifest.put("outputShape", archive.outputShape());
+        }
+        if (archive.inputType() != null) {
+            manifest.put("inputType", archive.inputType().name());
+        }
+        if (archive.outputType() != null) {
+            manifest.put("outputType", archive.outputType().name());
+        }
+        if (archive.preprocessing() != null) {
+            manifest.put("preprocessing", archive.preprocessing());
+        }
+
         // Parameter descriptors (without the raw data)
         Map<String, double[]> params = archive.params();
+        Map<String, float[]> floatParams = archive.floatParams();
         Map<String, int[]> shapes = archive.shapes();
-        if (!params.isEmpty()) {
+        boolean isFp32 = archive.dataType() == YsdArchive.DataType.FLOAT32;
+        int bytesPerElement = isFp32 ? 4 : 8;
+
+        java.util.Set<String> allParamNames = new java.util.LinkedHashSet<>(params.keySet());
+        allParamNames.addAll(floatParams.keySet());
+
+        if (!allParamNames.isEmpty()) {
             java.util.List<Map<String, Object>> paramList = new java.util.ArrayList<>();
-            for (var entry : params.entrySet()) {
+            for (String key : allParamNames) {
                 Map<String, Object> desc = new LinkedHashMap<>();
-                desc.put("name", entry.getKey());
-                desc.put("count", entry.getValue().length);
-                int[] shape = shapes.get(entry.getKey());
+                desc.put("name", key);
+                // Prefer floatParams for count when available
+                float[] fData = floatParams.get(key);
+                double[] dData = params.get(key);
+                int count = fData != null ? fData.length : (dData != null ? dData.length : 0);
+                desc.put("count", count);
+                int[] shape = shapes.get(key);
                 if (shape != null) {
                     desc.put("shape", shape);
                 }
-                desc.put("size_bytes", entry.getValue().length * 8);
+                desc.put("size_bytes", (long) count * bytesPerElement);
                 paramList.add(desc);
             }
             manifest.put("parameters", paramList);
@@ -292,6 +452,150 @@ public final class YsdFormat {
         Object cr = manifest.get("created");
         if (cr instanceof String s) {
             archive.setCreated(s);
+        }
+
+        // ══════════════════════════════════════════════════════════
+        // v3 第二层：模型身份
+        // ══════════════════════════════════════════════════════════
+        Object identityObj = manifest.get("identity");
+        if (identityObj instanceof Map<?, ?> idMap) {
+            Object idName = idMap.get("name");
+            Object idVer = idMap.get("version");
+            if (idName instanceof String n && idVer instanceof String v) {
+                archive.setIdentity(n, v);
+            }
+            Object author = idMap.get("author");
+            if (author instanceof String s) archive.setIdentityAuthor(s);
+            Object license = idMap.get("license");
+            if (license instanceof String s) archive.setIdentityLicense(s);
+            Object desc = idMap.get("description");
+            if (desc instanceof String s) archive.setIdentityDescription(s);
+            Object tags = idMap.get("tags");
+            if (tags instanceof java.util.List<?> tagList) {
+                archive.setIdentityTags(tagList.stream().map(Object::toString).toArray(String[]::new));
+            }
+            Object homepage = idMap.get("homepage");
+            if (homepage instanceof String s) archive.setIdentityHomepage(s);
+            Object paper = idMap.get("paper");
+            if (paper instanceof String s) archive.setIdentityPaper(s);
+        }
+
+        // ══════════════════════════════════════════════════════════
+        // v3 第三层：模型分类
+        // ══════════════════════════════════════════════════════════
+        Object modelTypeObj = manifest.get("modelType");
+        if (modelTypeObj instanceof String s) {
+            try {
+                archive.setModelType(YsdArchive.ModelType.valueOf(s));
+            } catch (IllegalArgumentException e) {
+                // Ignore invalid model type (forward compatibility)
+            }
+        }
+
+        Object dataTypeObj = manifest.get("dataType");
+        if (dataTypeObj instanceof String s) {
+            try {
+                archive.setDataType(YsdArchive.DataType.valueOf(s));
+            } catch (IllegalArgumentException e) {
+                // Ignore invalid data type
+            }
+        }
+
+        Object frameworkObj = manifest.get("framework");
+        if (frameworkObj instanceof String s) {
+            archive.setFramework(s);
+        }
+
+        // ══════════════════════════════════════════════════════════
+        // v3 第四层：输入/输出 Schema 数组
+        // ══════════════════════════════════════════════════════════
+        Object inputsObj = manifest.get("inputs");
+        if (inputsObj instanceof java.util.List<?> list) {
+            archive.setInputs((java.util.List<Map<String, Object>>) list);
+        }
+
+        Object outputsObj = manifest.get("outputs");
+        if (outputsObj instanceof java.util.List<?> list) {
+            archive.setOutputs((java.util.List<Map<String, Object>>) list);
+        }
+
+        // ══════════════════════════════════════════════════════════
+        // v3 第五层：依赖与 Pipeline
+        // ══════════════════════════════════════════════════════════
+        Object depsObj = manifest.get("dependencies");
+        if (depsObj instanceof java.util.List<?> list) {
+            archive.setDependencies((java.util.List<Map<String, Object>>) list);
+        }
+
+        Object pipelineObj = manifest.get("pipeline");
+        if (pipelineObj instanceof Map<?, ?> m) {
+            archive.setPipeline((Map<String, Object>) m);
+        }
+
+        // ══════════════════════════════════════════════════════════
+        // v3 第六层：推理能力声明
+        // ══════════════════════════════════════════════════════════
+        Object capsObj = manifest.get("capabilities");
+        if (capsObj instanceof Map<?, ?> m) {
+            archive.setCapabilities((Map<String, Object>) m);
+        }
+
+        // ══════════════════════════════════════════════════════════
+        // v3 第七层：模型卡片
+        // ══════════════════════════════════════════════════════════
+        Object cardObj = manifest.get("modelCard");
+        if (cardObj instanceof Map<?, ?> m) {
+            archive.setModelCard((Map<String, Object>) m);
+        }
+
+        // ══════════════════════════════════════════════════════════
+        // v2 兼容字段
+        // ══════════════════════════════════════════════════════════
+        Object inputShapeObj = manifest.get("inputShape");
+        if (inputShapeObj instanceof int[] iShape) {
+            archive.setInputShape(iShape);
+        } else if (inputShapeObj instanceof java.util.List<?> sl) {
+            int[] shape = new int[sl.size()];
+            for (int i = 0; i < sl.size(); i++) {
+                Object elem = sl.get(i);
+                shape[i] = elem instanceof Number n ? n.intValue() : 0;
+            }
+            archive.setInputShape(shape);
+        }
+
+        Object outputShapeObj = manifest.get("outputShape");
+        if (outputShapeObj instanceof int[] iShape) {
+            archive.setOutputShape(iShape);
+        } else if (outputShapeObj instanceof java.util.List<?> sl) {
+            int[] shape = new int[sl.size()];
+            for (int i = 0; i < sl.size(); i++) {
+                Object elem = sl.get(i);
+                shape[i] = elem instanceof Number n ? n.intValue() : 0;
+            }
+            archive.setOutputShape(shape);
+        }
+
+        Object inputTypeObj = manifest.get("inputType");
+        if (inputTypeObj instanceof String s) {
+            try {
+                archive.setInputType(YsdArchive.TensorType.valueOf(s));
+            } catch (IllegalArgumentException e) {
+                // Ignore invalid tensor type
+            }
+        }
+
+        Object outputTypeObj = manifest.get("outputType");
+        if (outputTypeObj instanceof String s) {
+            try {
+                archive.setOutputType(YsdArchive.TensorType.valueOf(s));
+            } catch (IllegalArgumentException e) {
+                // Ignore invalid tensor type
+            }
+        }
+
+        Object preprocessingObj = manifest.get("preprocessing");
+        if (preprocessingObj instanceof Map<?, ?> m) {
+            archive.setPreprocessing((Map<String, Object>) m);
         }
 
         // Parameter shapes (data is in separate ZIP entries)
@@ -352,6 +656,18 @@ public final class YsdFormat {
         int count = bytes.length / 8;
         double[] data = new double[count];
         ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asDoubleBuffer().get(data);
+        return data;
+    }
+
+    /** Convert little-endian bytes to float[]. */
+    private static float[] bytesToFloats(byte[] bytes) {
+        if (bytes.length % 4 != 0) {
+            YishapeLogger.getLogger(YsdFormat.class)
+                    .warn("YSD load: f32 parameter blob size {} not multiple of 4 — truncating", bytes.length);
+        }
+        int count = bytes.length / 4;
+        float[] data = new float[count];
+        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(data);
         return data;
     }
 

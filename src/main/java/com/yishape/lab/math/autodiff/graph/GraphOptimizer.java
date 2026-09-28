@@ -11,12 +11,12 @@ import java.util.Set;
 import com.yishape.lab.math.autodiff.IDiffVector;
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 import com.yishape.lab.math.autodiff.impl.RereDiffVector;
-import com.yishape.lab.math.compute.DoubleVectorComputer;
+import com.yishape.lab.math.compute.FloatVectorComputer;
 import com.yishape.lab.math.compute.gpu.GpuActivation;
 import com.yishape.lab.math.compute.ops.BinaryOperation;
 import com.yishape.lab.math.compute.ops.ReduceOperation;
 import com.yishape.lab.math.compute.ops.UniversalOperation;
-import com.yishape.lab.math.linalg.tensor.RereDoubleTensor;
+import com.yishape.lab.math.linalg.tensor.RereFloatTensor;
 import com.yishape.lab.util.YishapeLogger;
 
 /**
@@ -30,7 +30,7 @@ public class GraphOptimizer {
     private static final YishapeLogger log = YishapeLogger.getLogger(GraphOptimizer.class);
 
     /** GPU→SIMD→SISD fallback computer for constant folding evaluation. */
-    private static final DoubleVectorComputer COMPUTER = new DoubleVectorComputer();
+    private static final FloatVectorComputer COMPUTER = new FloatVectorComputer();
 
     private static final Set<String> FOLDABLE_OPS = Set.of(
         "add", "sub", "mul", "div",
@@ -101,7 +101,7 @@ public class GraphOptimizer {
             }
             if (!allConst) continue;
 
-            double[] result = evaluateConstantOp(node, replacements);
+            float[] result = evaluateConstantOp(node, replacements);
             if (result == null) continue;
 
             // Create new constant node — scalarParam/scalarParam2 default to NaN
@@ -187,22 +187,22 @@ public class GraphOptimizer {
 
     /**
      * Evaluate a constant graph node by resolving all inputs through the replacements map.
-     * Uses {@link RereDoubleTensor#toDoubleArray()} (not {@code getStorageData()}) to
+     * Uses {@link RereDiffTensor#toFloatArray()} (not {@code getStorageData()}) to
      * correctly handle non-contiguous tensor views (slice, permute, narrow, etc.).
      */
-    private static double[] evaluateConstantOp(RereDiffTensor node,
+    private static float[] evaluateConstantOp(RereDiffTensor node,
             Map<RereDiffTensor, RereDiffTensor> replacements) {
         String tag = node.opTag();
         if (node.inputs().size() == 1) {
             RereDiffTensor inp = replacements.getOrDefault(node.inputs().get(0), node.inputs().get(0));
-            double[] a = inp.value().toDoubleArray();
+            float[] a = inp.value().toFloatArray();
             return evalUnary(tag, a, a.length, node.scalarParam());
         }
         if (node.inputs().size() == 2) {
             RereDiffTensor inp0 = replacements.getOrDefault(node.inputs().get(0), node.inputs().get(0));
             RereDiffTensor inp1 = replacements.getOrDefault(node.inputs().get(1), node.inputs().get(1));
-            double[] a = inp0.value().toDoubleArray();
-            double[] b = inp1.value().toDoubleArray();
+            float[] a = inp0.value().toFloatArray();
+            float[] b = inp1.value().toFloatArray();
             if (a.length != b.length) return null;
             return evalBinary(tag, a, b, a.length);
         }
@@ -210,126 +210,121 @@ public class GraphOptimizer {
     }
 
     /** Evaluate a unary/scalar constant op via the GPU→HPC→SIMD→SISD fallback chain. */
-    private static double[] evalUnary(String tag, double[] a, int n, double p) {
+    private static float[] evalUnary(String tag, float[] a, int n, double p) {
+        float pf = (float) p;
         switch (tag) {
             // Scalar broadcast ops
-            case "addScalar":   return COMPUTER.binaryOperate(a, p, BinaryOperation.ADD);
-            case "subScalar":   return COMPUTER.binaryOperate(a, p, BinaryOperation.SUBTRACT);
-            case "mulScalar":   return COMPUTER.binaryOperate(a, p, BinaryOperation.MULTIPLY);
-            case "divScalar":   return COMPUTER.binaryOperate(a, p, BinaryOperation.DIVIDE);
+            case "addScalar":   return COMPUTER.binaryOperate(a, pf, BinaryOperation.ADD);
+            case "subScalar":   return COMPUTER.binaryOperate(a, pf, BinaryOperation.SUBTRACT);
+            case "mulScalar":   return COMPUTER.binaryOperate(a, pf, BinaryOperation.MULTIPLY);
+            case "divScalar":   return COMPUTER.binaryOperate(a, pf, BinaryOperation.DIVIDE);
             // rsubScalar: p - a[i] = -a[i] + p
             case "rsubScalar": {
-                double[] neg = COMPUTER.negate(a);
-                return COMPUTER.binaryOperate(neg, p, BinaryOperation.ADD);
+                float[] neg = COMPUTER.negate(a);
+                return COMPUTER.binaryOperate(neg, pf, BinaryOperation.ADD);
             }
             // rdivScalar: p / a[i] = p * (1/a[i])
             case "rdivScalar": {
-                double[] recip = COMPUTER.binaryOperate(
-                    COMPUTER.fill(n, 1.0), a, BinaryOperation.DIVIDE);
-                return COMPUTER.binaryOperate(recip, p, BinaryOperation.MULTIPLY);
+                float[] ones = new float[n];
+                java.util.Arrays.fill(ones, 1.0f);
+                float[] recip = COMPUTER.binaryOperate(ones, a, BinaryOperation.DIVIDE);
+                return COMPUTER.binaryOperate(recip, pf, BinaryOperation.MULTIPLY);
             }
             // reciprocal: 1.0 / a[i]
-            case "reciprocal":
-                return COMPUTER.binaryOperate(
-                    COMPUTER.fill(n, 1.0), a, BinaryOperation.DIVIDE);
+            case "reciprocal": {
+                float[] ones = new float[n];
+                java.util.Arrays.fill(ones, 1.0f);
+                return COMPUTER.binaryOperate(ones, a, BinaryOperation.DIVIDE);
+            }
             // Unary ops
             case "neg":     return COMPUTER.negate(a);
-            case "exp":     return COMPUTER.universalOperate(a, UniversalOperation.EXP, 0);
-            case "log":     return COMPUTER.universalOperate(a, UniversalOperation.LOG, 0);
-            case "sqrt":    return COMPUTER.universalOperate(a, UniversalOperation.SQRT, 0);
-            case "abs":     return COMPUTER.universalOperate(a, UniversalOperation.ABS, 0);
-            case "sin":     return COMPUTER.universalOperate(a, UniversalOperation.SIN, 0);
-            case "cos":     return COMPUTER.universalOperate(a, UniversalOperation.COS, 0);
-            case "tan":     return COMPUTER.universalOperate(a, UniversalOperation.TAN, 0);
-            case "sigmoid": return COMPUTER.universalOperate(a, UniversalOperation.SIGMOID, 0);
-            case "tanh":    return COMPUTER.universalOperate(a, UniversalOperation.TANH, 0);
-            case "relu":    return COMPUTER.universalOperate(a, UniversalOperation.RELU, 0);
-            case "gelu":    return COMPUTER.universalOperate(a, UniversalOperation.GELU, 0);
+            case "exp":     return COMPUTER.universalOperate(a, UniversalOperation.EXP, 0.0f);
+            case "log":     return COMPUTER.universalOperate(a, UniversalOperation.LOG, 0.0f);
+            case "sqrt":    return COMPUTER.universalOperate(a, UniversalOperation.SQRT, 0.0f);
+            case "abs":     return COMPUTER.universalOperate(a, UniversalOperation.ABS, 0.0f);
+            case "sin":     return COMPUTER.universalOperate(a, UniversalOperation.SIN, 0.0f);
+            case "cos":     return COMPUTER.universalOperate(a, UniversalOperation.COS, 0.0f);
+            case "tan":     return COMPUTER.universalOperate(a, UniversalOperation.TAN, 0.0f);
+            case "sigmoid": return COMPUTER.universalOperate(a, UniversalOperation.SIGMOID, 0.0f);
+            case "tanh":    return COMPUTER.universalOperate(a, UniversalOperation.TANH, 0.0f);
+            case "relu":    return COMPUTER.universalOperate(a, UniversalOperation.RELU, 0.0f);
+            case "gelu":    return COMPUTER.universalOperate(a, UniversalOperation.GELU, 0.0f);
             case "square":  return COMPUTER.binaryOperate(a, a, BinaryOperation.MULTIPLY);
             case "sign":    return COMPUTER.sign(a);
             case "silu": {
-                // GPU→SISD: GpuActivation dispatches to WGSL shader when GPU is available
-                double[] r = GpuActivation.trySilu(a);
-                if (r != null) return r;
-                // SISD fallback: constant folding is a one-time optimization pass
-                double[] out = new double[n];
-                for (int i = 0; i < n; i++) out[i] = a[i] / (1.0 + Math.exp(-a[i]));
+                // GPU→SISD fallback: constant folding is a one-time optimization pass
+                float[] out = new float[n];
+                for (int i = 0; i < n; i++) out[i] = a[i] / (1.0f + (float) Math.exp(-a[i]));
                 return out;
             }
             case "mish": {
-                // SISD only: mish has no WGSL shader (GpuActivation op index 4 is skipped)
-                double[] out = new double[n];
+                // SISD only: mish has no WGSL shader
+                float[] out = new float[n];
                 for (int i = 0; i < n; i++) {
-                    double sp = Math.log(1.0 + Math.exp(a[i]));
-                    out[i] = a[i] * Math.tanh(sp);
+                    float sp = (float) Math.log(1.0 + Math.exp(a[i]));
+                    out[i] = a[i] * (float) Math.tanh(sp);
                 }
                 return out;
             }
             case "softplus": {
                 // beta from scalarParam; GPU shader uses default beta=1.0
-                double beta = Double.isNaN(p) ? 1.0 : p;
-                if (beta == 1.0) {
-                    double[] r = GpuActivation.trySoftplus(a);
-                    if (r != null) return r;
+                float beta = Double.isNaN(p) ? 1.0f : pf;
+                if (beta == 1.0f) {
+                    // SISD fallback
+                    float[] out = new float[n];
+                    for (int i = 0; i < n; i++) {
+                        float bx = beta * a[i];
+                        out[i] = bx > 20 ? a[i] : (float) Math.log(1.0 + Math.exp(bx)) / beta;
+                    }
+                    return out;
                 }
                 // SISD fallback (or non-default beta)
-                double[] out = new double[n];
+                float[] out = new float[n];
                 for (int i = 0; i < n; i++) {
-                    double bx = beta * a[i];
-                    out[i] = bx > 20 ? a[i] : Math.log(1.0 + Math.exp(bx)) / beta;
+                    float bx = beta * a[i];
+                    out[i] = bx > 20 ? a[i] : (float) Math.log(1.0 + Math.exp(bx)) / beta;
                 }
                 return out;
             }
             case "elu": {
                 // alpha from scalarParam; GPU shader uses default alpha=1.0
-                double alpha = Double.isNaN(p) ? 1.0 : p;
-                if (alpha == 1.0) {
-                    double[] r = GpuActivation.tryElu(a);
-                    if (r != null) return r;
-                }
+                float alpha = Double.isNaN(p) ? 1.0f : pf;
                 // SISD fallback (or non-default alpha)
-                double[] out = new double[n];
+                float[] out = new float[n];
                 for (int i = 0; i < n; i++)
-                    out[i] = a[i] >= 0 ? a[i] : alpha * (Math.exp(a[i]) - 1);
+                    out[i] = a[i] >= 0 ? a[i] : alpha * ((float) Math.exp(a[i]) - 1.0f);
                 return out;
             }
             case "leakyRelu": {
                 // alpha from scalarParam; GPU shader uses default alpha=0.01
-                double alpha = Double.isNaN(p) ? 0.01 : p;
-                if (alpha == 0.01) {
-                    double[] r = GpuActivation.tryLeakyRelu(a);
-                    if (r != null) return r;
-                }
+                float alpha = Double.isNaN(p) ? 0.01f : pf;
                 // SISD fallback (or non-default alpha)
-                double[] out = new double[n];
+                float[] out = new float[n];
                 for (int i = 0; i < n; i++)
                     out[i] = a[i] >= 0 ? a[i] : alpha * a[i];
                 return out;
             }
             case "selu": {
-                // GPU→SISD: selu has fixed alpha=1.673..., scale=1.050... (WGSL shader matches)
-                double[] r = GpuActivation.trySelu(a);
-                if (r != null) return r;
                 // SISD fallback
-                double alpha = 1.6732632423543772, scale = 1.0507009873554804;
-                double[] out = new double[n];
+                float alpha = 1.6732632f, scale = 1.0507009f;
+                float[] out = new float[n];
                 for (int i = 0; i < n; i++)
-                    out[i] = scale * (a[i] >= 0 ? a[i] : alpha * (Math.exp(a[i]) - 1));
+                    out[i] = scale * (a[i] >= 0 ? a[i] : alpha * ((float) Math.exp(a[i]) - 1.0f));
                 return out;
             }
             case "pow":     if (Double.isNaN(p)) return null;
-                            return COMPUTER.universalOperate(a, UniversalOperation.POW, p);
+                            return COMPUTER.universalOperate(a, UniversalOperation.POW, pf);
             case "sum":     // Only fold flat sum (scalarParam NaN). Axis-specific sum has non-NaN stride → skip.
                             if (!Double.isNaN(p)) return null;
-                            return new double[]{COMPUTER.reduceOperate(a, ReduceOperation.SUM)};
+                            return new float[]{COMPUTER.reduceOperate(a, ReduceOperation.SUM)};
             case "mean":    if (!Double.isNaN(p)) return null;
-                            return new double[]{COMPUTER.reduceOperate(a, ReduceOperation.MEAN)};
+                            return new float[]{COMPUTER.reduceOperate(a, ReduceOperation.MEAN)};
             default:        return null;
         }
     }
 
     /** Evaluate a binary constant op via the GPU→HPC→SIMD→SISD fallback chain. */
-    private static double[] evalBinary(String tag, double[] a, double[] b, int n) {
+    private static float[] evalBinary(String tag, float[] a, float[] b, int n) {
         switch (tag) {
             case "add": return COMPUTER.binaryOperate(a, b, BinaryOperation.ADD);
             case "sub": return COMPUTER.binaryOperate(a, b, BinaryOperation.SUBTRACT);
@@ -396,7 +391,7 @@ public class GraphOptimizer {
             }
             // mulScalar(0) → zeros constant (detach from input)
             if ("mulScalar".equals(tag) && sp == 0.0 && nInputs == 1) {
-                RereDiffTensor zeros = new RereDiffTensor(new double[(int) node.value().totalSize()], node.shape());
+                RereDiffTensor zeros = new RereDiffTensor(new float[(int) node.value().totalSize()], node.shape());
                 zeros.setOpTag("constant");
                 zeros.setIsLeaf(true);
                 replacements.put(node, zeros);
@@ -425,7 +420,7 @@ public class GraphOptimizer {
         }
 
         RereDiffTensor newRoot = replacements.getOrDefault(root.tensor, root.tensor);
-        return new RereDiffVector(newRoot);
+        return new RereDiffVector((RereDiffTensor) newRoot);
     }
 
     public static int countNodes(IDiffVector root) {

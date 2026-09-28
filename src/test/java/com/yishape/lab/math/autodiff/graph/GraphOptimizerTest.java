@@ -69,13 +69,13 @@ public class GraphOptimizerTest {
 
         // mul(2.0, 3.0) = 6.0
         double[] mulData = new DoubleVectorComputer().binaryOperate(
-            a.value().toDoubleArray(), b.value().toDoubleArray(), BinaryOperation.MULTIPLY);
+            a.toDoubleArray(), b.toDoubleArray(), BinaryOperation.MULTIPLY);
         RereDiffTensor mul = new RereDiffTensor(mulData, new int[] { 1 }, List.of(a, b), self -> {
         }, "mul");
 
         // log(5.0)
         double[] logData = new DoubleVectorComputer().universalOperate(
-            c.value().toDoubleArray(), UniversalOperation.LOG, 0);
+            c.toDoubleArray(), UniversalOperation.LOG, 0);
         RereDiffTensor logN = new RereDiffTensor(logData, new int[] { 1 }, List.of(c), self -> {
         }, "log");
 
@@ -132,7 +132,7 @@ public class GraphOptimizerTest {
         input.setOpTag("constant");
 
         double[] expData = new DoubleVectorComputer().universalOperate(
-            input.value().toDoubleArray(), UniversalOperation.EXP, 0);
+            input.toDoubleArray(), UniversalOperation.EXP, 0);
         RereDiffTensor expN = new RereDiffTensor(expData, new int[] { 1 }, List.of(input), self -> {
         }, "exp");
 
@@ -166,7 +166,7 @@ public class GraphOptimizerTest {
         five.setOpTag("constant");
 
         double[] addData = new DoubleVectorComputer().binaryOperate(
-            x.value().toDoubleArray(), five.value().toDoubleArray(), BinaryOperation.ADD);
+            x.toDoubleArray(), five.toDoubleArray(), BinaryOperation.ADD);
         RereDiffTensor add = new RereDiffTensor(addData, new int[] { 1 }, List.of(x, five), self -> {
         }, "add");
 
@@ -196,7 +196,7 @@ public class GraphOptimizerTest {
         c2.setOpTag("constant");
 
         double[] mulData = new DoubleVectorComputer().binaryOperate(
-            c1.value().toDoubleArray(), c2.value().toDoubleArray(), BinaryOperation.MULTIPLY);
+            c1.toDoubleArray(), c2.toDoubleArray(), BinaryOperation.MULTIPLY);
         RereDiffTensor mul = new RereDiffTensor(mulData, new int[] { 1 }, List.of(c1, c2), self -> {
         }, "mul");
 
@@ -220,7 +220,7 @@ public class GraphOptimizerTest {
 
         // log(2.0)
         double[] logData = new DoubleVectorComputer().universalOperate(
-            two.value().toDoubleArray(), UniversalOperation.LOG, 0);
+            two.toDoubleArray(), UniversalOperation.LOG, 0);
         RereDiffTensor logN = new RereDiffTensor(logData, new int[] { 1 }, List.of(two), self -> {
         }, "log");
 
@@ -234,7 +234,7 @@ public class GraphOptimizerTest {
         three.setIsLeaf(true);
         three.setOpTag("constant");
         double[] mulData = new DoubleVectorComputer().binaryOperate(
-            logData, three.value().toDoubleArray(), BinaryOperation.MULTIPLY);
+            logData, three.toDoubleArray(), BinaryOperation.MULTIPLY);
         RereDiffTensor mulN = new RereDiffTensor(mulData, new int[] { 1 }, List.of(logN, three), self -> {
         }, "mul");
 
@@ -273,7 +273,7 @@ public class GraphOptimizerTest {
         c.setOpTag("constant");
 
         double[] powData = new DoubleVectorComputer().universalOperate(
-            c.value().toDoubleArray(), UniversalOperation.POW, 3.0);
+            c.toDoubleArray(), UniversalOperation.POW, 3.0);
         RereDiffTensor pow = new RereDiffTensor(powData, new int[] { 1 }, List.of(c), self -> {
         }, "pow");
         pow.setScalarParam(3.0);
@@ -306,7 +306,7 @@ public class GraphOptimizerTest {
         c.setOpTag("constant");
 
         double[] addData = new DoubleVectorComputer().binaryOperate(
-            c.value().toDoubleArray(), 5.0, BinaryOperation.ADD);
+            c.toDoubleArray(), 5.0, BinaryOperation.ADD);
         RereDiffTensor add = new RereDiffTensor(addData, new int[] { 2 }, List.of(c), self -> {
         }, "addScalar");
         add.setScalarParam(5.0);
@@ -328,7 +328,7 @@ public class GraphOptimizerTest {
 
         double[] recipData = new DoubleVectorComputer().binaryOperate(
             new DoubleVectorComputer().fill(2, 1.0),
-            c.value().toDoubleArray(), BinaryOperation.DIVIDE);
+            c.toDoubleArray(), BinaryOperation.DIVIDE);
         RereDiffTensor recip = new RereDiffTensor(recipData, new int[] { 2 }, List.of(c), self -> {
         }, "reciprocal");
 
@@ -348,7 +348,7 @@ public class GraphOptimizerTest {
         c.setOpTag("constant");
 
         // rsubScalar(5.0): 5.0 - c[i]
-        double[] neg = new DoubleVectorComputer().negate(c.value().toDoubleArray());
+        double[] neg = new DoubleVectorComputer().negate(c.toDoubleArray());
         double[] rsubData = new DoubleVectorComputer().binaryOperate(neg, 5.0, BinaryOperation.ADD);
         RereDiffTensor rsub = new RereDiffTensor(rsubData, new int[] { 2 }, List.of(c), self -> {
         }, "rsubScalar");
@@ -370,7 +370,7 @@ public class GraphOptimizerTest {
         c.setOpTag("constant");
 
         double sumVal = new DoubleVectorComputer().reduceOperate(
-            c.value().toDoubleArray(), ReduceOperation.SUM);
+            c.toDoubleArray(), ReduceOperation.SUM);
         RereDiffTensor sum = new RereDiffTensor(new double[] { sumVal }, new int[] { 1 }, List.of(c),
             self -> {
             }, "sum");
@@ -388,7 +388,7 @@ public class GraphOptimizerTest {
         // Verify the folded value
         for (RereDiffTensor node : order) {
             if ("constant".equals(node.opTag()) && node != c) {
-                assertEquals(6.0, node.value().toDoubleArray()[0], 1e-10);
+                assertEquals(6.0, node.value().toFloatArray()[0], 1e-10);
             }
         }
     }
@@ -400,7 +400,7 @@ public class GraphOptimizerTest {
         c.setOpTag("constant");
 
         double meanVal = new DoubleVectorComputer().reduceOperate(
-            c.value().toDoubleArray(), ReduceOperation.MEAN);
+            c.toDoubleArray(), ReduceOperation.MEAN);
         RereDiffTensor mean = new RereDiffTensor(new double[] { meanVal }, new int[] { 1 }, List.of(c),
             self -> {
             }, "mean");
@@ -414,7 +414,7 @@ public class GraphOptimizerTest {
         assertFalse(order.contains(mean), "mean of constant should be folded");
         for (RereDiffTensor node : order) {
             if ("constant".equals(node.opTag()) && node != c) {
-                assertEquals(2.0, node.value().toDoubleArray()[0], 1e-10);
+                assertEquals(2.0, node.value().toFloatArray()[0], 1e-10);
             }
         }
     }
@@ -446,7 +446,7 @@ public class GraphOptimizerTest {
 
         // sum the slice
         double sv = new DoubleVectorComputer().reduceOperate(
-            sliceNode.value().toDoubleArray(), ReduceOperation.SUM);
+            sliceNode.toDoubleArray(), ReduceOperation.SUM);
         RereDiffTensor sum = new RereDiffTensor(new double[] { sv }, new int[] { 1 }, List.of(sliceNode),
             self -> {
             }, "sum");
@@ -461,7 +461,7 @@ public class GraphOptimizerTest {
         // sum([1,2,3]) = 6.0
         for (RereDiffTensor node : order) {
             if ("constant".equals(node.opTag()) && node != sliceNode && node != mat) {
-                assertEquals(6.0, node.value().toDoubleArray()[0], 1e-10);
+                assertEquals(6.0, node.value().toFloatArray()[0], 1e-10);
             }
         }
     }
@@ -476,7 +476,7 @@ public class GraphOptimizerTest {
         two.setOpTag("constant");
 
         double[] logData = new DoubleVectorComputer().universalOperate(
-            two.value().toDoubleArray(), UniversalOperation.LOG, 0);
+            two.toDoubleArray(), UniversalOperation.LOG, 0);
         RereDiffTensor logN = new RereDiffTensor(logData, new int[] { 1 }, List.of(two), self -> {
         }, "log");
 
@@ -490,7 +490,7 @@ public class GraphOptimizerTest {
         two2.setOpTag("constant");
 
         double[] logData2 = new DoubleVectorComputer().universalOperate(
-            two2.value().toDoubleArray(), UniversalOperation.LOG, 0);
+            two2.toDoubleArray(), UniversalOperation.LOG, 0);
         RereDiffTensor logN2 = new RereDiffTensor(logData2, new int[] { 1 }, List.of(two2), self -> {
         }, "log");
 
@@ -549,9 +549,9 @@ public class GraphOptimizerTest {
         // plus any constant subgraphs folded
         IDiffVector x = AD.vector(new double[] { 1.0, 2.0, 3.0 });
         // addScalar(0) → identity
-        IDiffVector y = x.add(0.0);
+        IDiffVector y = x.add(0.0f);
         // log is not identity but x is a variable, so log(x) won't be constant-folded
-        IDiffVector z = y.mul(1.0); // mulScalar(1) → identity
+        IDiffVector z = y.mul(1.0f); // mulScalar(1) → identity
         int before = GraphOptimizer.countNodes(z);
         IDiffVector optimized = GraphOptimizer.optimize(z);
         int after = GraphOptimizer.countNodes(optimized);
@@ -577,7 +577,7 @@ public class GraphOptimizerTest {
 
         // Backward should still work after optimization
         optimized.backward();
-        double[] grad = x.getGradient().getData();
+        float[] grad = x.getGradient().getData();
         assertNotNull(grad);
         assertEquals(2.0, grad[0], 1e-10, "Gradient of x * 2.0 should be 2.0");
     }

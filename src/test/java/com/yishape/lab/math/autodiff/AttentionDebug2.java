@@ -17,16 +17,17 @@ public class AttentionDebug2 {
         RereDiffTensor vt = new RereDiffTensor(new double[]{2.0, 1.0, 0.0, -1.0}, 1, 2, 2);
 
         // Print the raw data as stored in the tensor
-        double[] rawQ = qt.toDoubleArray();
+        float[] rawQ = qt.toFloatArray();
         System.out.println(label + ": rawQ=" + java.util.Arrays.toString(rawQ));
-        System.out.println(label + ": rawK=" + java.util.Arrays.toString(kt.toDoubleArray()));
-        System.out.println(label + ": rawV=" + java.util.Arrays.toString(vt.toDoubleArray()));
+        System.out.println(label + ": rawK=" + java.util.Arrays.toString(kt.toFloatArray()));
+        System.out.println(label + ": rawV=" + java.util.Arrays.toString(vt.toFloatArray()));
 
         // Direct computation with DoubleFlatGemm — what should happen
         int seqQ = 2, dk = 2, seqK = 2, dv = 2;
         double scale = 1.0 / Math.sqrt(dk);
-        double[] kT = com.yishape.lab.math.compute.DoubleFlatGemm.flatTranspose(kt.toDoubleArray(), seqK, dk);
-        double[] scoresDirect = com.yishape.lab.math.compute.DoubleFlatGemm.flatMmul(rawQ, seqQ, dk, kT, seqK);
+        double[] rawQd = toDouble(rawQ);
+        double[] kTd = com.yishape.lab.math.compute.DoubleFlatGemm.flatTranspose(toDouble(kt.toFloatArray()), seqK, dk);
+        double[] scoresDirect = com.yishape.lab.math.compute.DoubleFlatGemm.flatMmul(rawQd, seqQ, dk, kTd, seqK);
         System.out.println(label + ": scoresDirect (raw)=" + java.util.Arrays.toString(scoresDirect));
 
         // Scale scores
@@ -49,11 +50,17 @@ public class AttentionDebug2 {
         }
         System.out.println(label + ": attnDirect=" + java.util.Arrays.toString(attnDirect));
 
-        IDiffTensor out = qt.scaledDotProductAttention(kt, vt, null, 0.0);
-        double[] outVal = out.toDoubleArray();
+        IDiffTensor out = qt.scaledDotProductAttention(kt, vt, null, 0.0f);
+        float[] outVal = out.toFloatArray();
         double sum = 0;
-        for (double v : outVal) sum += v;
+        for (float v : outVal) sum += v;
         System.out.println(label + ": ACTUAL out=" + java.util.Arrays.toString(outVal) + " sum=" + sum);
         System.out.println();
+    }
+
+    private static double[] toDouble(float[] f) {
+        double[] d = new double[f.length];
+        for (int i = 0; i < f.length; i++) d[i] = f[i];
+        return d;
     }
 }

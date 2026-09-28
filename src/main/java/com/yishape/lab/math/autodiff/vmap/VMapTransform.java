@@ -54,11 +54,15 @@ public final class VMapTransform {
             }
         }
 
-        double[][] raw = new double[n][];
+        float[][] raw = new float[n][];
         for (int i = 0; i < n; i++) {
             raw[i] = xs.get(i).getValue().getData();
         }
-        double[] stacked = VMap.INSTANCE.stack(raw);
+        // Inline float stack (VMap.stack expects double[][])
+        float[] stacked = new float[n * d];
+        for (int i = 0; i < n; i++) {
+            System.arraycopy(raw[i], 0, stacked, i * d, d);
+        }
 
         IDiffVector batchedInput = AD.vector(stacked);
         BatchedDiffVector bdv = new BatchedDiffVector(batchedInput, n, d);
@@ -91,9 +95,13 @@ public final class VMapTransform {
             }
         }
 
-        double[][] raw = new double[n][];
+        float[][] raw = new float[n][];
         for (int i = 0; i < n; i++) raw[i] = xs.get(i).getValue().getData();
-        double[] stacked = VMap.INSTANCE.stack(raw);
+        // Inline float stack (VMap.stack expects double[][])
+        float[] stacked = new float[n * d];
+        for (int i = 0; i < n; i++) {
+            System.arraycopy(raw[i], 0, stacked, i * d, d);
+        }
 
         IDiffVector batchedInput = AD.vector(stacked);
         BatchedDiffVector bdv = new BatchedDiffVector(batchedInput, n, d);
@@ -104,7 +112,12 @@ public final class VMapTransform {
         if (outDim == 1) {
             return flat.sum();
         }
-        return flat.reshape(n, outDim).sum(0);
+        // Sum across batch dimension using slice (IDiffVector has no reshape)
+        IDiffVector sumResult = flat.slice(0, outDim);
+        for (int i = 1; i < n; i++) {
+            sumResult = sumResult.add(flat.slice(i * outDim, (i + 1) * outDim));
+        }
+        return sumResult;
     }
 
     /**
@@ -124,9 +137,13 @@ public final class VMapTransform {
             }
         }
 
-        double[][] raw = new double[n][];
+        float[][] raw = new float[n][];
         for (int i = 0; i < n; i++) raw[i] = xs.get(i).getValue().getData();
-        double[] stacked = VMap.INSTANCE.stack(raw);
+        // Inline float stack (VMap.stack expects double[][])
+        float[] stacked = new float[n * d];
+        for (int i = 0; i < n; i++) {
+            System.arraycopy(raw[i], 0, stacked, i * d, d);
+        }
 
         IDiffVector batchedInput = AD.vector(stacked);
         BatchedDiffVector bdv = new BatchedDiffVector(batchedInput, n, d);
@@ -137,7 +154,12 @@ public final class VMapTransform {
         if (outDim == 1) {
             return flat.mean();
         }
-        return flat.reshape(n, outDim).sum(0).div(n);
+        // Mean across batch dimension using slice (IDiffVector has no reshape)
+        IDiffVector sumResult = flat.slice(0, outDim);
+        for (int i = 1; i < n; i++) {
+            sumResult = sumResult.add(flat.slice(i * outDim, (i + 1) * outDim));
+        }
+        return sumResult.div((float) n);
     }
 
     // ==================== IDiffTensor vmap ====================

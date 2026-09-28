@@ -23,7 +23,23 @@ import com.yishape.lab.math.plot.svg.SvgPlot;
  */
 public final class Plots {
 
+    // ========== 3D 后端枚举 ==========
+    /**
+     * 三维绘图后端。
+     * <ul>
+     *   <li>{@link #JavaFx} — JavaFX 3D 画布，需 yishape-plot-ext</li>
+     *   <li>{@link #EchartsGL} — ECharts GL 3D，需 yishape-plot-ext</li>
+     * </ul>
+     */
+    public enum PlotProvider3d {
+        /** JavaFX 3D 桌面后端 */
+        JavaFx,
+        /** ECharts GL 3D 后端 */
+        EchartsGL
+    }
+
     private static volatile PlotProvider provider = PlotProvider.Svg;
+    private static volatile PlotProvider3d provider3d = PlotProvider3d.JavaFx;
 
     /**
      * 设置全局默认绘图后端（影响后续所有 {@link #of()} 及基于 {@code of()} 的静态工厂方法）。
@@ -40,6 +56,45 @@ public final class Plots {
     /** 当前全局默认绘图后端 */
     public static PlotProvider getProvider() {
         return provider;
+    }
+
+    /**
+     * 设置全局默认3D绘图后端。
+     *
+     * @param provider3d 3D后端枚举，不可为 {@code null}
+     */
+    public static void setProvider3d(PlotProvider3d provider3d) {
+        if (provider3d == null) {
+            throw new IllegalArgumentException("provider3d must not be null");
+        }
+        Plots.provider3d = provider3d;
+    }
+
+    /** 当前全局默认3D绘图后端 */
+    public static PlotProvider3d getProvider3d() {
+        return provider3d;
+    }
+
+    // ========== 3D Factory Methods 3D工厂方法 ==========
+    /**
+     * 创建默认3D绘图对象（使用当前 {@link PlotProvider3d} 后端）。
+     */
+    public static I3dPlot of3d() {
+        return PlotFactory3d.create(provider3d);
+    }
+
+    /**
+     * 创建指定尺寸的3D绘图对象。
+     */
+    public static I3dPlot of3d(int width, int height) {
+        return PlotFactory3d.create(provider3d, width, height);
+    }
+
+    /**
+     * 创建指定尺寸和主题的3D绘图对象。
+     */
+    public static I3dPlot of3d(int width, int height, String theme) {
+        return PlotFactory3d.create(provider3d, width, height, theme);
     }
 
 //    private Plots() {

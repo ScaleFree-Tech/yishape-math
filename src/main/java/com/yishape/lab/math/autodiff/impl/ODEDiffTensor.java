@@ -1,9 +1,9 @@
 package com.yishape.lab.math.autodiff.impl;
 
 import com.yishape.lab.math.autodiff.IDiffTensor;
-import com.yishape.lab.math.linalg.tensor.IDoubleTensor;
+import com.yishape.lab.math.linalg.tensor.IFloatTensor;
 import com.yishape.lab.math.linalg.tensor.ITensor;
-import com.yishape.lab.math.linalg.tensor.RereDoubleTensor;
+import com.yishape.lab.math.linalg.tensor.RereFloatTensor;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -22,21 +22,21 @@ public class ODEDiffTensor extends RereDiffTensor {
                          double t0, double t1, double dt) {
         super(new double[1], 1); // placeholder, will overwrite in body
         RereDiffTensor z0r = (RereDiffTensor) z0;
-        List<IDoubleTensor> trajectory = new ArrayList<>();
-        IDoubleTensor y0 = z0r.value().copy();
+        List<IFloatTensor> trajectory = new ArrayList<>();
+        IFloatTensor y0 = z0r.value().copy();
         trajectory.add(y0.copy());
-        IDoubleTensor y = integrateForward(dynamics, y0, t0, t1, dt, trajectory);
-        this.setValue((RereDoubleTensor) y);
+        IFloatTensor y = integrateForward(dynamics, y0, t0, t1, dt, trajectory);
+        this.setValue((RereFloatTensor) y);
         this.setIsLeaf(false);
         this.setInputs(new ArrayList<>());
         this.inputs().add(z0r);
         this.setBackwardFn(buildAdjointBackward(dynamics, z0r, trajectory, t0, t1, dt));
     }
 
-    private static IDoubleTensor integrateForward(Function<IDiffTensor, IDiffTensor> dynamics,
-                                                  IDoubleTensor y0, double t0, double t1, double dt,
-                                                  List<IDoubleTensor> trajectory) {
-        IDoubleTensor y = y0;
+    private static IFloatTensor integrateForward(Function<IDiffTensor, IDiffTensor> dynamics,
+                                                  IFloatTensor y0, double t0, double t1, double dt,
+                                                  List<IFloatTensor> trajectory) {
+        IFloatTensor y = y0;
         double t = t0;
         while (t < t1) {
             double h = Math.min(dt, t1 - t);
@@ -47,58 +47,60 @@ public class ODEDiffTensor extends RereDiffTensor {
         return y;
     }
 
-    private static IDoubleTensor rk4Step(Function<IDiffTensor, IDiffTensor> dynamics,
-                                         IDoubleTensor y, double h) {
-        IDoubleTensor k1 = evalDynamics(dynamics, y);
-        IDoubleTensor k2 = evalDynamics(dynamics, y.add(k1.mul(h / 2.0)));
-        IDoubleTensor k3 = evalDynamics(dynamics, y.add(k2.mul(h / 2.0)));
-        IDoubleTensor k4 = evalDynamics(dynamics, y.add(k3.mul(h)));
-        return y.add(k1.add(k2.mul(2.0)).add(k3.mul(2.0)).add(k4).mul(h / 6.0));
+    private static IFloatTensor rk4Step(Function<IDiffTensor, IDiffTensor> dynamics,
+                                         IFloatTensor y, double h) {
+        float hf = (float) h;
+        IFloatTensor k1 = evalDynamics(dynamics, y);
+        IFloatTensor k2 = evalDynamics(dynamics, y.add(k1.mul(hf / 2.0f)));
+        IFloatTensor k3 = evalDynamics(dynamics, y.add(k2.mul(hf / 2.0f)));
+        IFloatTensor k4 = evalDynamics(dynamics, y.add(k3.mul(hf)));
+        return y.add(k1.add(k2.mul(2.0f)).add(k3.mul(2.0f)).add(k4).mul(hf / 6.0f));
     }
 
     /** Evaluate dynamics as a pure tensor function (no gradient tracking). */
-    private static IDoubleTensor evalDynamics(Function<IDiffTensor, IDiffTensor> dynamics,
-                                              IDoubleTensor z) {
-        RereDiffTensor zv = new RereDiffTensor(z.toDoubleArray(), z.shape());
+    private static IFloatTensor evalDynamics(Function<IDiffTensor, IDiffTensor> dynamics,
+                                              IFloatTensor z) {
+        RereDiffTensor zv = new RereDiffTensor(z.toFloatArray(), z.shape());
         return ((RereDiffTensor) dynamics.apply(zv)).value();
     }
 
     private static Consumer<RereDiffTensor> buildAdjointBackward(
             Function<IDiffTensor, IDiffTensor> dynamics, RereDiffTensor z0r,
-            List<IDoubleTensor> trajectory, double t0, double t1, double dt) {
+            List<IFloatTensor> trajectory, double t0, double t1, double dt) {
         return (self) -> {
-            IDoubleTensor a = ITensor.tensor(self.gradData().clone(), trajectory.get(0).shape());
+            IFloatTensor a = IFloatTensor.tensor(self.gradData().clone(), trajectory.get(0).shape());
             for (int i = trajectory.size() - 1; i > 0; i--) {
                 double h = (i == trajectory.size() - 1)
                     ? t1 - (t0 + (trajectory.size() - 2) * dt) : dt;
-                IDoubleTensor zi = trajectory.get(i);
+                IFloatTensor zi = trajectory.get(i);
                 a = adjointRk4Step(dynamics, zi, a, -Math.abs(h));
             }
-            z0r.accGrad(a.toDoubleArray());
+            z0r.accGrad(a.toFloatArray());
         };
     }
 
-    private static IDoubleTensor adjointRk4Step(Function<IDiffTensor, IDiffTensor> dynamics,
-                                                IDoubleTensor z, IDoubleTensor a, double h) {
+    private static IFloatTensor adjointRk4Step(Function<IDiffTensor, IDiffTensor> dynamics,
+                                                IFloatTensor z, IFloatTensor a, double h) {
         // Adjoint equation: da/dt = -J^T*a = -VJP.  The RK4 assumes dz/dt = f(z),
         // so we negate h to account for the extra negative in the adjoint.
-        IDoubleTensor k1 = computeVJP(dynamics, z, a);
-        IDoubleTensor k2 = computeVJP(dynamics, z, a.add(k1.mul(-h / 2.0)));
-        IDoubleTensor k3 = computeVJP(dynamics, z, a.add(k2.mul(-h / 2.0)));
-        IDoubleTensor k4 = computeVJP(dynamics, z, a.add(k3.mul(-h)));
-        return a.add(k1.add(k2.mul(2.0)).add(k3.mul(2.0)).add(k4).mul(-h / 6.0));
+        float hf = (float) h;
+        IFloatTensor k1 = computeVJP(dynamics, z, a);
+        IFloatTensor k2 = computeVJP(dynamics, z, a.add(k1.mul(-hf / 2.0f)));
+        IFloatTensor k3 = computeVJP(dynamics, z, a.add(k2.mul(-hf / 2.0f)));
+        IFloatTensor k4 = computeVJP(dynamics, z, a.add(k3.mul(-hf)));
+        return a.add(k1.add(k2.mul(2.0f)).add(k3.mul(2.0f)).add(k4).mul(-hf / 6.0f));
     }
 
     /** Vector-Jacobian product ∂(dynamics(z))ᵀ·a via one local backward pass. / 单次局部反向求 VJP。 */
-    private static IDoubleTensor computeVJP(Function<IDiffTensor, IDiffTensor> dynamics,
-                                            IDoubleTensor z, IDoubleTensor a) {
-        RereDiffTensor zv = new RereDiffTensor(z.toDoubleArray(), z.shape());
+    private static IFloatTensor computeVJP(Function<IDiffTensor, IDiffTensor> dynamics,
+                                            IFloatTensor z, IFloatTensor a) {
+        RereDiffTensor zv = new RereDiffTensor(z.toFloatArray(), z.shape());
         RereDiffTensor fz = (RereDiffTensor) dynamics.apply(zv);
-        fz.setGradData(a.toDoubleArray());  // set gradient directly (no ThreadLocal state)
+        fz.setGradData(a.toFloatArray());  // set gradient directly (no ThreadLocal state)
         fz.propagateGrad();           // backward with local collections (safe for nested calls)
-        double[] grad = zv.gradData();
+        float[] grad = zv.gradData();
         zv.setGradData(null);               // clean up to avoid memory leak
         zv.setRequiresGrad(false);      // detach local graph
-        return ITensor.tensor(grad, z.shape());
+        return IFloatTensor.tensor(grad, z.shape());
     }
 }

@@ -37,11 +37,11 @@ public class RereOnlineLAMB implements IOnlineOptimizer {
 
     private static final YishapeLogger log = YishapeLogger.getLogger(RereOnlineLAMB.class);
 
-    private double learningRate = 0.001;
-    private double beta1 = 0.9;
-    private double beta2 = 0.999;
-    private double epsilon = 1e-6;
-    private double weightDecay = 0.01;
+    private float learningRate = 0.001f;
+    private float beta1 = 0.9f;
+    private float beta2 = 0.999f;
+    private float epsilon = 1e-6f;
+    private float weightDecay = 0.01f;
     private boolean verbose = false;
     private boolean skipGradientValidation = false;
 
@@ -53,25 +53,25 @@ public class RereOnlineLAMB implements IOnlineOptimizer {
 
     public RereOnlineLAMB() {}
 
-    public RereOnlineLAMB(double learningRate) {
-        setLearningRate(learningRate);
+    public RereOnlineLAMB(float learningRate) {
+        setLearningRate((float)learningRate);
     }
 
-    public RereOnlineLAMB(double learningRate, double beta1, double beta2) {
-        setLearningRate(learningRate);
+    public RereOnlineLAMB(float learningRate, float beta1, float beta2) {
+        setLearningRate((float)learningRate);
         setBeta1(beta1);
         setBeta2(beta2);
     }
 
-    public RereOnlineLAMB(double learningRate, double beta1, double beta2, double weightDecay) {
-        setLearningRate(learningRate);
+    public RereOnlineLAMB(float learningRate, float beta1, float beta2, float weightDecay) {
+        setLearningRate((float)learningRate);
         setBeta1(beta1);
         setBeta2(beta2);
         setWeightDecay(weightDecay);
     }
 
-    public RereOnlineLAMB(double learningRate, double beta1, double beta2, double epsilon, double weightDecay) {
-        setLearningRate(learningRate);
+    public RereOnlineLAMB(float learningRate, float beta1, float beta2, float epsilon, float weightDecay) {
+        setLearningRate((float)learningRate);
         setBeta1(beta1);
         setBeta2(beta2);
         setEpsilon(epsilon);
@@ -106,8 +106,8 @@ public class RereOnlineLAMB implements IOnlineOptimizer {
         }
         if (!skipGradientValidation) {
             for (int i = 0; i < gradient.size(); i++) {
-                double val = gradient.get(i);
-                if (Double.isNaN(val) || Double.isInfinite(val)) {
+                float val = (float)gradient.get(i);
+                if (Float.isNaN(val) || Float.isInfinite(val)) {
                     throw new IllegalArgumentException("梯度包含无效值 (NaN 或 Infinity)");
                 }
             }
@@ -115,49 +115,49 @@ public class RereOnlineLAMB implements IOnlineOptimizer {
 
         currentStep++;
 
-        double[] p = ((com.yishape.lab.math.linalg.IDoubleVector) currentParams).getData();
-        double[] mArr = ((com.yishape.lab.math.linalg.IDoubleVector) m).getData();
-        double[] vArr = ((com.yishape.lab.math.linalg.IDoubleVector) v).getData();
-        double[] g = ((com.yishape.lab.math.linalg.IDoubleVector) gradient).getData();
+        float[] p = ((com.yishape.lab.math.linalg.IFloatVector) currentParams).getData();
+        float[] mArr = ((com.yishape.lab.math.linalg.IFloatVector) m).getData();
+        float[] vArr = ((com.yishape.lab.math.linalg.IFloatVector) v).getData();
+        float[] g = ((com.yishape.lab.math.linalg.IFloatVector) gradient).getData();
         int n = p.length;
 
-        double[] newM = new double[n];
-        double[] newV = new double[n];
-        double[] uArr = new double[n];
-        double[] newP = new double[n];
+        float[] newM = new float[n];
+        float[] newV = new float[n];
+        float[] uArr = new float[n];
+        float[] newP = new float[n];
 
-        double bc1 = Math.max(1.0 - Math.pow(beta1, currentStep), 1e-12);
-        double bc2 = Math.max(1.0 - Math.pow(beta2, currentStep), 1e-12);
-        double invBc1 = 1.0 / bc1;
-        double invBc2 = 1.0 / bc2;
-        double oneMinusBeta1 = 1.0 - beta1;
-        double oneMinusBeta2 = 1.0 - beta2;
-        double wd = weightDecay;
-        double eps = epsilon;
-        double lr = learningRate;
+        float bc1 = (float)Math.max(1.0 - Math.pow(beta1, currentStep), 1e-12);
+        float bc2 = (float)Math.max(1.0 - Math.pow(beta2, currentStep), 1e-12);
+        float invBc1 = 1.0f / bc1;
+        float invBc2 = 1.0f / bc2;
+        float oneMinusBeta1 = 1.0f - beta1;
+        float oneMinusBeta2 = 1.0f - beta2;
+        float wd = weightDecay;
+        float eps = epsilon;
+        float lr = learningRate;
 
-        double paramNormSq = 0.0;
-        double updateNormSq = 0.0;
+        float paramNormSq = 0.0f;
+        float updateNormSq = 0.0f;
         for (int i = 0; i < n; i++) {
-            double mi = beta1 * mArr[i] + oneMinusBeta1 * g[i];
+            float mi = beta1 * mArr[i] + oneMinusBeta1 * g[i];
             newM[i] = mi;
-            double vi = beta2 * vArr[i] + oneMinusBeta2 * g[i] * g[i];
+            float vi = beta2 * vArr[i] + oneMinusBeta2 * g[i] * g[i];
             newV[i] = vi;
-            double ui = mi * invBc1 / (Math.sqrt(vi * invBc2) + eps) + wd * p[i];
+            float ui = (float)(mi * invBc1 / (Math.sqrt(vi * invBc2) + eps) + wd * p[i]);
             uArr[i] = ui;
             paramNormSq += p[i] * p[i];
             updateNormSq += ui * ui;
         }
 
-        double trustRatio = Math.sqrt(paramNormSq) / (Math.sqrt(updateNormSq) + 1e-12);
+        float trustRatio = (float)(Math.sqrt(paramNormSq) / (Math.sqrt(updateNormSq) + 1e-12f));
 
         for (int i = 0; i < n; i++) {
             newP[i] = p[i] - lr * trustRatio * uArr[i];
         }
 
-        currentParams = com.yishape.lab.math.linalg.IDoubleVector.of(newP);
-        m = com.yishape.lab.math.linalg.IDoubleVector.of(newM);
-        v = com.yishape.lab.math.linalg.IDoubleVector.of(newV);
+        currentParams = com.yishape.lab.math.linalg.IFloatVector.of(newP);
+        m = com.yishape.lab.math.linalg.IFloatVector.of(newM);
+        v = com.yishape.lab.math.linalg.IFloatVector.of(newV);
 
         if (verbose && currentStep % 1000 == 0) {
             log.debug("LAMB step {}: lr={}, trustRatio={}", currentStep, learningRate, trustRatio);
@@ -167,7 +167,7 @@ public class RereOnlineLAMB implements IOnlineOptimizer {
     }
 
     @Override
-    public IVector step(IVector gradient, double loss) {
+    public IVector step(IVector gradient, float loss) {
         return step(gradient);
     }
 
@@ -189,11 +189,11 @@ public class RereOnlineLAMB implements IOnlineOptimizer {
     }
 
     @Override
-    public double getCurrentLearningRate() { return learningRate; }
+    public float getCurrentLearningRate() { return learningRate; }
 
     @Override
-    public void setLearningRate(double learningRate) {
-        if (learningRate <= 0.0 || Double.isNaN(learningRate) || Double.isInfinite(learningRate)) {
+    public void setLearningRate(float learningRate) {
+        if (learningRate <= 0.0 || Float.isNaN(learningRate) || Float.isInfinite(learningRate)) {
             throw new IllegalArgumentException("学习率必须大于0");
         }
         this.learningRate = learningRate;
@@ -231,29 +231,29 @@ public class RereOnlineLAMB implements IOnlineOptimizer {
 
     // ---- getters/setters ----
 
-    public double getBeta1() { return beta1; }
-    public RereOnlineLAMB setBeta1(double beta1) {
+    public float getBeta1() { return beta1; }
+    public RereOnlineLAMB setBeta1(float beta1) {
         if (beta1 < 0.0 || beta1 >= 1.0) throw new IllegalArgumentException("beta1 必须在 [0, 1)");
         this.beta1 = beta1;
         return this;
     }
 
-    public double getBeta2() { return beta2; }
-    public RereOnlineLAMB setBeta2(double beta2) {
+    public float getBeta2() { return beta2; }
+    public RereOnlineLAMB setBeta2(float beta2) {
         if (beta2 < 0.0 || beta2 >= 1.0) throw new IllegalArgumentException("beta2 必须在 [0, 1)");
         this.beta2 = beta2;
         return this;
     }
 
-    public double getEpsilon() { return epsilon; }
-    public RereOnlineLAMB setEpsilon(double epsilon) {
+    public float getEpsilon() { return epsilon; }
+    public RereOnlineLAMB setEpsilon(float epsilon) {
         if (epsilon <= 0.0) throw new IllegalArgumentException("epsilon 必须大于0");
         this.epsilon = epsilon;
         return this;
     }
 
-    public double getWeightDecay() { return weightDecay; }
-    public RereOnlineLAMB setWeightDecay(double weightDecay) {
+    public float getWeightDecay() { return weightDecay; }
+    public RereOnlineLAMB setWeightDecay(float weightDecay) {
         if (weightDecay < 0.0) throw new IllegalArgumentException("权重衰减必须 >= 0");
         this.weightDecay = weightDecay;
         return this;
@@ -266,33 +266,33 @@ public class RereOnlineLAMB implements IOnlineOptimizer {
     public RereOnlineLAMB setSkipGradientValidation(boolean skip) { this.skipGradientValidation = skip; return this; }
 
     @Override
-    public Map<String, double[]> optimizerStateDict() {
-        Map<String, double[]> state = new LinkedHashMap<>();
+    public Map<String, float[]> optimizerStateDict() {
+        Map<String, float[]> state = new LinkedHashMap<>();
         state.put("m", toPrimitiveArray(m));
         state.put("v", toPrimitiveArray(v));
-        state.put("step", new double[]{currentStep});
+        state.put("step", new float[]{currentStep});
         return state;
     }
 
     @Override
-    public void loadOptimizerStateDict(Map<String, double[]> stateDict) {
-        double[] mData = stateDict.get("m");
-        double[] vData = stateDict.get("v");
-        double[] stepData = stateDict.get("step");
+    public void loadOptimizerStateDict(Map<String, float[]> stateDict) {
+        float[] mData = stateDict.get("m");
+        float[] vData = stateDict.get("v");
+        float[] stepData = stateDict.get("step");
         if (mData != null && m == null) m = currentParams.copy().multiplyByScalar(0.0);
         if (mData != null) setVectorData(m, mData);
         if (vData != null) setVectorData(v, vData);
         if (stepData != null && stepData.length > 0) this.currentStep = (int) stepData[0];
     }
 
-    private static double[] toPrimitiveArray(IVector vec) {
-        if (vec == null) return new double[0];
-        double[] arr = new double[vec.size()];
-        for (int i = 0; i < vec.size(); i++) arr[i] = vec.get(i);
+    private static float[] toPrimitiveArray(IVector vec) {
+        if (vec == null) return new float[0];
+        float[] arr = new float[vec.size()];
+        for (int i = 0; i < vec.size(); i++) arr[i] = (float)vec.get(i);
         return arr;
     }
 
-    private static void setVectorData(IVector vec, double[] data) {
+    private static void setVectorData(IVector vec, float[] data) {
         if (vec == null || data == null) return;
         int n = Math.min(vec.size(), data.length);
         for (int i = 0; i < n; i++) vec.set(i, data[i]);

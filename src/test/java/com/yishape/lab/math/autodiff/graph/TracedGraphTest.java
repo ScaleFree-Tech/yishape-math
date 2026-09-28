@@ -169,15 +169,18 @@ public class TracedGraphTest {
         assertEquals(rEager.loss(), rTrace.loss(), 1e-4,
             "traced loss must match eager native loss");
 
-        double[] eagerGradW = gradForLeaf(rEager, wT);
-        double[] traceGradW = gradForLeaf(rTrace, wT);
-        assertArrayEquals(eagerGradW, traceGradW, 1e-4,
+        float[] eagerGradW = gradForLeaf(rEager, wT);
+        float[] traceGradW = gradForLeaf(rTrace, wT);
+        assertArrayEquals(eagerGradW, traceGradW, 1e-4f,
             "traced grads must match eager native grads");
 
         loss.backward();
-        assertArrayEquals(wT.gradData(), traceGradW, 1e-4,
+        float[] cpuGradWF = wT.gradData();
+        float[] cpuGradW = new float[cpuGradWF.length];
+        for (int i = 0; i < cpuGradWF.length; i++) cpuGradW[i] = cpuGradWF[i];
+        assertArrayEquals(cpuGradW, traceGradW, 1e-4f,
             "traced grads must match CPU backward");
-        assertArrayEquals(new double[]{3, 4, 5}, traceGradW, 1e-4);
+        assertArrayEquals(new float[]{3, 4, 5}, traceGradW, 1e-4f);
     }
 
     /** HPC mirror of {@link #traceReplayGradIdentityGpu}. */
@@ -197,7 +200,7 @@ public class TracedGraphTest {
         NativeGraphResult rTrace = HpcGraphExecutor.tryExecutePureFromTrace(trace);
         assertNotNull(rTrace, "traced HPC replay should succeed when eager did");
         assertEquals(rEager.loss(), rTrace.loss(), 1e-4);
-        assertArrayEquals(gradForLeaf(rEager, wT), gradForLeaf(rTrace, wT), 1e-4);
+        assertArrayEquals(gradForLeaf(rEager, wT), gradForLeaf(rTrace, wT), 1e-4f);
     }
 
     // ==================== Graceful null (always runs) ====================
@@ -290,7 +293,7 @@ public class TracedGraphTest {
 
     // ==================== helpers ====================
 
-    private static double[] gradForLeaf(NativeGraphResult r, RereDiffTensor leaf) {
+    private static float[] gradForLeaf(NativeGraphResult r, RereDiffTensor leaf) {
         for (int i = 0; i < r.leaves().size(); i++) {
             if (r.leaves().get(i) == leaf) return r.grads().get(i);
         }

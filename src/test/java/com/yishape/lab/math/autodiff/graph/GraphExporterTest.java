@@ -63,7 +63,7 @@ public class GraphExporterTest {
     @Test
     void testMulScalarOpTag() {
         IDiffVector x = AD.vector(new double[]{1, 2, 3});
-        IDiffVector loss = x.mul(3.0).sum();
+        IDiffVector loss = x.mul(3.0f).sum();
         String json = GraphExporter.toJson((RereDiffVector) loss);
         assertTrue(json.contains("\"op\":\"mulScalar\""));
         assertTrue(json.contains("\"scalar\":3.0"));
@@ -186,7 +186,7 @@ public class GraphExporterTest {
     @Test
     void testParam2IncludedForClamp() {
         IDiffVector x = AD.vector(new double[]{1, 2, 3});
-        IDiffVector loss = x.clamp(-1.0, 2.0).sum();
+        IDiffVector loss = x.clamp(-1.0f, 2.0f).sum();
         String json = GraphExporter.toJson((RereDiffVector) loss);
         assertTrue(json.contains("\"param2\":"));
     }

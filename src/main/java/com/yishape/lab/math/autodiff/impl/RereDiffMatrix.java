@@ -7,10 +7,9 @@ import java.util.Random;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 
-import com.yishape.lab.math.linalg.IDoubleMatrix;
-import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatMatrix;
 import com.yishape.lab.math.linalg.IMatrix;
-import com.yishape.lab.math.linalg.tensor.RereDoubleTensor;
+import com.yishape.lab.math.linalg.tensor.RereFloatTensor;
 import com.yishape.lab.util.YishapeLogger;
 import com.yishape.lab.math.autodiff.IDiffVector;
 import com.yishape.lab.math.autodiff.IDiffMatrix;
@@ -40,12 +39,12 @@ public class RereDiffMatrix implements IDiffMatrix, Serializable {
         this.tensor = tensor;
     }
 
-    /** Create a leaf matrix from an IDoubleMatrix. The underlying data is defensively copied. */
-    public RereDiffMatrix(IDoubleMatrix value) {
-        double[][] data = value.getData();
+    /** Create a leaf matrix from an IFloatMatrix. The underlying data is defensively copied. */
+    public RereDiffMatrix(IFloatMatrix value) {
+        float[][] data = value.getData();
         int rows = data.length;
         int cols = rows > 0 ? data[0].length : 0;
-        double[] flat = new double[rows * cols];
+        float[] flat = new float[rows * cols];
         for (int i = 0; i < rows; i++) {
             System.arraycopy(data[i], 0, flat, i * cols, cols);
         }
@@ -65,8 +64,8 @@ public class RereDiffMatrix implements IDiffMatrix, Serializable {
     // ==================== Value / gradient access ====================
 
     @Override
-    public IDoubleMatrix getValue() {
-        double[] flat = tensor.value().toDoubleArray();
+    public IFloatMatrix getValue() {
+        float[] flat = tensor.value().toFloatArray();
         int[] shape = tensor.shape();
         int rows, cols;
         if (shape.length == 2) {
@@ -83,12 +82,12 @@ public class RereDiffMatrix implements IDiffMatrix, Serializable {
         } else {
             throw new IllegalStateException("Expected 1D or 2D tensor, got shape: " + java.util.Arrays.toString(shape));
         }
-        return IDoubleMatrix.fromArray(flat, rows, cols);
+        return IFloatMatrix.fromArray(flat, rows, cols);
     }
 
     @Override
-    public IDoubleMatrix getGradient() {
-        double[] g = tensor.gradData();
+    public IFloatMatrix getGradient() {
+        float[] g = tensor.gradData();
         if (g == null) return null;
         int[] shape = tensor.shape();
         int rows, cols;
@@ -104,8 +103,8 @@ public class RereDiffMatrix implements IDiffMatrix, Serializable {
         } else {
             throw new IllegalStateException("Expected 1D or 2D tensor, got shape: " + java.util.Arrays.toString(shape));
         }
-        double[] copy = g.clone();
-        return IDoubleMatrix.fromArray(copy, rows, cols);
+        float[] copy = g.clone();
+        return IFloatMatrix.fromArray(copy, rows, cols);
     }
 
     @Override
@@ -126,17 +125,17 @@ public class RereDiffMatrix implements IDiffMatrix, Serializable {
     }
 
     @Override
-    public void backward(IDoubleMatrix initialGradient) {
+    public void backward(IFloatMatrix initialGradient) {
         backward(initialGradient, false);
     }
 
     @Override
-    public void backward(IDoubleMatrix initialGradient, boolean retainGraph) {
+    public void backward(IFloatMatrix initialGradient, boolean retainGraph) {
         if (!tensor.requiresGrad()) return;
-        double[][] gd = initialGradient.getData();
+        float[][] gd = initialGradient.getData();
         int rows = gd.length;
         int cols = rows > 0 ? gd[0].length : 0;
-        double[] flat = new double[rows * cols];
+        float[] flat = new float[rows * cols];
         for (int i = 0; i < rows; i++) {
             System.arraycopy(gd[i], 0, flat, i * cols, cols);
         }
@@ -159,14 +158,14 @@ public class RereDiffMatrix implements IDiffMatrix, Serializable {
         return new RereDiffMatrix(gradTensor);
     }
 
-    // ==================== AccGrad bridge (IDoubleMatrix → flat array) ====================
+    // ==================== AccGrad bridge (IFloatMatrix → flat array) ====================
 
     /** Accumulates gradient from a 2D matrix. Used by FusedMatrixOps and external code. */
-    void accGrad(IDoubleMatrix grad) {
-        double[][] gd = grad.getData();
+    void accGrad(IFloatMatrix grad) {
+        float[][] gd = grad.getData();
         int rows = gd.length;
         int cols = rows > 0 ? gd[0].length : 0;
-        double[] flat = new double[rows * cols];
+        float[] flat = new float[rows * cols];
         for (int i = 0; i < rows; i++) {
             System.arraycopy(gd[i], 0, flat, i * cols, cols);
         }
@@ -174,10 +173,10 @@ public class RereDiffMatrix implements IDiffMatrix, Serializable {
     }
 
     /** Takes ownership of a freshly-allocated 2D array, flattening into tensor gradient. */
-    void accGradDirect(double[][] data) {
+    void accGradDirect(float[][] data) {
         int rows = data.length;
         int cols = rows > 0 ? data[0].length : 0;
-        double[] flat = new double[rows * cols];
+        float[] flat = new float[rows * cols];
         for (int i = 0; i < rows; i++) {
             System.arraycopy(data[i], 0, flat, i * cols, cols);
         }
@@ -242,32 +241,32 @@ public class RereDiffMatrix implements IDiffMatrix, Serializable {
 
     @Override
     public IDiffMatrix add(double scalar) {
-        return wrap((RereDiffTensor) tensor.add(scalar));
+        return wrap((RereDiffTensor) tensor.add((float) scalar));
     }
 
     @Override
     public IDiffMatrix sub(double scalar) {
-        return wrap((RereDiffTensor) tensor.sub(scalar));
+        return wrap((RereDiffTensor) tensor.sub((float) scalar));
     }
 
     @Override
     public IDiffMatrix mul(double scalar) {
-        return wrap((RereDiffTensor) tensor.mul(scalar));
+        return wrap((RereDiffTensor) tensor.mul((float) scalar));
     }
 
     @Override
     public IDiffMatrix div(double scalar) {
-        return wrap((RereDiffTensor) tensor.div(scalar));
+        return wrap((RereDiffTensor) tensor.div((float) scalar));
     }
 
     @Override
     public IDiffMatrix rsub(double scalar) {
-        return wrap((RereDiffTensor) tensor.rsub(scalar));
+        return wrap((RereDiffTensor) tensor.rsub((float) scalar));
     }
 
     @Override
     public IDiffMatrix rdiv(double scalar) {
-        return wrap((RereDiffTensor) tensor.rdiv(scalar));
+        return wrap((RereDiffTensor) tensor.rdiv((float) scalar));
     }
 
     // ==================== Unary ====================
@@ -279,7 +278,7 @@ public class RereDiffMatrix implements IDiffMatrix, Serializable {
 
     @Override
     public IDiffMatrix pow(double n) {
-        return wrap((RereDiffTensor) tensor.pow(n));
+        return wrap((RereDiffTensor) tensor.pow((float) n));
     }
 
     // ==================== Element-wise math ====================
@@ -331,12 +330,12 @@ public class RereDiffMatrix implements IDiffMatrix, Serializable {
 
     @Override
     public IDiffMatrix leakyRelu(double alpha) {
-        return wrap((RereDiffTensor) tensor.leakyRelu(alpha));
+        return wrap((RereDiffTensor) tensor.leakyRelu((float) alpha));
     }
 
     @Override
     public IDiffMatrix elu(double alpha) {
-        return wrap((RereDiffTensor) tensor.elu(alpha));
+        return wrap((RereDiffTensor) tensor.elu((float) alpha));
     }
 
     @Override
@@ -356,17 +355,17 @@ public class RereDiffMatrix implements IDiffMatrix, Serializable {
 
     @Override
     public IDiffMatrix softplus(double beta) {
-        return wrap((RereDiffTensor) tensor.softplus(beta));
+        return wrap((RereDiffTensor) tensor.softplus((float) beta));
     }
 
     @Override
     public IDiffMatrix hardtanh(double minVal, double maxVal) {
-        return wrap((RereDiffTensor) tensor.hardtanh(minVal, maxVal));
+        return wrap((RereDiffTensor) tensor.hardtanh((float) minVal, (float) maxVal));
     }
 
     @Override
     public IDiffMatrix clamp(double min, double max) {
-        return wrap((RereDiffTensor) tensor.clamp(min, max));
+        return wrap((RereDiffTensor) tensor.clamp((float) min, (float) max));
     }
 
     // ==================== Normalization ====================
@@ -375,19 +374,19 @@ public class RereDiffMatrix implements IDiffMatrix, Serializable {
     public IDiffMatrix layerNorm(IDiffVector gamma, IDiffVector beta, double eps) {
         RereDiffVector gr = RereDiffVector.resolveToRere(gamma);
         RereDiffVector br = RereDiffVector.resolveToRere(beta);
-        return wrap((RereDiffTensor) tensor.layerNorm(gr.tensor, br.tensor, eps));
+        return wrap((RereDiffTensor) tensor.layerNorm(gr.tensor, br.tensor, (float) eps));
     }
 
     @Override
     public IDiffMatrix batchNorm(IDiffVector gamma, IDiffVector beta, double eps) {
         RereDiffVector gr = RereDiffVector.resolveToRere(gamma);
         RereDiffVector br = RereDiffVector.resolveToRere(beta);
-        return wrap((RereDiffTensor) tensor.batchNorm(gr.tensor, br.tensor, eps));
+        return wrap((RereDiffTensor) tensor.batchNorm(gr.tensor, br.tensor, (float) eps));
     }
 
     @Override
     public IDiffMatrix dropout(double p) {
-        return wrap((RereDiffTensor) tensor.dropout(p));
+        return wrap((RereDiffTensor) tensor.dropout((float) p));
     }
 
     // ==================== Reductions ====================
@@ -411,7 +410,7 @@ public class RereDiffMatrix implements IDiffMatrix, Serializable {
         int[] shape = tensor.shape();
         long n = (long) shape[0] * shape[1];
         RereDiffTensor summed = (RereDiffTensor) tensor.sum();
-        RereDiffTensor result = (RereDiffTensor) summed.div((double) n);
+        RereDiffTensor result = (RereDiffTensor) summed.div((float) n);
         // reshape to 1x1
         if (result.shape().length > 0 && result.shape()[0] != 1) {
             return wrap((RereDiffTensor) result.reshape(1, 1));
@@ -430,7 +429,7 @@ public class RereDiffMatrix implements IDiffMatrix, Serializable {
         int[] shape = tensor.shape();
         long n = (long) shape[0] * shape[1];
         RereDiffTensor summed = (RereDiffTensor) tensor.sum();
-        RereDiffTensor result = (RereDiffTensor) summed.div((double) n);
+        RereDiffTensor result = (RereDiffTensor) summed.div((float) n);
         return new RereDiffVector(result);
     }
 
@@ -548,12 +547,12 @@ public class RereDiffMatrix implements IDiffMatrix, Serializable {
         if (!tensor.isLeaf()) {
             throw new IllegalStateException("mulInPlace only allowed on leaf variables");
         }
-        RereDoubleTensor val = tensor.value();
-        double[] data = val.toDoubleArray();
+        RereFloatTensor val = tensor.value();
+        float[] data = val.toFloatArray();
         for (int i = 0; i < data.length; i++) {
-            data[i] *= scalar;
+            data[i] *= (float) scalar;
         }
-        tensor.setValue(new RereDoubleTensor(data, val.shape()));
+        tensor.setValue(new RereFloatTensor(data, val.shape()));
         tensor.setGradData(null);
         return this;
     }
@@ -573,9 +572,9 @@ public class RereDiffMatrix implements IDiffMatrix, Serializable {
     // ==================== Comparison ====================
 
     @Override
-    public boolean[][] ge(IMatrix<Double> other) {
-        double[][] thisData = getValue().getData();
-        double[][] otherData = ((IDoubleMatrix) other).getData();
+    public boolean[][] ge(IMatrix<Float> other) {
+        float[][] thisData = getValue().getData();
+        float[][] otherData = ((IFloatMatrix) other).getData();
         int rows = thisData.length;
         int cols = rows > 0 ? thisData[0].length : 0;
         boolean[][] result = new boolean[rows][cols];

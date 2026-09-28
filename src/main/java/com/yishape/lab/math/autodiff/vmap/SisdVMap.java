@@ -4,8 +4,8 @@ import java.util.Random;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.Future;
 
-import com.yishape.lab.math.compute.DoubleFlatGemm;
-import com.yishape.lab.math.compute.SISDDoubleComputer;
+import com.yishape.lab.math.compute.FloatFlatGemm;
+import com.yishape.lab.math.compute.SISDFloatComputer;
 import com.yishape.lab.math.compute.ops.BinaryOperation;
 import com.yishape.lab.math.compute.ops.ReduceOperation;
 import static com.yishape.lab.math.compute.ops.ReduceOperation.MAX;
@@ -22,7 +22,7 @@ import com.yishape.lab.util.YishapeLogger;
 /**
  * Pure Java vmap backend. Always available — the final fallback.
  * Uses ForkJoin for large batches in reductions and delegates element-wise
- * operations to {@link SISDDoubleComputer}.
+ * operations to {@link SISDFloatComputer}.
  *
  * @author lteb2
  */
@@ -33,20 +33,20 @@ final class SisdVMap implements IVMap {
     private static final int PARALLEL_REDUCE_THRESHOLD = 256;
     private static final long PARALLEL_ELEMENT_THRESHOLD = 100_000L;
 
-    private static final SISDDoubleComputer SISD = new SISDDoubleComputer();
+    private static final SISDFloatComputer SISD = new SISDFloatComputer();
 
     SisdVMap() {}
 
     // ---- stack / unstack ----
 
     @Override
-    public double[] stack(double[][] arrays) {
+    public float[] stack(float[][] arrays) {
         if (arrays == null || arrays.length == 0) {
             throw new IllegalArgumentException("stack requires non-empty input");
         }
         int n = arrays.length;
         int d = arrays[0].length;
-        double[] result = new double[n * d];
+        float[] result = new float[n * d];
         for (int i = 0; i < n; i++) {
             if (arrays[i].length != d) {
                 throw new IllegalArgumentException(
@@ -58,11 +58,11 @@ final class SisdVMap implements IVMap {
     }
 
     @Override
-    public double[][] unstack(double[] flat, int n, int d) {
+    public float[][] unstack(float[] flat, int n, int d) {
         if (flat == null) {
             throw new IllegalArgumentException("unstack requires non-null input");
         }
-        double[][] result = new double[n][d];
+        float[][] result = new float[n][d];
         for (int i = 0; i < n; i++) {
             System.arraycopy(flat, i * d, result[i], 0, d);
         }
@@ -72,11 +72,11 @@ final class SisdVMap implements IVMap {
     // ---- batchReduce ----
 
     @Override
-    public double[] batchReduce(double[] flat, int n, int d, ReduceOperation op) {
+    public float[] batchReduce(float[] flat, int n, int d, ReduceOperation op) {
         if (flat == null || n <= 0 || d <= 0) {
             throw new IllegalArgumentException("batchReduce: invalid dimensions n=" + n + " d=" + d);
         }
-        double[] result = new double[n];
+        float[] result = new float[n];
         long total = (long) n * d;
 
         if (total >= PARALLEL_ELEMENT_THRESHOLD && n >= PARALLEL_REDUCE_THRESHOLD) {
@@ -87,19 +87,19 @@ final class SisdVMap implements IVMap {
         return result;
     }
 
-    private static void reduceRowsSequential(double[] flat, int n, int d,
-                                              ReduceOperation op, double[] out) {
+    private static void reduceRowsSequential(float[] flat, int n, int d,
+                                              ReduceOperation op, float[] out) {
         switch (op) {
             case SUM -> {
-                for (int i = 0; i < n; i++) out[i] = kahanSum(flat, i * d, d);
+                for (int i = 0; i < n; i++) out[i] = (float) kahanSum(flat, i * d, d);
             }
             case MEAN -> {
-                for (int i = 0; i < n; i++) out[i] = kahanSum(flat, i * d, d) / d;
+                for (int i = 0; i < n; i++) out[i] = (float) (kahanSum(flat, i * d, d) / d);
             }
             case MIN -> {
                 for (int i = 0; i < n; i++) {
                     int off = i * d;
-                    double v = flat[off];
+                    float v = flat[off];
                     for (int j = 1; j < d; j++) if (flat[off + j] < v) v = flat[off + j];
                     out[i] = v;
                 }
@@ -107,7 +107,7 @@ final class SisdVMap implements IVMap {
             case MAX -> {
                 for (int i = 0; i < n; i++) {
                     int off = i * d;
-                    double v = flat[off];
+                    float v = flat[off];
                     for (int j = 1; j < d; j++) if (flat[off + j] > v) v = flat[off + j];
                     out[i] = v;
                 }
@@ -116,20 +116,20 @@ final class SisdVMap implements IVMap {
                 for (int i = 0; i < n; i++) {
                     int off = i * d;
                     double mean = kahanSum(flat, off, d) / d;
-                    out[i] = kahanSsd(flat, off, d, mean) / (d - 1);
+                    out[i] = (float) (kahanSsd(flat, off, d, mean) / (d - 1));
                 }
             }
             case STANDARD_DEVIATION -> {
                 for (int i = 0; i < n; i++) {
                     int off = i * d;
                     double mean = kahanSum(flat, off, d) / d;
-                    out[i] = Math.sqrt(kahanSsd(flat, off, d, mean) / (d - 1));
+                    out[i] = (float) Math.sqrt(kahanSsd(flat, off, d, mean) / (d - 1));
                 }
             }
             case PROD -> {
                 for (int i = 0; i < n; i++) {
                     int off = i * d;
-                    double p = 1.0;
+                    float p = 1.0f;
                     for (int j = 0; j < d; j++) p *= flat[off + j];
                     out[i] = p;
                 }
@@ -137,10 +137,10 @@ final class SisdVMap implements IVMap {
         }
     }
 
-    private static double kahanSum(double[] arr, int off, int len) {
+    private static double kahanSum(float[] arr, int off, int len) {
         double sum = 0.0, c = 0.0;
         for (int j = 0; j < len; j++) {
-            double y = arr[off + j] - c;
+            double y = (double) arr[off + j] - c;
             double t = sum + y;
             c = (t - sum) - y;
             sum = t;
@@ -148,10 +148,10 @@ final class SisdVMap implements IVMap {
         return sum;
     }
 
-    private static double kahanSsd(double[] arr, int off, int len, double mean) {
+    private static double kahanSsd(float[] arr, int off, int len, double mean) {
         double ssd = 0.0, c = 0.0;
         for (int j = 0; j < len; j++) {
-            double diff = arr[off + j] - mean;
+            double diff = (double) arr[off + j] - mean;
             double t = diff * diff - c;
             double y = ssd + t;
             c = (y - ssd) - t;
@@ -160,8 +160,8 @@ final class SisdVMap implements IVMap {
         return ssd;
     }
 
-    private static void reduceRowsParallel(double[] flat, int n, int d,
-                                            ReduceOperation op, double[] out) {
+    private static void reduceRowsParallel(float[] flat, int n, int d,
+                                            ReduceOperation op, float[] out) {
         ForkJoinPool pool = RereDoubleMatrix.getThreadPool();
         int numTasks = Math.min(pool.getParallelism(), (n + 63) / 64);
         int chunkSize = (n + numTasks - 1) / numTasks;
@@ -172,7 +172,7 @@ final class SisdVMap implements IVMap {
             final int to = Math.min(from + chunkSize, n);
             if (from >= to) break;
             futures[t] = pool.submit(() -> {
-                double[] local = new double[to - from];
+                float[] local = new float[to - from];
                 reduceRowsSequential(flat, to - from, d, op, local);
                 System.arraycopy(local, 0, out, from, local.length);
             });
@@ -185,36 +185,36 @@ final class SisdVMap implements IVMap {
     // ---- binaryOperate / unaryOp ----
 
     @Override
-    public double[] binaryOperate(double[] a, double[] b, BinaryOperation op) {
+    public float[] binaryOperate(float[] a, float[] b, BinaryOperation op) {
         return SISD.binaryOperate(a, b, op);
     }
 
     @Override
-    public double[] unaryOp(double[] a, UniversalOperation op, double param) {
+    public float[] unaryOp(float[] a, UniversalOperation op, float param) {
         return SISD.universalOperate(a, op, param);
     }
 
     // ---- batchMatmul ----
 
     @Override
-    public double[] batchMatmul(double[] a, double[] b, int batch, int m, int k, int n) {
-        return DoubleFlatGemm.flatMmulBatched(a, b, batch, m, k, n);
+    public float[] batchMatmul(float[] a, float[] b, int batch, int m, int k, int n) {
+        return FloatFlatGemm.flatMmulBatched(a, b, batch, m, k, n);
     }
 
     // ---- DL ops ----
 
     @Override
-    public double[] batchSoftmax(double[] flat, int batch, int dim) {
-        double[] out = new double[flat.length];
+    public float[] batchSoftmax(float[] flat, int batch, int dim) {
+        float[] out = new float[flat.length];
         for (int i = 0; i < batch; i++) {
             int off = i * dim;
-            double max = flat[off];
+            float max = flat[off];
             for (int j = 1; j < dim; j++) {
                 if (flat[off + j] > max) max = flat[off + j];
             }
-            double sum = 0.0;
+            float sum = 0.0f;
             for (int j = 0; j < dim; j++) {
-                double v = Math.exp(flat[off + j] - max);
+                float v = (float) Math.exp(flat[off + j] - max);
                 out[off + j] = v;
                 sum += v;
             }
@@ -226,27 +226,27 @@ final class SisdVMap implements IVMap {
     }
 
     @Override
-    public double[] batchLayerNorm(double[] x, double[] gamma, double[] beta, int batch, int dim, float eps) {
-        double[] out = new double[x.length];
+    public float[] batchLayerNorm(float[] x, float[] gamma, float[] beta, int batch, int dim, float eps) {
+        float[] out = new float[x.length];
         for (int i = 0; i < batch; i++) {
             int off = i * dim;
             double mean = kahanSum(x, off, dim) / dim;
             double var = kahanSsd(x, off, dim, mean) / dim;
             double invStd = 1.0 / Math.sqrt(var + eps);
             for (int j = 0; j < dim; j++) {
-                out[off + j] = (x[off + j] - mean) * invStd * gamma[j] + beta[j];
+                out[off + j] = (float) (((double) x[off + j] - mean) * invStd * gamma[j] + beta[j]);
             }
         }
         return out;
     }
 
     @Override
-    public double[] im2col(double[] input, int C, int H, int W, int kH, int kW, int stride, int pad) {
+    public float[] im2col(float[] input, int C, int H, int W, int kH, int kW, int stride, int pad) {
         int outH = (H + 2 * pad - kH) / stride + 1;
         int outW = (W + 2 * pad - kW) / stride + 1;
         int cols = outH * outW;
         int rows = C * kH * kW;
-        double[] out = new double[rows * cols];
+        float[] out = new float[rows * cols];
 
         for (int c = 0; c < C; c++) {
             for (int kh = 0; kh < kH; kh++) {
@@ -256,7 +256,7 @@ final class SisdVMap implements IVMap {
                         for (int ow = 0; ow < outW; ow++) {
                             int hIn = oh * stride + kh - pad;
                             int wIn = ow * stride + kw - pad;
-                            double v = 0.0;
+                            float v = 0.0f;
                             if (hIn >= 0 && hIn < H && wIn >= 0 && wIn < W) {
                                 v = input[(c * H + hIn) * W + wIn];
                             }
@@ -270,24 +270,24 @@ final class SisdVMap implements IVMap {
     }
 
     @Override
-    public double[] batchDropout(double[] flat, double p, long seed) {
-        if (p <= 0.0) {
+    public float[] batchDropout(float[] flat, float p, long seed) {
+        if (p <= 0.0f) {
             return flat.clone();
         }
-        double[] out = new double[flat.length];
-        double scale = 1.0 / (1.0 - p);
+        float[] out = new float[flat.length];
+        float scale = 1.0f / (1.0f - p);
         Random rng = new Random(seed);
         // Generate mask in chunks to balance speed vs memory
         int len = flat.length;
         int chunk = Math.min(len, 4096);
-        double[] maskChunk = new double[chunk];
+        float[] maskChunk = new float[chunk];
         for (int off = 0; off < len; off += chunk) {
             int cur = Math.min(chunk, len - off);
             for (int j = 0; j < cur; j++) {
-                maskChunk[j] = rng.nextDouble();
+                maskChunk[j] = rng.nextFloat();
             }
             for (int j = 0; j < cur; j++) {
-                out[off + j] = (maskChunk[j] < p) ? 0.0 : flat[off + j] * scale;
+                out[off + j] = (maskChunk[j] < p) ? 0.0f : flat[off + j] * scale;
             }
         }
         return out;

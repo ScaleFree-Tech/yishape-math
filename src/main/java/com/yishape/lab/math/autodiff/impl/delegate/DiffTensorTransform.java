@@ -10,8 +10,8 @@ import java.util.function.DoubleUnaryOperator;
 
 import com.yishape.lab.math.autodiff.IDiffTensor;
 import com.yishape.lab.math.autodiff.IDiffVector;
-import com.yishape.lab.math.compute.DoubleFlatGemm;
-import com.yishape.lab.math.compute.DoubleVectorComputer;
+import com.yishape.lab.math.compute.FloatFlatGemm;
+import com.yishape.lab.math.compute.FloatVectorComputer;
 import com.yishape.lab.math.compute.gpu.GpuActivation;
 import com.yishape.lab.math.compute.gpu.GpuReduce;
 import com.yishape.lab.math.compute.hpc.HpcIm2col;
@@ -20,16 +20,16 @@ import com.yishape.lab.math.compute.hpc.HpcCross;
 import com.yishape.lab.math.compute.hpc.HpcGridSample;
 import com.yishape.lab.math.compute.hpc.HpcTrapezoidalScan;
 import com.yishape.lab.math.compute.ops.UniversalOperation;
-import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.IMatrix;
 import com.yishape.lab.math.linalg.tensor.EinsumParser;
-import com.yishape.lab.math.linalg.tensor.IDoubleTensor;
-import com.yishape.lab.math.linalg.tensor.RereDoubleTensor;
+import com.yishape.lab.math.linalg.tensor.IFloatTensor;
+import com.yishape.lab.math.linalg.tensor.RereFloatTensor;
 import com.yishape.lab.math.linalg.tensor.TensorShape;
 import com.yishape.lab.math.compute.gpu.GpuGroupNorm;
 import com.yishape.lab.math.linalg.Linalg;
 import com.yishape.lab.math.autodiff.AD;
-import com.yishape.lab.math.autodiff.impl.AutodiffBufferPool;
+import com.yishape.lab.math.autodiff.impl.FloatAutodiffBufferPool;
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 
 /**
@@ -43,10 +43,10 @@ public final class DiffTensorTransform {
 
 public static IDiffTensor flip(RereDiffTensor tensor, int... dims) {
     if (!tensor.requiresGrad) {
-        // Inline flip for constant tensors (RereDoubleTensor has no flip method)
+        // Inline flip for constant tensors (RereFloatTensor has no flip method)
         int[] s = tensor.shape();
-        double[] xd = tensor.value.toDoubleArray();
-        double[] y = new double[xd.length];
+        float[] xd = tensor.value.toFloatArray();
+        float[] y = new float[xd.length];
         int[] fDims = new int[dims.length];
         for (int i = 0; i < dims.length; i++) fDims[i] = (dims[i] < 0 ? dims[i] + tensor.rank() : dims[i]);
         long n = tensor.value.totalSize();
@@ -65,11 +65,11 @@ public static IDiffTensor flip(RereDiffTensor tensor, int... dims) {
             }
             y[(int) dstIdx] = xd[(int) flatIdx];
         }
-        return tensor.toNonDiff(new RereDoubleTensor(y, s));
+        return tensor.toNonDiff(new RereFloatTensor(y, s));
     }
     int[] s = tensor.shape();
-    double[] xd = tensor.value.toDoubleArray();
-    double[] y = new double[xd.length];
+    float[] xd = tensor.value.toFloatArray();
+    float[] y = new float[xd.length];
     int[] flippedDims = new int[dims.length];
     for (int i = 0; i < dims.length; i++) flippedDims[i] = (dims[i] < 0 ? dims[i] + tensor.rank() : dims[i]);
     // Forward: copy data flipping along each dim
@@ -91,8 +91,8 @@ public static IDiffTensor flip(RereDiffTensor tensor, int... dims) {
     }
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor inp = self.inputs.get(0);
-        double[] g = self.grad;
-        double[] dx = new double[g.length];
+        float[] g = self.grad;
+        float[] dx = new float[g.length];
         // flip is self-inverse: apply same coordinate mapping to gradient
         for (long flatIdx = 0; flatIdx < n; flatIdx++) {
             long dstIdx2 = 0;
@@ -147,7 +147,7 @@ public static IDiffTensor repeatInterleave(RereDiffTensor tensor, int repeats, i
     int d = (dim < 0 ? dim + tensor.rank() : dim);
     int dimSize = tensor.dim(d);
     // Build index array: [0,0,...,0, 1,1,...,1, ...] each repeated `repeats` times
-    double[] idxData = new double[dimSize * repeats];
+    float[] idxData = new float[dimSize * repeats];
     for (int i = 0; i < dimSize; i++) {
         for (int r = 0; r < repeats; r++) {
             idxData[i * repeats + r] = i;
@@ -180,28 +180,35 @@ public static IDiffTensor groupNorm(RereDiffTensor tensor, int numGroups, IDiffT
     int spatialPerSample = (int) tensor.value.totalSize() / (outer * C);
     int N = outer;
 
-    double[] xd = tensor.value.toDoubleArray();
-    double[] gd = gr.value.toDoubleArray();
-    double[] bd = (beta != null) ? beta.toDoubleArray() : null;
-    double[] y = new double[(int) totalSize];
+    float[] xd = tensor.value.toFloatArray();
+    float[] gd = gr.value.toFloatArray();
+    float[] bd = (beta != null) ? beta.toFloatArray() : null;
+    float[] y = new float[(int) totalSize];
 
     // Saved for backward
-    double[] means = new double[N * numGroups];
-    double[] sigmas = new double[N * numGroups];
-    double[] xHat = new double[(int) totalSize];
+    float[] means = new float[N * numGroups];
+    float[] sigmas = new float[N * numGroups];
+    float[] xHat = new float[(int) totalSize];
 
     // Forward: normalize within each group
     int groupSize = groupCh * spatialPerSample;
-    // Try HPC forward first
+    // Try HPC forward first (convert float[] to double[] for HPC)
+    double[] hpcFwdXd = toDouble(xd);
+    double[] hpcFwdGd = toDouble(gd);
+    double[] hpcFwdBd = toDouble(bd);
+    double[] hpcFwdY = new double[(int) totalSize];
     boolean hpcFwdOk = com.yishape.lab.math.compute.hpc.HpcGroupNorm.tryForward(
-            xd, gd, bd, C, numGroups, spatialPerSample, 1, eps, y);
+            hpcFwdXd, hpcFwdGd, hpcFwdBd, C, numGroups, spatialPerSample, 1, eps, hpcFwdY);
+    if (hpcFwdOk) {
+        for (int i = 0; i < y.length; i++) y[i] = (float) hpcFwdY[i];
+    }
 
     if (!hpcFwdOk) {
         // SISD fallback
         for (int n = 0; n < N; n++) {
             for (int g = 0; g < numGroups; g++) {
                 int groupIdx = n * numGroups + g;
-                double mean = 0;
+                float mean = 0f;
                 int count = 0;
                 for (int c = g * groupCh; c < (g + 1) * groupCh; c++) {
                     for (int sp = 0; sp < spatialPerSample; sp++) {
@@ -212,24 +219,24 @@ public static IDiffTensor groupNorm(RereDiffTensor tensor, int numGroups, IDiffT
                 }
                 mean /= count;
                 means[groupIdx] = mean;
-                double var = 0;
+                float var = 0f;
                 for (int c = g * groupCh; c < (g + 1) * groupCh; c++) {
                     for (int sp = 0; sp < spatialPerSample; sp++) {
                         int idx = n * C * spatialPerSample + c * spatialPerSample + sp;
-                        double d = xd[idx] - mean;
+                        float d = xd[idx] - mean;
                         var += d * d;
                     }
                 }
                 var /= count;
-                double sigma = Math.sqrt(var + eps);
+                float sigma = (float) Math.sqrt(var + eps);
                 sigmas[groupIdx] = sigma;
-                double invSigma = 1.0 / sigma;
+                float invSigma = 1.0f / sigma;
                 for (int c = g * groupCh; c < (g + 1) * groupCh; c++) {
                     for (int sp = 0; sp < spatialPerSample; sp++) {
                         int idx = n * C * spatialPerSample + c * spatialPerSample + sp;
-                        double xh = (xd[idx] - mean) * invSigma;
+                        float xh = (xd[idx] - mean) * invSigma;
                         xHat[idx] = xh;
-                        y[idx] = xh * gd[c] + (bd != null ? bd[c] : 0);
+                        y[idx] = xh * gd[c] + (bd != null ? bd[c] : 0.0f);
                     }
                 }
             }
@@ -248,60 +255,60 @@ public static IDiffTensor groupNorm(RereDiffTensor tensor, int numGroups, IDiffT
         RereDiffTensor inpX = self.inputs.get(0);
         RereDiffTensor inpG = self.inputs.get(1);
         RereDiffTensor inpB = (beta != null) ? self.inputs.get(2) : null;
-        double[] g = self.grad;
+        float[] g = self.grad;
         long m = inpX.value.totalSize();
 
-        // Try GPU accelerated backward
+        // Try GPU accelerated backward (convert float[] to double[] for GPU)
         double[][] gpuResult = GpuGroupNorm.tryGroupNormBackward(
-            xd, gd, g, fNumGroups, fGroupCh, fHW, fEps);
+            toDouble(xd), toDouble(gd), toDouble(g), fNumGroups, fGroupCh, fHW, fEps);
         if (gpuResult != null) {
-            inpX.accGrad(gpuResult[0]);
-            inpG.accGrad(gpuResult[1]);
-            if (inpB != null) inpB.accGrad(gpuResult[2]);
+            inpX.accGrad(toFloat(gpuResult[0]));
+            inpG.accGrad(toFloat(gpuResult[1]));
+            if (inpB != null) inpB.accGrad(toFloat(gpuResult[2]));
             return;
         }
 
-        // Try HPC accelerated backward
-        double[] dxHpc = new double[(int) m];
-        double[] dGammaHpc = new double[fC];
-        double[] dBetaHpc = (bd != null) ? new double[fC] : new double[fC];
+        // Try HPC accelerated backward (convert float[] to double[] for HPC)
+        double[] dxHpcD = new double[(int) m];
+        double[] dGammaHpcD = new double[fC];
+        double[] dBetaHpcD = new double[fC];
         if (com.yishape.lab.math.compute.hpc.HpcGroupNorm.tryBackward(
-                xd, gd, g, fC, fNumGroups, fHW, 1, fEps, dxHpc, dGammaHpc, dBetaHpc)) {
-            inpX.accGrad(dxHpc);
-            inpG.accGrad(dGammaHpc);
-            if (inpB != null) inpB.accGrad(bd != null ? dBetaHpc : new double[fC]);
+                toDouble(xd), toDouble(gd), toDouble(g), fC, fNumGroups, fHW, 1, fEps, dxHpcD, dGammaHpcD, dBetaHpcD)) {
+            inpX.accGrad(toFloat(dxHpcD));
+            inpG.accGrad(toFloat(dGammaHpcD));
+            if (inpB != null) inpB.accGrad(bd != null ? toFloat(dBetaHpcD) : new float[fC]);
             return;
         }
 
         // CPU fallback
-        double[] dx = AutodiffBufferPool.acquire((int) m);
-        double[] dGamma = new double[fC];
-        double[] dBeta = (bd != null) ? new double[fC] : null;
+        float[] dx = FloatAutodiffBufferPool.acquire((int) m);
+        float[] dGamma = new float[fC];
+        float[] dBeta = (bd != null) ? new float[fC] : null;
         int grpSize = fGroupCh * fHW;
 
         for (int n = 0; n < fN; n++) {
             for (int gIdx = 0; gIdx < fNumGroups; gIdx++) {
                 int groupIdx = n * fNumGroups + gIdx;
-                double sigma = sigmas[groupIdx];
-                double invSigma = 1.0 / sigma;
-                double invSigma2 = invSigma * invSigma;
+                float sigma = sigmas[groupIdx];
+                float invSigma = 1.0f / sigma;
+                float invSigma2 = invSigma * invSigma;
 
                 // Compute sumG and sumGXH for this group
-                double sumG = 0, sumGXH = 0;
+                float sumG = 0f, sumGXH = 0f;
                 for (int c = gIdx * fGroupCh; c < (gIdx + 1) * fGroupCh; c++) {
                     for (int sp = 0; sp < fHW; sp++) {
                         int idx = n * fC * fHW + c * fHW + sp;
-                        double gScaled = g[idx] * gd[c];
+                        float gScaled = g[idx] * gd[c];
                         sumG += gScaled;
                         sumGXH += gScaled * xHat[idx];
                     }
                 }
-                double invGS = 1.0 / groupSize;
+                float invGS = 1.0f / groupSize;
 
                 for (int c = gIdx * fGroupCh; c < (gIdx + 1) * fGroupCh; c++) {
                     for (int sp = 0; sp < fHW; sp++) {
                         int idx = n * fC * fHW + c * fHW + sp;
-                        double gScaled = g[idx] * gd[c];
+                        float gScaled = g[idx] * gd[c];
                         // Standard GroupNorm backward
                         dx[idx] = (gScaled - sumG * invGS - xHat[idx] * sumGXH * invGS) * invSigma;
                         dGamma[c] += g[idx] * xHat[idx];
@@ -323,5 +330,19 @@ public static IDiffTensor groupNorm(RereDiffTensor tensor, int numGroups, IDiffT
     result.scalarParam2 = numGroups;
     return result;
 }
+
+    private static double[] toDouble(float[] f) {
+        if (f == null) return null;
+        double[] d = new double[f.length];
+        for (int i = 0; i < f.length; i++) d[i] = f[i];
+        return d;
+    }
+
+    private static float[] toFloat(double[] d) {
+        if (d == null) return null;
+        float[] f = new float[d.length];
+        for (int i = 0; i < d.length; i++) f[i] = (float) d[i];
+        return f;
+    }
 
 }

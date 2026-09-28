@@ -36,7 +36,7 @@ public class DetachSemanticTest {
         IDiffTensor d = x.detach();
 
         assertFalse(d.requiresGrad(), "detached node must not require grad");
-        assertArrayEquals(new double[]{1.0, 2.0, 3.0}, d.toDoubleArray(), TOL,
+        assertArrayEquals(new float[]{1.0f, 2.0f, 3.0f}, d.toFloatArray(), (float) TOL,
             "detached node must carry the source value");
     }
 
@@ -54,7 +54,7 @@ public class DetachSemanticTest {
         loss.backward();
 
         // grad w.r.t. w = d = x's values
-        assertArrayEquals(new double[]{1.0, 2.0, 3.0}, w.gradData(), TOL,
+        assertArrayEquals(new float[]{1.0f, 2.0f, 3.0f}, w.gradData(), (float) TOL,
             "gradient must still reach w (the non-detached operand)");
         // grad w.r.t. x must be blocked
         assertNull(x.gradData(),
@@ -74,7 +74,7 @@ public class DetachSemanticTest {
         loss.backward();
 
         // grad w.r.t. x = w
-        assertArrayEquals(new double[]{4.0, 5.0, 6.0}, x.gradData(), TOL,
+        assertArrayEquals(new float[]{4.0f, 5.0f, 6.0f}, x.gradData(), (float) TOL,
             "without detach, gradient must propagate to x");
     }
 
@@ -99,13 +99,13 @@ public class DetachSemanticTest {
         IDiffVector w = AD.vector(new double[]{4.0, 5.0, 6.0});
 
         IDiffVector d = x.detach();
-        assertArrayEquals(new double[]{1.0, 2.0, 3.0}, d.getValue().getData(), TOL);
+        assertArrayEquals(new float[]{1.0f, 2.0f, 3.0f}, d.getValue().getData(), (float) TOL);
 
         IDiffVector loss = d.mul(w).sum();
         loss.backward();
 
         // w gets gradient (= d = x values); x does not.
-        assertArrayEquals(new double[]{1.0, 2.0, 3.0}, w.getGradient().getData(), TOL);
+        assertArrayEquals(new float[]{1.0f, 2.0f, 3.0f}, w.getGradient().getData(), (float) TOL);
         assertNull(x.getGradient(), "detach must block gradient to x on the vector facade");
     }
 
@@ -122,7 +122,7 @@ public class DetachSemanticTest {
         loss.backward();
 
         // grad w.r.t. w = d = x values
-        double[][] gradW = w.getGradient().getData();
+        float[][] gradW = w.getGradient().getData();
         assertEquals(1.0, gradW[0][0], TOL);
         assertEquals(4.0, gradW[1][1], TOL);
         // x must be untouched
@@ -136,10 +136,10 @@ public class DetachSemanticTest {
         RereDiffTensor x = new RereDiffTensor(new double[]{1.0, 2.0}, 2);
         x.setRequiresGrad(true);
         IDiffTensor d = x.detach();
-        assertArrayEquals(new double[]{1.0, 2.0}, d.toDoubleArray(), TOL);
+        assertArrayEquals(new float[]{1.0f, 2.0f}, d.toFloatArray(), (float) TOL);
 
         // Build a new graph that mutates nothing of x's storage; just confirm
         // detach snapshot is stable.
-        assertArrayEquals(new double[]{1.0, 2.0}, d.toDoubleArray(), TOL);
+        assertArrayEquals(new float[]{1.0f, 2.0f}, d.toFloatArray(), (float) TOL);
     }
 }

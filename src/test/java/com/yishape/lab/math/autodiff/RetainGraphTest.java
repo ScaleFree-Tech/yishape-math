@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 public class RetainGraphTest {
 
-    private static final double TOL = 1e-12;
+    private static final float TOL = 1e-12f;
 
     private static List<RereDiffTensor> topo(RereDiffTensor root) {
         List<RereDiffTensor> order = new ArrayList<>();
@@ -52,10 +52,10 @@ public class RetainGraphTest {
         IDiffTensor f = x.pow(2).sum();   // df/dx = 2x
 
         f.backward(true);
-        assertArrayEquals(new double[]{2.0, 4.0, 6.0}, x.gradData(), TOL);
+        assertArrayEquals(new float[]{2.0f, 4.0f, 6.0f}, x.gradData(), TOL);
 
         f.backward(true);
-        assertArrayEquals(new double[]{2.0, 4.0, 6.0}, x.gradData(), TOL,
+        assertArrayEquals(new float[]{2.0f, 4.0f, 6.0f}, x.gradData(), TOL,
             "retainGraph=true must allow a second backward to reproduce gradients");
     }
 
@@ -103,15 +103,15 @@ public class RetainGraphTest {
         RereDiffTensor f = (RereDiffTensor) x.exp().sigmoid().sum();
 
         f.backward(false);
-        double[] g1 = x.gradData().clone();
+        float[] g1 = x.gradData().clone();
         // sanity: first backward reached x
         assertTrue(g1[0] > 0.0 && g1[1] > 0.0 && g1[2] > 0.0);
 
-        x.setGradData(new double[]{0.0, 0.0, 0.0});  // clear accumulation
+        x.setGradData(new float[]{0.0f, 0.0f, 0.0f});  // clear accumulation
         f.backward(false);
-        double[] g2 = x.gradData();
+        float[] g2 = x.gradData();
         // grad must NOT have been recomputed (path through exp severed)
-        assertArrayEquals(new double[]{0.0, 0.0, 0.0}, g2, TOL,
+        assertArrayEquals(new float[]{0.0f, 0.0f, 0.0f}, g2, TOL,
             "after retainGraph=false, second backward must not reach the leaf (intermediate cleared)");
     }
 
@@ -156,10 +156,10 @@ public class RetainGraphTest {
         IDiffVector f = x.pow(2).sum();
 
         f.backward(true);
-        assertArrayEquals(new double[]{2.0, 4.0, 6.0}, x.getGradient().getData(), TOL);
+        assertArrayEquals(new float[]{2.0f, 4.0f, 6.0f}, x.getGradient().getData(), TOL);
 
         f.backward(true);
-        assertArrayEquals(new double[]{2.0, 4.0, 6.0}, x.getGradient().getData(), TOL,
+        assertArrayEquals(new float[]{2.0f, 4.0f, 6.0f}, x.getGradient().getData(), TOL,
             "retainGraph must work through the vector facade");
     }
 }

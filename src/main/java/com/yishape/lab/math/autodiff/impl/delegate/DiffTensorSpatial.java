@@ -1,6 +1,6 @@
 package com.yishape.lab.math.autodiff.impl.delegate;
 
-import com.yishape.lab.math.autodiff.impl.AutodiffBufferPool;
+import com.yishape.lab.math.autodiff.impl.FloatAutodiffBufferPool;
 import com.yishape.lab.math.autodiff.impl.DiffTensorUtil;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -12,8 +12,8 @@ import java.util.function.DoubleUnaryOperator;
 
 import com.yishape.lab.math.autodiff.IDiffTensor;
 import com.yishape.lab.math.autodiff.IDiffVector;
-import com.yishape.lab.math.compute.DoubleFlatGemm;
-import com.yishape.lab.math.compute.DoubleVectorComputer;
+import com.yishape.lab.math.compute.FloatFlatGemm;
+import com.yishape.lab.math.compute.FloatVectorComputer;
 import com.yishape.lab.math.compute.gpu.GpuActivation;
 import com.yishape.lab.math.compute.gpu.GpuReduce;
 import com.yishape.lab.math.compute.hpc.HpcIm2col;
@@ -22,11 +22,11 @@ import com.yishape.lab.math.compute.hpc.HpcCross;
 import com.yishape.lab.math.compute.hpc.HpcGridSample;
 import com.yishape.lab.math.compute.hpc.HpcTrapezoidalScan;
 import com.yishape.lab.math.compute.ops.UniversalOperation;
-import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.IMatrix;
 import com.yishape.lab.math.linalg.tensor.EinsumParser;
-import com.yishape.lab.math.linalg.tensor.IDoubleTensor;
-import com.yishape.lab.math.linalg.tensor.RereDoubleTensor;
+import com.yishape.lab.math.linalg.tensor.IFloatTensor;
+import com.yishape.lab.math.linalg.tensor.RereFloatTensor;
 import com.yishape.lab.math.linalg.tensor.TensorShape;
 import com.yishape.lab.math.compute.gpu.GpuGroupNorm;
 import com.yishape.lab.math.linalg.Linalg;
@@ -54,22 +54,26 @@ public static IDiffTensor cross(RereDiffTensor tensor, IDiffTensor other) {
     int[] bcShape = TensorShape.broadcastShape(sA, sB);
     long outSize = 1;
     for (int d : bcShape) outSize *= d;
-    double[] aData = tensor.value.toDoubleArray();
-    double[] bData = o.value.toDoubleArray();
-    double[] y = new double[(int) outSize];
+    float[] aData = tensor.value.toFloatArray();
+    float[] bData = o.value.toFloatArray();
+    float[] y = new float[(int) outSize];
     long numTriplets = outSize / 3;
     final long fOutSize = outSize;    // effectively-final capture for lambda
     final long fNumTriplets = numTriplets;
     final int[] fBcShape = bcShape;
 
     // Pre-broadcast data to common shape for HPC / SIMD path
-    double[] aBC = new double[(int) outSize];
-    double[] bBC = new double[(int) outSize];
+    float[] aBC = new float[(int) outSize];
+    float[] bBC = new float[(int) outSize];
     DiffTensorUtil.broadcastTo(aData, sA, aBC, bcShape);
     DiffTensorUtil.broadcastTo(bData, sB, bBC, bcShape);
 
     // Try HPC first, fall back to SISD
-    boolean hpcUsed = HpcCross.tryCrossForward(aBC, bBC, (int) numTriplets, y);
+    double[] aBC_d = new double[aBC.length]; for (int i = 0; i < aBC.length; i++) aBC_d[i] = aBC[i];
+    double[] bBC_d = new double[bBC.length]; for (int i = 0; i < bBC.length; i++) bBC_d[i] = bBC[i];
+    double[] y_d = new double[y.length];
+    boolean hpcUsed = HpcCross.tryCrossForward(aBC_d, bBC_d, (int) numTriplets, y_d);
+    if (hpcUsed) { for (int i = 0; i < y.length; i++) y[i] = (float) y_d[i]; }
 
     if (!hpcUsed) {
         // SISD fallback: element-wise cross product with broadcast indexing
@@ -86,49 +90,56 @@ public static IDiffTensor cross(RereDiffTensor tensor, IDiffTensor other) {
     }
     final int[] fSA = sA, fSB = sB;
     final boolean fHpcUsed = hpcUsed;
-    final double[] fABC = aBC, fBBC = bBC;
+    final float[] fABC = aBC, fBBC = bBC;
 
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor inpA = self.inputs.get(0);
         RereDiffTensor inpB = self.inputs.get(1);
-        double[] g = self.grad;
+        float[] g = self.grad;
         int daSize = (int) inpA.value.totalSize();
         int dbSize = (int) inpB.value.totalSize();
-        double[] da = AutodiffBufferPool.acquire(daSize);
-        double[] db = AutodiffBufferPool.acquire(dbSize);
+        float[] da = FloatAutodiffBufferPool.acquire(daSize);
+        float[] db = FloatAutodiffBufferPool.acquire(dbSize);
 
         if (fHpcUsed) {
             // HPC backward on broadcasted shapes, then un-broadcast
-            double[] daBC = AutodiffBufferPool.acquire((int) fOutSize);
-            double[] dbBC = AutodiffBufferPool.acquire((int) fOutSize);
-            if (HpcCross.tryCrossBackward(g, fABC, fBBC, (int) fNumTriplets, daBC, dbBC)) {
+            float[] daBC = FloatAutodiffBufferPool.acquire((int) fOutSize);
+            float[] dbBC = FloatAutodiffBufferPool.acquire((int) fOutSize);
+            double[] gD = new double[g.length]; for (int i = 0; i < g.length; i++) gD[i] = g[i];
+            double[] fAD = new double[fABC.length]; for (int i = 0; i < fABC.length; i++) fAD[i] = fABC[i];
+            double[] fBD = new double[fBBC.length]; for (int i = 0; i < fBBC.length; i++) fBD[i] = fBBC[i];
+            double[] daBCd = new double[(int) fOutSize];
+            double[] dbBCd = new double[(int) fOutSize];
+            if (HpcCross.tryCrossBackward(gD, fAD, fBD, (int) fNumTriplets, daBCd, dbBCd)) {
+                for (int i = 0; i < daBC.length; i++) daBC[i] = (float) daBCd[i];
+                for (int i = 0; i < dbBC.length; i++) dbBC[i] = (float) dbBCd[i];
                 DiffTensorUtil.unbroadcastSum(daBC, fBcShape, da, fSA);
                 DiffTensorUtil.unbroadcastSum(dbBC, fBcShape, db, fSB);
-                AutodiffBufferPool.release(dbBC);
-                AutodiffBufferPool.release(daBC);
+                FloatAutodiffBufferPool.release(dbBC);
+                FloatAutodiffBufferPool.release(daBC);
                 inpA.accGradFromPooled(da, daSize);
                 inpB.accGradFromPooled(db, dbSize);
                 return;
             }
-            AutodiffBufferPool.release(dbBC);
-            AutodiffBufferPool.release(daBC);
+            FloatAutodiffBufferPool.release(dbBC);
+            FloatAutodiffBufferPool.release(daBC);
             // If HPC backward fails, fall through to SISD
         }
 
         // Perf: reuse data extracted during forward instead of re-extracting via toDoubleArray()
-        double[] bd = bData;
-        double[] ad = aData;
+        float[] bd = bData;
+        float[] ad = aData;
         for (long t = 0; t < fNumTriplets; t++) {
             long flatIdx = t * 3;
             int[] bcIdx = DiffTensorUtil.unlinearizeInt((int) flatIdx, fBcShape);
             int ai = DiffTensorUtil.flatIndexFromBroadcast(bcIdx, fSA, fBcShape);
             int bi = DiffTensorUtil.flatIndexFromBroadcast(bcIdx, fSB, fBcShape);
             int aBase = (ai / 3) * 3, bBase = (bi / 3) * 3;
-            double g0 = g[(int) flatIdx];
-            double g1 = g[(int) flatIdx + 1];
-            double g2 = g[(int) flatIdx + 2];
-            double b0v = bd[bBase], b1v = bd[bBase + 1], b2v = bd[bBase + 2];
-            double a0v = ad[aBase], a1v = ad[aBase + 1], a2v = ad[aBase + 2];
+            float g0 = g[(int) flatIdx];
+            float g1 = g[(int) flatIdx + 1];
+            float g2 = g[(int) flatIdx + 2];
+            float b0v = bd[bBase], b1v = bd[bBase + 1], b2v = bd[bBase + 2];
+            float a0v = ad[aBase], a1v = ad[aBase + 1], a2v = ad[aBase + 2];
             da[aBase]     += b1v * g2 - b2v * g1;
             da[aBase + 1] += b2v * g0 - b0v * g2;
             da[aBase + 2] += b0v * g1 - b1v * g0;
@@ -152,9 +163,9 @@ public static IDiffTensor gridSample(RereDiffTensor tensor, IDiffTensor grid, St
     int N = s[0], C = s[1], H = s[2], W = s[3];
     int[] gs = grid.shape();
     int outH = gs[1], outW = gs[2];
-    double[] xd = tensor.value.toDoubleArray();
-    double[] gd = grid.toDoubleArray();
-    double[] y = new double[N * C * outH * outW];
+    float[] xd = tensor.value.toFloatArray();
+    float[] gd = grid.toFloatArray();
+    float[] y = new float[N * C * outH * outW];
     boolean bilinear = "bilinear".equals(mode);
     int padModeIdx = switch (paddingMode) {
         case "border" -> 1;
@@ -164,33 +175,37 @@ public static IDiffTensor gridSample(RereDiffTensor tensor, IDiffTensor grid, St
     int modeIdx = bilinear ? 0 : 1;
 
     // Try HPC first, fall back to SISD
+    double[] xdD = new double[xd.length]; for (int i = 0; i < xd.length; i++) xdD[i] = xd[i];
+    double[] gdD = new double[gd.length]; for (int i = 0; i < gd.length; i++) gdD[i] = gd[i];
+    double[] yD = new double[y.length];
     boolean hpcUsed = HpcGridSample.tryGridSampleForward(
-            xd, gd, N, C, H, W, outH, outW, modeIdx, padModeIdx, y);
+            xdD, gdD, N, C, H, W, outH, outW, modeIdx, padModeIdx, yD);
+    if (hpcUsed) { for (int i = 0; i < y.length; i++) y[i] = (float) yD[i]; }
 
     if (!hpcUsed) {
         // SISD fallback
-        double[][] savedWeights = bilinear ? new double[N * C * outH * outW][] : null;
+        float[][] savedWeights = bilinear ? new float[N * C * outH * outW][] : null;
         int[][] savedIndices = new int[N * C * outH * outW][];
         for (int n = 0; n < N; n++) {
             for (int oh = 0; oh < outH; oh++) {
                 for (int ow = 0; ow < outW; ow++) {
-                    double gx = gd[((n * outH + oh) * outW + ow) * 2];
-                    double gy = gd[((n * outH + oh) * outW + ow) * 2 + 1];
-                    double px = (gx + 1.0) * 0.5 * (W - 1);
-                    double py = (gy + 1.0) * 0.5 * (H - 1);
+                    float gx = gd[((n * outH + oh) * outW + ow) * 2];
+                    float gy = gd[((n * outH + oh) * outW + ow) * 2 + 1];
+                    float px = (gx + 1.0f) * 0.5f * (W - 1);
+                    float py = (gy + 1.0f) * 0.5f * (H - 1);
 
                     if (bilinear) {
                         int ix0 = (int) Math.floor(px), iy0 = (int) Math.floor(py);
                         int ix1 = ix0 + 1, iy1 = iy0 + 1;
-                        double wx1 = px - ix0, wy1 = py - iy0;
-                        double wx0 = 1.0 - wx1, wy0 = 1.0 - wy1;
+                        float wx1 = px - ix0, wy1 = py - iy0;
+                        float wx0 = 1.0f - wx1, wy0 = 1.0f - wy1;
                         int[][] corners = {{iy0, ix0}, {iy0, ix1}, {iy1, ix0}, {iy1, ix1}};
-                        double[] weights = {wx0 * wy0, wx1 * wy0, wx0 * wy1, wx1 * wy1};
+                        float[] weights = {(float)(wx0 * wy0), (float)(wx1 * wy0), (float)(wx0 * wy1), (float)(wx1 * wy1)};
                         for (int c = 0; c < C; c++) {
                             int outIdx = ((n * C + c) * outH + oh) * outW + ow;
-                            double val = 0;
+                            float val = 0;
                             int[] idxs = new int[4];
-                            double[] wts = new double[4];
+                            float[] wts = new float[4];
                             for (int k = 0; k < 4; k++) {
                                 int sy = clampCoord(corners[k][0], H, paddingMode);
                                 int sx = clampCoord(corners[k][1], W, paddingMode);
@@ -220,27 +235,27 @@ public static IDiffTensor gridSample(RereDiffTensor tensor, IDiffTensor grid, St
             }
         }
         // Capture saved indices/weights for Java backward
-        final double[][] fWeights = savedWeights;
+        final float[][] fWeights = savedWeights;
         final int[][] fIndices = savedIndices;
         final boolean fBilinear = bilinear;
         final int fN2 = N, fC2 = C, fH2 = H, fW2 = W, fOutH2 = outH, fOutW2 = outW;
 
         Consumer<RereDiffTensor> bw = self -> {
             RereDiffTensor inp = self.inputs.get(0);
-            double[] g = self.grad;
+            float[] g = self.grad;
             int dxSize = (int) inp.value.totalSize();
-            double[] dx = AutodiffBufferPool.acquire(dxSize);
+            float[] dx = FloatAutodiffBufferPool.acquire(dxSize);
             for (int n2 = 0; n2 < fN2; n2++) {
                 for (int c2 = 0; c2 < fC2; c2++) {
                     for (int oh2 = 0; oh2 < fOutH2; oh2++) {
                         for (int ow2 = 0; ow2 < fOutW2; ow2++) {
                             int outIdx = ((n2 * fC2 + c2) * fOutH2 + oh2) * fOutW2 + ow2;
-                            double gv = g[outIdx];
+                            float gv = g[outIdx];
                             if (gv == 0) continue;
                             int[] idxs = fIndices[outIdx];
                             int inBase = ((n2 * fC2 + c2) * fH2) * fW2;
                             if (fBilinear && fWeights != null && fWeights[outIdx] != null) {
-                                double[] wts = fWeights[outIdx];
+                                float[] wts = fWeights[outIdx];
                                 for (int k = 0; k < 4; k++) {
                                     int flat = idxs[k];
                                     if (flat >= 0 && flat < fH2 * fW2)
@@ -268,22 +283,27 @@ public static IDiffTensor gridSample(RereDiffTensor tensor, IDiffTensor grid, St
     // HPC path: backward recomputes sampling positions from input+grid
     final int fN = N, fC = C, fH = H, fW = W, fOutH = outH, fOutW = outW;
     final int fModeIdx = modeIdx, fPadModeIdx = padModeIdx;
-    final double[] fInputData = xd;
-    final double[] fGridData = gd;
+    final float[] fInputData = xd;
+    final float[] fGridData = gd;
 
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor inp = self.inputs.get(0);
-        double[] g = self.grad;
+        float[] g = self.grad;
         int dxSizeHpc = (int) inp.value.totalSize();
-        double[] dx = AutodiffBufferPool.acquire(dxSizeHpc);
-        if (HpcGridSample.tryGridSampleBackward(g, fInputData, fGridData,
-                fN, fC, fH, fW, fOutH, fOutW, fModeIdx, fPadModeIdx, dx)) {
+        float[] dx = FloatAutodiffBufferPool.acquire(dxSizeHpc);
+        double[] gD = new double[g.length]; for (int i = 0; i < g.length; i++) gD[i] = g[i];
+        double[] inD = new double[fInputData.length]; for (int i = 0; i < fInputData.length; i++) inD[i] = fInputData[i];
+        double[] grD = new double[fGridData.length]; for (int i = 0; i < fGridData.length; i++) grD[i] = fGridData[i];
+        double[] dxD = new double[dxSizeHpc];
+        if (HpcGridSample.tryGridSampleBackward(gD, inD, grD,
+                fN, fC, fH, fW, fOutH, fOutW, fModeIdx, fPadModeIdx, dxD)) {
+            for (int i = 0; i < dx.length; i++) dx[i] = (float) dxD[i];
             inp.accGradFromPooled(dx, dxSizeHpc);
             return;
         }
         // Should not happen: if HPC forward succeeded, HPC backward should too.
         // Fallback: release unused buffer (rare edge case).
-        AutodiffBufferPool.release(dx);
+        FloatAutodiffBufferPool.release(dx);
     };
 
     RereDiffTensor result = new RereDiffTensor(y, new int[]{N, C, outH, outW},
@@ -313,12 +333,12 @@ public static IDiffTensor trapezoidalScan(RereDiffTensor tensor, IDiffTensor del
         "trapezoidalScan: U must be [B,L,D], got " + Arrays.toString(s));
     int bSize = s[0], seqLen = s[1], dim = s[2];
 
-    double[] uData = tensor.value.toDoubleArray();
-    double[] deltaData = delta.toDoubleArray();
-    double[] aData = A.toDoubleArray();
-    double[] bData = B.toDoubleArray();
-    double[] cData = C.toDoubleArray();
-    double[] dData = D.toDoubleArray();
+    float[] uData = tensor.value.toFloatArray();
+    float[] deltaData = delta.toFloatArray();
+    float[] aData = A.toFloatArray();
+    float[] bData = B.toFloatArray();
+    float[] cData = C.toFloatArray();
+    float[] dData = D.toFloatArray();
 
     boolean aIsVec = A.rank() == 1;
     boolean dIsScalar = D.totalSize() == 1;
@@ -327,33 +347,52 @@ public static IDiffTensor trapezoidalScan(RereDiffTensor tensor, IDiffTensor del
     int fDIsScalar = dIsScalar ? 1 : 0;
     int fDeltaBroadcast = deltaBroadcast ? 1 : 0;
 
-    double[] y = new double[bSize * seqLen * dim];
-    double[] savedH = new double[bSize * seqLen * dim];
-    double[] savedABar = new double[bSize * seqLen * dim];
-    double[] savedBBarU = new double[bSize * seqLen * dim];
+    float[] y = new float[bSize * seqLen * dim];
+    float[] savedH = new float[bSize * seqLen * dim];
+    float[] savedABar = new float[bSize * seqLen * dim];
+    float[] savedBBarU = new float[bSize * seqLen * dim];
 
     // Try HPC first, fall back to SISD
+    double[] uDataD = new double[uData.length]; for (int i = 0; i < uData.length; i++) uDataD[i] = uData[i];
+    double[] deltaDataD = new double[deltaData.length]; for (int i = 0; i < deltaData.length; i++) deltaDataD[i] = deltaData[i];
+    double[] aDataD = new double[aData.length]; for (int i = 0; i < aData.length; i++) aDataD[i] = aData[i];
+    double[] bDataD = new double[bData.length]; for (int i = 0; i < bData.length; i++) bDataD[i] = bData[i];
+    double[] cDataD = new double[cData.length]; for (int i = 0; i < cData.length; i++) cDataD[i] = cData[i];
+    double[] dDataD = new double[dData.length]; for (int i = 0; i < dData.length; i++) dDataD[i] = dData[i];
+    int arrLen = bSize * seqLen * dim;
+    double[] yD = new double[arrLen];
+    double[] savedHD = new double[arrLen];
+    double[] savedABarD = new double[arrLen];
+    double[] savedBBarUD = new double[arrLen];
     boolean hpcUsed = HpcTrapezoidalScan.tryTrapezoidalScanForward(
-            uData, deltaData, aData, bData, cData, dData,
+            uDataD, deltaDataD, aDataD, bDataD, cDataD, dDataD,
             bSize, seqLen, dim, fAIsVec, fDIsScalar, fDeltaBroadcast,
-            y, savedH, savedABar, savedBBarU);
+            yD, savedHD, savedABarD, savedBBarUD);
+    if (hpcUsed) {
+        for (int i = 0; i < arrLen; i++) {
+            y[i] = (float) yD[i];
+            savedH[i] = (float) savedHD[i];
+            savedABar[i] = (float) savedABarD[i];
+            savedBBarU[i] = (float) savedBBarUD[i];
+        }
+    }
 
     if (!hpcUsed) {
         // SISD fallback
         for (int b = 0; b < bSize; b++) {
-            double[] h = new double[dim]; // current hidden state (init = 0)
+            float[] h = new float[dim]; // current hidden state (init = 0)
             for (int t = 0; t < seqLen; t++) {
-                double[] hNext = new double[dim];
+                float[] hNext = new float[dim];
                 for (int d = 0; d < dim; d++) {
-                    double dt = deltaBroadcast
+                    float dt = deltaBroadcast
                         ? deltaData[(b * 1 + 0) * dim + d]
                         : deltaData[(b * seqLen + t) * dim + d];
-                    double aVal = aIsVec ? aData[d] : aData[b * dim + d];
-                    double ut = uData[(b * seqLen + t) * dim + d];
-                    double bt = bData[(b * seqLen + t) * dim + d];
+                    float aVal = aIsVec ? aData[d] : aData[b * dim + d];
+                    float ut = uData[(b * seqLen + t) * dim + d];
+                    float bt = bData[(b * seqLen + t) * dim + d];
 
-                    double aBar = Math.exp(dt * aVal);
-                    double bBar = dt * bt;
+                    float aBar = (float) Math.exp(dt * aVal);
+                    float bBar = dt * bt;
                     hNext[d] = aBar * h[d] + bBar * ut;
 
                     int flatT = (b * seqLen + t) * dim + d;
@@ -361,9 +400,9 @@ public static IDiffTensor trapezoidalScan(RereDiffTensor tensor, IDiffTensor del
                     savedBBarU[flatT] = bBar * ut;
                 }
                 for (int d = 0; d < dim; d++) {
-                    double ct = cData[(b * seqLen + t) * dim + d];
-                    double dtScalar = dIsScalar ? dData[0] : dData[d];
-                    double ut = uData[(b * seqLen + t) * dim + d];
+                    float ct = cData[(b * seqLen + t) * dim + d];
+                    float dtScalar = dIsScalar ? dData[0] : dData[d];
+                    float ut = uData[(b * seqLen + t) * dim + d];
                     int flatT = (b * seqLen + t) * dim + d;
                     y[flatT] = ct * hNext[d] + dtScalar * ut;
                     savedH[flatT] = hNext[d];
@@ -373,8 +412,8 @@ public static IDiffTensor trapezoidalScan(RereDiffTensor tensor, IDiffTensor del
         }
 
         final int fB2 = bSize, fL2 = seqLen, fD2 = dim;
-        final double[] fDeltaData2 = deltaData, fUData2 = uData;
-        final double[] fAData2 = aData, fBData2 = bData, fCData2 = cData, fDData2 = dData;
+        final float[] fDeltaData2 = deltaData, fUData2 = uData;
+        final float[] fAData2 = aData, fBData2 = bData, fCData2 = cData, fDData2 = dData;
         final boolean fAIsVec2 = aIsVec, fDIsScalar2 = dIsScalar, fDeltaBroadcast2 = deltaBroadcast;
 
         Consumer<RereDiffTensor> bw = self -> {
@@ -384,7 +423,7 @@ public static IDiffTensor trapezoidalScan(RereDiffTensor tensor, IDiffTensor del
             RereDiffTensor inpB = self.inputs.get(3);
             RereDiffTensor inpC = self.inputs.get(4);
             RereDiffTensor inpD = self.inputs.get(5);
-            double[] gy = self.grad;
+            float[] gy = self.grad;
 
             int dUSize = (int) inpU.value.totalSize();
             int dDeltaSize = (int) inpDelta.value.totalSize();
@@ -392,34 +431,34 @@ public static IDiffTensor trapezoidalScan(RereDiffTensor tensor, IDiffTensor del
             int dBSize = (int) inpB.value.totalSize();
             int dCSize = (int) inpC.value.totalSize();
             int dDSize = (int) inpD.value.totalSize();
-            double[] dU = AutodiffBufferPool.acquire(dUSize);
-            double[] dDelta = AutodiffBufferPool.acquire(dDeltaSize);
-            double[] dA = AutodiffBufferPool.acquire(dASize);
-            double[] dB = AutodiffBufferPool.acquire(dBSize);
-            double[] dC = AutodiffBufferPool.acquire(dCSize);
-            double[] dD = AutodiffBufferPool.acquire(dDSize);
+            float[] dU = FloatAutodiffBufferPool.acquire(dUSize);
+            float[] dDelta = FloatAutodiffBufferPool.acquire(dDeltaSize);
+            float[] dA = FloatAutodiffBufferPool.acquire(dASize);
+            float[] dB = FloatAutodiffBufferPool.acquire(dBSize);
+            float[] dC = FloatAutodiffBufferPool.acquire(dCSize);
+            float[] dD = FloatAutodiffBufferPool.acquire(dDSize);
 
             for (int b = 0; b < fB2; b++) {
-                double[] dh = new double[fD2];
+                float[] dh = new float[fD2];
                 for (int t = fL2 - 1; t >= 0; t--) {
                     for (int d = 0; d < fD2; d++) {
                         int flatT = (b * fL2 + t) * fD2 + d;
-                        double ct = fCData2[(b * fL2 + t) * fD2 + d];
-                        double dt = fDeltaBroadcast2
+                        float ct = fCData2[(b * fL2 + t) * fD2 + d];
+                        float dt = fDeltaBroadcast2
                             ? fDeltaData2[(b * 1 + 0) * fD2 + d]
                             : fDeltaData2[(b * fL2 + t) * fD2 + d];
-                        double aVal = fAIsVec2 ? fAData2[d] : fAData2[b * fD2 + d];
-                        double aBar = savedABar[flatT];
-                        double ut = fUData2[(b * fL2 + t) * fD2 + d];
-                        double bt = fBData2[(b * fL2 + t) * fD2 + d];
+                        float aVal = fAIsVec2 ? fAData2[d] : fAData2[b * fD2 + d];
+                        float aBar = savedABar[flatT];
+                        float ut = fUData2[(b * fL2 + t) * fD2 + d];
+                        float bt = fBData2[(b * fL2 + t) * fD2 + d];
 
-                        double gy_t = gy[flatT];
+                        float gy_t = gy[flatT];
                         dC[flatT] += gy_t * savedH[flatT];
                         if (fDIsScalar2) dD[0] += gy_t * ut;
                         else dD[d] += gy_t * ut;
 
                         dh[d] += gy_t * ct;
-                        double bBar = dt * bt;
+                        float bBar = dt * bt;
                         dU[flatT] += dh[d] * bBar;
                         if (fDIsScalar2) dU[flatT] += gy_t * fDData2[0];
                         else dU[flatT] += gy_t * fDData2[d];
@@ -430,7 +469,7 @@ public static IDiffTensor trapezoidalScan(RereDiffTensor tensor, IDiffTensor del
                         dDelta[fDeltaBroadcast2 ? (b * 1 + 0) * fD2 + d : flatT] +=
                             dh[d] * aBar * ((t > 0) ? savedH[flatT - fD2] : 0) * aVal;
 
-                        double hPrev = (t > 0) ? savedH[flatT - fD2] : 0;
+                        float hPrev = (t > 0) ? savedH[flatT - fD2] : 0;
                         int aOff = fAIsVec2 ? d : (b * fD2 + d);
                         dA[aOff] += dh[d] * aBar * hPrev * dt;
                         dh[d] = dh[d] * aBar;
@@ -453,8 +492,8 @@ public static IDiffTensor trapezoidalScan(RereDiffTensor tensor, IDiffTensor del
     // HPC path: backward uses HPC backward with saved state arrays
     final int fB = bSize, fL = seqLen, fD = dim;
     final int fAIsVecI = fAIsVec, fDIsScalarI = fDIsScalar, fDeltaBroadcastI = fDeltaBroadcast;
-    final double[] fUData = uData, fDeltaData = deltaData;
-    final double[] fAData = aData, fBData = bData, fCData = cData, fDData = dData;
+    final float[] fUData = uData, fDeltaData = deltaData;
+    final float[] fAData = aData, fBData = bData, fCData = cData, fDData = dData;
 
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor inpU = self.inputs.get(0);
@@ -463,7 +502,7 @@ public static IDiffTensor trapezoidalScan(RereDiffTensor tensor, IDiffTensor del
         RereDiffTensor inpB = self.inputs.get(3);
         RereDiffTensor inpC = self.inputs.get(4);
         RereDiffTensor inpD = self.inputs.get(5);
-        double[] gy = self.grad;
+        float[] gy = self.grad;
 
         int dUSizeHpc = (int) inpU.value.totalSize();
         int dDeltaSizeHpc = (int) inpDelta.value.totalSize();
@@ -471,18 +510,41 @@ public static IDiffTensor trapezoidalScan(RereDiffTensor tensor, IDiffTensor del
         int dBSizeHpc = (int) inpB.value.totalSize();
         int dCSizeHpc = (int) inpC.value.totalSize();
         int dDSizeHpc = (int) inpD.value.totalSize();
-        double[] dU = AutodiffBufferPool.acquire(dUSizeHpc);
-        double[] dDelta = AutodiffBufferPool.acquire(dDeltaSizeHpc);
-        double[] dA = AutodiffBufferPool.acquire(dASizeHpc);
-        double[] dB = AutodiffBufferPool.acquire(dBSizeHpc);
-        double[] dC = AutodiffBufferPool.acquire(dCSizeHpc);
-        double[] dD = AutodiffBufferPool.acquire(dDSizeHpc);
+        float[] dU = FloatAutodiffBufferPool.acquire(dUSizeHpc);
+        float[] dDelta = FloatAutodiffBufferPool.acquire(dDeltaSizeHpc);
+        float[] dA = FloatAutodiffBufferPool.acquire(dASizeHpc);
+        float[] dB = FloatAutodiffBufferPool.acquire(dBSizeHpc);
+        float[] dC = FloatAutodiffBufferPool.acquire(dCSizeHpc);
+        float[] dD = FloatAutodiffBufferPool.acquire(dDSizeHpc);
 
+        // Convert float[] to double[] for HPC
+        double[] gyD = new double[gy.length]; for (int i = 0; i < gy.length; i++) gyD[i] = gy[i];
+        double[] uD = new double[fUData.length]; for (int i = 0; i < fUData.length; i++) uD[i] = fUData[i];
+        double[] ddD = new double[fDeltaData.length]; for (int i = 0; i < fDeltaData.length; i++) ddD[i] = fDeltaData[i];
+        double[] aD = new double[fAData.length]; for (int i = 0; i < fAData.length; i++) aD[i] = fAData[i];
+        double[] bD = new double[fBData.length]; for (int i = 0; i < fBData.length; i++) bD[i] = fBData[i];
+        double[] cD = new double[fCData.length]; for (int i = 0; i < fCData.length; i++) cD[i] = fCData[i];
+        double[] dD2 = new double[fDData.length]; for (int i = 0; i < fDData.length; i++) dD2[i] = fDData[i];
+        double[] sHD = new double[savedH.length]; for (int i = 0; i < savedH.length; i++) sHD[i] = savedH[i];
+        double[] sABD = new double[savedABar.length]; for (int i = 0; i < savedABar.length; i++) sABD[i] = savedABar[i];
+        double[] sBBD = new double[savedBBarU.length]; for (int i = 0; i < savedBBarU.length; i++) sBBD[i] = savedBBarU[i];
+        double[] dUD = new double[dUSizeHpc];
+        double[] dDeltaD = new double[dDeltaSizeHpc];
+        double[] dAD = new double[dASizeHpc];
+        double[] dBD = new double[dBSizeHpc];
+        double[] dCD = new double[dCSizeHpc];
+        double[] dDD = new double[dDSizeHpc];
         if (HpcTrapezoidalScan.tryTrapezoidalScanBackward(
-                gy, fUData, fDeltaData, fAData, fBData, fCData, fDData,
-                savedH, savedABar, savedBBarU,
+                gyD, uD, ddD, aD, bD, cD, dD2,
+                sHD, sABD, sBBD,
                 fB, fL, fD, fAIsVecI, fDIsScalarI, fDeltaBroadcastI,
-                dU, dDelta, dA, dB, dC, dD)) {
+                dUD, dDeltaD, dAD, dBD, dCD, dDD)) {
+            for (int i = 0; i < dUSizeHpc; i++) dU[i] = (float) dUD[i];
+            for (int i = 0; i < dDeltaSizeHpc; i++) dDelta[i] = (float) dDeltaD[i];
+            for (int i = 0; i < dASizeHpc; i++) dA[i] = (float) dAD[i];
+            for (int i = 0; i < dBSizeHpc; i++) dB[i] = (float) dBD[i];
+            for (int i = 0; i < dCSizeHpc; i++) dC[i] = (float) dCD[i];
+            for (int i = 0; i < dDSizeHpc; i++) dD[i] = (float) dDD[i];
             inpU.accGradFromPooled(dU, dUSizeHpc);
             inpDelta.accGradFromPooled(dDelta, dDeltaSizeHpc);
             inpA.accGradFromPooled(dA, dASizeHpc);
@@ -493,12 +555,12 @@ public static IDiffTensor trapezoidalScan(RereDiffTensor tensor, IDiffTensor del
         }
         // Should not happen: if HPC forward succeeded, HPC backward should too.
         // Fallback: release unused buffers.
-        AutodiffBufferPool.release(dD);
-        AutodiffBufferPool.release(dC);
-        AutodiffBufferPool.release(dB);
-        AutodiffBufferPool.release(dA);
-        AutodiffBufferPool.release(dDelta);
-        AutodiffBufferPool.release(dU);
+        FloatAutodiffBufferPool.release(dD);
+        FloatAutodiffBufferPool.release(dC);
+        FloatAutodiffBufferPool.release(dB);
+        FloatAutodiffBufferPool.release(dA);
+        FloatAutodiffBufferPool.release(dDelta);
+        FloatAutodiffBufferPool.release(dU);
     };
 
     RereDiffTensor result = new RereDiffTensor(y, s, List.of(tensor, (RereDiffTensor) delta,

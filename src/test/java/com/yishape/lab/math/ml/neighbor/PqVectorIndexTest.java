@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.yishape.lab.math.vecidx.IDisMetric;
-import com.yishape.lab.math.vecidx.IFloatVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
 
 /**
  * 乘积量化（PQ / OPQ）向量索引的单元测试。
@@ -246,7 +246,7 @@ class PqVectorIndexTest {
 
         PqFloatVecIdx pq = new PqFloatVecIdx(
                 data, ids, EuclideanMetric.FLOAT, opts);
-        IFloatVecIdx brute = new BruteForceFloatVecIdx(
+        IMutableFloatVecIdx brute = new BruteForceFloatVecIdx(
                 data, ids, EuclideanMetric.FLOAT);
 
         // 用 10 个随机 query 测试召回率
@@ -297,7 +297,7 @@ class PqVectorIndexTest {
 
         PqFloatVecIdx opq = new PqFloatVecIdx(
                 data, ids, EuclideanMetric.FLOAT, opts, true);
-        IFloatVecIdx brute = new BruteForceFloatVecIdx(
+        IMutableFloatVecIdx brute = new BruteForceFloatVecIdx(
                 data, ids, EuclideanMetric.FLOAT);
 
         int correct = 0;

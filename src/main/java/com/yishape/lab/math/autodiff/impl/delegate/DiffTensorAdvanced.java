@@ -11,8 +11,8 @@ import java.util.function.DoubleUnaryOperator;
 
 import com.yishape.lab.math.autodiff.IDiffTensor;
 import com.yishape.lab.math.autodiff.IDiffVector;
-import com.yishape.lab.math.compute.DoubleFlatGemm;
-import com.yishape.lab.math.compute.DoubleVectorComputer;
+import com.yishape.lab.math.compute.FloatFlatGemm;
+import com.yishape.lab.math.compute.FloatVectorComputer;
 import com.yishape.lab.math.compute.gpu.GpuActivation;
 import com.yishape.lab.math.compute.gpu.GpuReduce;
 import com.yishape.lab.math.compute.hpc.HpcIm2col;
@@ -21,16 +21,16 @@ import com.yishape.lab.math.compute.hpc.HpcCross;
 import com.yishape.lab.math.compute.hpc.HpcGridSample;
 import com.yishape.lab.math.compute.hpc.HpcTrapezoidalScan;
 import com.yishape.lab.math.compute.ops.UniversalOperation;
-import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.IMatrix;
 import com.yishape.lab.math.linalg.tensor.EinsumParser;
-import com.yishape.lab.math.linalg.tensor.IDoubleTensor;
-import com.yishape.lab.math.linalg.tensor.RereDoubleTensor;
+import com.yishape.lab.math.linalg.tensor.IFloatTensor;
+import com.yishape.lab.math.linalg.tensor.RereFloatTensor;
 import com.yishape.lab.math.linalg.tensor.TensorShape;
 import com.yishape.lab.math.compute.gpu.GpuGroupNorm;
 import com.yishape.lab.math.linalg.Linalg;
 import com.yishape.lab.math.autodiff.AD;
-import com.yishape.lab.math.autodiff.impl.AutodiffBufferPool;
+import com.yishape.lab.math.autodiff.impl.FloatAutodiffBufferPool;
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 
 /**
@@ -42,7 +42,7 @@ public final class DiffTensorAdvanced {
 
 // ==================== Advanced ops ====================
 
-public static IDiffTensor gather(RereDiffTensor tensor, int dim, IDoubleTensor index) {
+public static IDiffTensor gather(RereDiffTensor tensor, int dim, IFloatTensor index) {
     int d = (dim < 0 ? dim + tensor.rank() : dim);
     if (!tensor.requiresGrad) return tensor.toNonDiff(tensor.value.gather(d, index instanceof IDiffTensor ? ((IDiffTensor) index).detach() : index));
     int[] s = tensor.shape();
@@ -55,8 +55,8 @@ public static IDiffTensor gather(RereDiffTensor tensor, int dim, IDoubleTensor i
     for (int i = 0; i < trailingRank; i++) resultShape[idxRank + i] = s[d + 1 + i];
     int resultTotal = (int) DiffTensorUtil.computeSize(resultShape);
 
-    double[] inData = tensor.value.toDoubleArray();
-    double[] resultData = new double[resultTotal];
+    float[] inData = tensor.value.toFloatArray();
+    float[] resultData = new float[resultTotal];
     int[] gatherIndices = new int[resultTotal];
     int[] flatSourcePos = new int[resultTotal];
     for (int i = 0; i < resultTotal; i++) {
@@ -77,7 +77,7 @@ public static IDiffTensor gather(RereDiffTensor tensor, int dim, IDoubleTensor i
     int[] fGatherIndices = gatherIndices;
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor input = self.inputs.get(0);
-        double[] inGrad = new double[(int) DiffTensorUtil.computeSize(fSrcShape)];
+        float[] inGrad = new float[(int) DiffTensorUtil.computeSize(fSrcShape)];
         for (int i = 0; i < self.grad.length; i++) {
             int[] outIdx = DiffTensorUtil.unlinearizeInt(i, fResultShape);
             int[] srcIdx = new int[fSrcShape.length];
@@ -105,9 +105,9 @@ public static IDiffTensor gather(RereDiffTensor tensor, int dim, IDoubleTensor i
     int trailingProduct = 1;
     for (int i = d + 1; i < r; i++) trailingProduct *= s[i];
     int numOutputRows = resultTotal / trailingProduct;
-    double[] rowIdxData = new double[numOutputRows];
+    float[] rowIdxData = new float[numOutputRows];
     for (int row = 0; row < numOutputRows; row++) {
-        rowIdxData[row] = (double) (flatSourcePos[row * trailingProduct] / trailingProduct);
+        rowIdxData[row] = (float) (flatSourcePos[row * trailingProduct] / trailingProduct);
     }
     RereDiffTensor rowIdxTensor = new RereDiffTensor(rowIdxData, numOutputRows);
     rowIdxTensor.setRequiresGrad(false);
@@ -115,7 +115,7 @@ public static IDiffTensor gather(RereDiffTensor tensor, int dim, IDoubleTensor i
     return new RereDiffTensor(resultData, resultShape, gatherInputs, bw, "gather");
 }
 
-public static IDiffTensor indexSelect(RereDiffTensor tensor, int dim, IDoubleTensor index) {
+public static IDiffTensor indexSelect(RereDiffTensor tensor, int dim, IFloatTensor index) {
     return gather(tensor, dim, index);
 }
 
@@ -130,18 +130,18 @@ public static IDiffTensor argsort(RereDiffTensor tensor, int dim, boolean descen
     int innerTotal = 1;
     for (int i = d + 1; i < r; i++) innerTotal *= s[i];
 
-    double[] inData = tensor.value.toDoubleArray();
-    double[] outData = new double[inData.length];
+    float[] inData = tensor.value.toFloatArray();
+    float[] outData = new float[inData.length];
     for (int outer = 0; outer < outerTotal; outer++) {
         for (int inner = 0; inner < innerTotal; inner++) {
-            double[] sliceVals = new double[dimSize];
+            float[] sliceVals = new float[dimSize];
             Integer[] indices = new Integer[dimSize];
             for (int i = 0; i < dimSize; i++) {
                 sliceVals[i] = inData[(outer * dimSize + i) * innerTotal + inner];
                 indices[i] = i;
             }
             java.util.Arrays.sort(indices, (a, b) -> {
-                int cmp = Double.compare(sliceVals[a], sliceVals[b]);
+                int cmp = Float.compare(sliceVals[a], sliceVals[b]);
                 return descending ? -cmp : cmp;
             });
             for (int i = 0; i < dimSize; i++) {
@@ -149,20 +149,20 @@ public static IDiffTensor argsort(RereDiffTensor tensor, int dim, boolean descen
             }
         }
     }
-    return tensor.toNonDiff(new RereDoubleTensor(outData, s));
+    return tensor.toNonDiff(new RereFloatTensor(outData, s));
 }
 
-public static IDiffTensor scatter(RereDiffTensor tensor, int dim, IDoubleTensor index, IDoubleTensor source) {
+public static IDiffTensor scatter(RereDiffTensor tensor, int dim, IFloatTensor index, IFloatTensor source) {
     int d = (dim < 0 ? dim + tensor.rank() : dim);
     if (!tensor.requiresGrad) {
-        IDoubleTensor detSrc = (source instanceof IDiffTensor ds) ? ds.detach() : source;
-        IDoubleTensor detIdx = (index instanceof IDiffTensor di) ? di.detach() : index;
+        IFloatTensor detSrc = (source instanceof IDiffTensor ds) ? ds.detach() : source;
+        IFloatTensor detIdx = (index instanceof IDiffTensor di) ? di.detach() : index;
         return tensor.toNonDiff(tensor.value.scatter(d, detIdx, detSrc));
     }
     int[] resultShape = tensor.shape();
     int r = tensor.rank();
-    double[] resultData = tensor.value.toDoubleArray();
-    double[] srcData = source instanceof RereDiffTensor rdt ? rdt.value.toDoubleArray() : source.toDoubleArray();
+    float[] resultData = tensor.value.toFloatArray();
+    float[] srcData = source instanceof RereDiffTensor rdt ? rdt.value.toFloatArray() : source.toFloatArray();
     int[] srcShape = source.shape();
     int idxRank = index.rank();
     int[] idxShape = index.shape();
@@ -182,10 +182,11 @@ public static IDiffTensor scatter(RereDiffTensor tensor, int dim, IDoubleTensor 
         scatterTgtFlat[i] = tgtFlat;
     }
 
+    // Always include both operands in inputs for GPU/HPC graph serialization.
     List<RereDiffTensor> inputs = new ArrayList<>();
     inputs.add(tensor);
     RereDiffTensor srcNode = (source instanceof RereDiffTensor rdt2 && rdt2.requiresGrad) ? rdt2 : null;
-    if (srcNode != null) inputs.add(srcNode);
+    if (source instanceof RereDiffTensor) inputs.add((RereDiffTensor) source);
 
     int fIdxTotal = idxTotal;
     int[] fScatterSrcFlat = scatterSrcFlat;
@@ -211,14 +212,14 @@ public static IDiffTensor scatter(RereDiffTensor tensor, int dim, IDoubleTensor 
         RereDiffTensor inpSelf = self.inputs.get(0);
         // Self gradient: pass through except at overwritten positions
         int selfN = self.grad.length;
-        double[] dxSelf = AutodiffBufferPool.acquire(selfN);
+        float[] dxSelf = new float[selfN];
         System.arraycopy(self.grad, 0, dxSelf, 0, selfN);
-        for (int i = 0; i < fIdxTotal; i++) dxSelf[fScatterTgtFlat[i]] = 0.0;
-        inpSelf.accGradFromPooled(dxSelf, selfN);
+        for (int i = 0; i < fIdxTotal; i++) dxSelf[fScatterTgtFlat[i]] = 0.0f;
+        inpSelf.accGrad(dxSelf);
         // Source gradient: route ONLY to the last-writer source per target.
         if (srcNode != null) {
             RereDiffTensor inpSrc = self.inputs.get(1);
-            double[] dxSrc = new double[(int) DiffTensorUtil.computeSize(fSrcShape)];
+            float[] dxSrc = new float[(int) DiffTensorUtil.computeSize(fSrcShape)];
             for (int t = 0; t < fResultLen; t++) {
                 int s = fLastWriterSrc[t];
                 if (s >= 0) dxSrc[s] += self.grad[t];
@@ -238,17 +239,17 @@ public static IDiffTensor scatter(RereDiffTensor tensor, int dim, IDoubleTensor 
     return result;
 }
 
-public static IDiffTensor scatterAdd(RereDiffTensor tensor, int dim, IDoubleTensor index, IDoubleTensor source) {
+public static IDiffTensor scatterAdd(RereDiffTensor tensor, int dim, IFloatTensor index, IFloatTensor source) {
     int d = (dim < 0 ? dim + tensor.rank() : dim);
     if (!tensor.requiresGrad) {
-        IDoubleTensor detSrc = (source instanceof IDiffTensor ds) ? ds.detach() : source;
-        IDoubleTensor detIdx = (index instanceof IDiffTensor di) ? di.detach() : index;
+        IFloatTensor detSrc = (source instanceof IDiffTensor ds) ? ds.detach() : source;
+        IFloatTensor detIdx = (index instanceof IDiffTensor di) ? di.detach() : index;
         return tensor.toNonDiff(tensor.value.scatterAdd(d, detIdx, detSrc));
     }
     int[] resultShape = tensor.shape();
     int r = tensor.rank();
-    double[] resultData = tensor.value.toDoubleArray();
-    double[] srcData = source instanceof RereDiffTensor rdt ? rdt.value.toDoubleArray() : source.toDoubleArray();
+    float[] resultData = tensor.value.toFloatArray();
+    float[] srcData = source instanceof RereDiffTensor rdt ? rdt.value.toFloatArray() : source.toFloatArray();
     int[] srcShape = source.shape();
     int idxRank = index.rank();
     int[] idxShape = index.shape();
@@ -268,10 +269,11 @@ public static IDiffTensor scatterAdd(RereDiffTensor tensor, int dim, IDoubleTens
         scatterTgtFlat[i] = tgtFlat;
     }
 
+    // Always include both operands in inputs for GPU/HPC graph serialization.
     List<RereDiffTensor> inputs = new ArrayList<>();
     inputs.add(tensor);
     RereDiffTensor srcNode = (source instanceof RereDiffTensor rdt2 && rdt2.requiresGrad) ? rdt2 : null;
-    if (srcNode != null) inputs.add(srcNode);
+    if (source instanceof RereDiffTensor) inputs.add((RereDiffTensor) source);
 
     int fIdxTotal = idxTotal;
     int[] fScatterSrcFlat = scatterSrcFlat;
@@ -283,7 +285,7 @@ public static IDiffTensor scatterAdd(RereDiffTensor tensor, int dim, IDoubleTens
         inpSelf.accGrad(self.grad.clone());
         if (srcNode != null) {
             RereDiffTensor inpSrc = self.inputs.get(1);
-            double[] dxSrc = new double[(int) DiffTensorUtil.computeSize(fSrcShape)];
+            float[] dxSrc = new float[(int) DiffTensorUtil.computeSize(fSrcShape)];
             for (int i = 0; i < fIdxTotal; i++) dxSrc[fScatterSrcFlat[i]] += self.grad[fScatterTgtFlat[i]];
             inpSrc.accGrad(dxSrc);
         }
@@ -291,49 +293,50 @@ public static IDiffTensor scatterAdd(RereDiffTensor tensor, int dim, IDoubleTens
     return new RereDiffTensor(resultData, resultShape, inputs, bw, "scatterAdd");
 }
 
-public static IDiffTensor where(RereDiffTensor tensor, IDoubleTensor condition, IDoubleTensor other) {
+public static IDiffTensor where(RereDiffTensor tensor, IFloatTensor condition, IFloatTensor other) {
     if (!tensor.requiresGrad) {
-        IDoubleTensor detCond = (condition instanceof IDiffTensor dc) ? dc.detach() : condition;
-        IDoubleTensor detOther = (other instanceof IDiffTensor dt) ? dt.detach() : other;
+        IFloatTensor detCond = (condition instanceof IDiffTensor dc) ? dc.detach() : condition;
+        IFloatTensor detOther = (other instanceof IDiffTensor dt) ? dt.detach() : other;
         return tensor.toNonDiff(tensor.value.where(detCond, detOther));
     }
-    IDoubleTensor detCond = (condition instanceof IDiffTensor dc) ? dc.detach() : condition;
-    IDoubleTensor detOther = (other instanceof IDiffTensor dt) ? dt.detach() : other;
+    IFloatTensor detCond = (condition instanceof IDiffTensor dc) ? dc.detach() : condition;
+    IFloatTensor detOther = (other instanceof IDiffTensor dt) ? dt.detach() : other;
     int[] sSelf = tensor.shape(), sOther = detOther.shape(), sCond = detCond.shape();
     int[] resultShape = TensorShape.broadcastShape(sSelf, TensorShape.broadcastShape(sOther, sCond));
     long resultTotal = 1;
     for (int d : resultShape) resultTotal *= d;
     int n = (int) resultTotal;
 
-    double[] aData = tensor.value.toDoubleArray();
-    double[] bData = detOther.toDoubleArray();
-    double[] condData = detCond.toDoubleArray();
-    double[] resultData = new double[n];
+    float[] aData = tensor.value.toFloatArray();
+    float[] bData = detOther.toFloatArray();
+    float[] condData = detCond.toFloatArray();
+    float[] resultData = new float[n];
     boolean[] condMask = new boolean[n];
     for (int i = 0; i < n; i++) {
         int[] idx = DiffTensorUtil.unlinearizeInt(i, resultShape);
-        double condVal = DiffTensorUtil.broadcastGetFlat(idx, condData, sCond, resultShape);
+        float condVal = DiffTensorUtil.broadcastGetFlat(idx, condData, sCond, resultShape);
         condMask[i] = condVal > 0.5;
         resultData[i] = condMask[i] ? DiffTensorUtil.broadcastGetFlat(idx, aData, sSelf, resultShape)
                                     : DiffTensorUtil.broadcastGetFlat(idx, bData, sOther, resultShape);
     }
 
+    // Always include both operands in inputs for GPU/HPC graph serialization.
     List<RereDiffTensor> inputs = new ArrayList<>();
     inputs.add(tensor);
     RereDiffTensor otherNode = (other instanceof RereDiffTensor rt && rt.requiresGrad) ? rt : null;
-    if (otherNode != null) inputs.add(otherNode);
+    if (other instanceof RereDiffTensor) inputs.add((RereDiffTensor) other);
 
     int[] fResultShape = resultShape;
     int[] fSSelf = sSelf, fSOther = sOther;
     boolean[] fCondMask = condMask;
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor inpSelf = self.inputs.get(0);
-        double[] dxSelf = new double[(int) DiffTensorUtil.computeSize(fSSelf)];
-        double[] dxOther = null;
+        float[] dxSelf = new float[(int) DiffTensorUtil.computeSize(fSSelf)];
+        float[] dxOther = null;
         RereDiffTensor inpOther = null;
         if (otherNode != null) {
             inpOther = self.inputs.get(1);
-            dxOther = new double[(int) DiffTensorUtil.computeSize(fSOther)];
+            dxOther = new float[(int) DiffTensorUtil.computeSize(fSOther)];
         }
         for (int i = 0; i < n; i++) {
             int[] idx = DiffTensorUtil.unlinearizeInt(i, fResultShape);
@@ -361,18 +364,18 @@ public static IDiffTensor topk(RereDiffTensor tensor, int k, int dim, boolean la
     int[] resultShape = s.clone();
     resultShape[d] = k;
     int resultSize = outer * k * inner;
-    double[] resultData = new double[resultSize];
+    float[] resultData = new float[resultSize];
     int[] argIdx = new int[resultSize];
 
-    double[] inData = tensor.value.toDoubleArray();
+    float[] inData = tensor.value.toFloatArray();
     for (int o = 0; o < outer; o++) {
         for (int ii = 0; ii < inner; ii++) {
-            double[] vals = new double[n];
+            float[] vals = new float[n];
             for (int r = 0; r < n; r++) vals[r] = inData[(o * n + r) * inner + ii];
             Integer[] idxs = new Integer[n];
             for (int r = 0; r < n; r++) idxs[r] = r;
             final boolean l = largest;
-            Arrays.sort(idxs, (a, b) -> l ? Double.compare(vals[b], vals[a]) : Double.compare(vals[a], vals[b]));
+            Arrays.sort(idxs, (a, b) -> l ? Float.compare(vals[b], vals[a]) : Float.compare(vals[a], vals[b]));
             for (int r = 0; r < k; r++) {
                 int flatIdx = (o * k + r) * inner + ii;
                 resultData[flatIdx] = vals[idxs[r]];
@@ -384,7 +387,7 @@ public static IDiffTensor topk(RereDiffTensor tensor, int k, int dim, boolean la
     int[] fArgIdx = argIdx;
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor input = self.inputs.get(0);
-        double[] inGrad = new double[fOuter * fReduce * fInner];
+        float[] inGrad = new float[fOuter * fReduce * fInner];
         for (int o = 0; o < fOuter; o++) {
             for (int r = 0; r < fK; r++) {
                 for (int ii = 0; ii < fInner; ii++) {
@@ -399,7 +402,7 @@ public static IDiffTensor topk(RereDiffTensor tensor, int k, int dim, boolean la
     return new RereDiffTensor(resultData, resultShape, List.of(tensor), bw, "topk");
 }
 
-public static IDiffTensor pad(RereDiffTensor tensor, int[][] padding, String mode, double padValue) {
+public static IDiffTensor pad(RereDiffTensor tensor, int[][] padding, String mode, float padValue) {
     if (!tensor.requiresGrad) return tensor.toNonDiff(tensor.value.pad(padding, mode, padValue));
     int[] s = tensor.shape();
     int r = tensor.rank();
@@ -408,9 +411,9 @@ public static IDiffTensor pad(RereDiffTensor tensor, int[][] padding, String mod
     long total = 1;
     for (int d : resultShape) total *= d;
     int n = (int) total;
-    double[] resultData = new double[n];
+    float[] resultData = new float[n];
     Arrays.fill(resultData, padValue);
-    double[] inData = tensor.value.toDoubleArray();
+    float[] inData = tensor.value.toFloatArray();
     for (int i = 0; i < inData.length; i++) {
         int[] srcIdx = DiffTensorUtil.unlinearizeInt(i, s);
         int[] tgtIdx = new int[r];
@@ -423,7 +426,7 @@ public static IDiffTensor pad(RereDiffTensor tensor, int[][] padding, String mod
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor input = self.inputs.get(0);
         int origTotal = (int) DiffTensorUtil.computeSize(fOrigShape);
-        double[] inGrad = new double[origTotal];
+        float[] inGrad = new float[origTotal];
         for (int i = 0; i < origTotal; i++) {
             int[] srcIdx = DiffTensorUtil.unlinearizeInt(i, fOrigShape);
             int[] paddedIdx = new int[r];
@@ -443,8 +446,8 @@ public static IDiffTensor tril(RereDiffTensor tensor, int diagonal) {
     int[] s = tensor.shape();
     int M = s[r - 2];
     int N = s[r - 1];
-    // Perf: toDoubleArray() already returns a new array (clone for contiguous, new alloc for views)
-    double[] resultData = tensor.value.toDoubleArray();
+    // Perf: toFloatArray() already returns a new array (clone for contiguous, new alloc for views)
+    float[] resultData = tensor.value.toFloatArray();
     int batchStride = M * N;
     int batchCount = resultData.length / batchStride;
 
@@ -453,7 +456,7 @@ public static IDiffTensor tril(RereDiffTensor tensor, int diagonal) {
         for (int i = 0; i < M; i++) {
             for (int j = 0; j < N; j++) {
                 if (j > i + diagonal) {
-                    resultData[base + i * N + j] = 0.0;
+                    resultData[base + i * N + j] = 0.0f;
                 }
             }
         }
@@ -467,13 +470,13 @@ public static IDiffTensor tril(RereDiffTensor tensor, int diagonal) {
         int bStride = fShape[fShape.length - 2] * fShape[fShape.length - 1];
         int bCount = fTotalElements / bStride;
         // C6: clone grad to avoid mutating self.grad in-place (violates immutability contract)
-        double[] maskedGrad = self.grad.clone();
+        float[] maskedGrad = self.grad.clone();
         for (int b = 0; b < bCount; b++) {
             int base = b * bStride;
             for (int i = 0; i < fShape[fShape.length - 2]; i++) {
                 for (int j = 0; j < fShape[fShape.length - 1]; j++) {
                     if (j > i + fDiagonal) {
-                        maskedGrad[base + i * fShape[fShape.length - 1] + j] = 0.0;
+                        maskedGrad[base + i * fShape[fShape.length - 1] + j] = 0.0f;
                     }
                 }
             }
@@ -487,8 +490,8 @@ public static IDiffTensor triu(RereDiffTensor tensor, int diagonal) {
     int r = tensor.rank();
     if (r < 2) return tensor; // scalar/vector: no-op
     if (!tensor.requiresGrad) {
-        // Perf: toDoubleArray() already returns a new array, clone() is redundant
-        double[] d = tensor.value.toDoubleArray();
+        // Perf: toFloatArray() already returns a new array, clone() is redundant
+        float[] d = tensor.value.toFloatArray();
         int M = tensor.value.dim(r - 2);
         int N = tensor.value.dim(r - 1);
         int batchStride = M * N;
@@ -498,19 +501,19 @@ public static IDiffTensor triu(RereDiffTensor tensor, int diagonal) {
             for (int i = 0; i < M; i++) {
                 for (int j = 0; j < N; j++) {
                     if (j < i + diagonal) {
-                        d[base + i * N + j] = 0.0;
+                        d[base + i * N + j] = 0.0f;
                     }
                 }
             }
         }
-        return tensor.toNonDiff(new RereDoubleTensor(d, tensor.shape()));
+        return tensor.toNonDiff(new RereFloatTensor(d, tensor.shape()));
     }
 
     int[] s = tensor.shape();
     int M = s[r - 2];
     int N = s[r - 1];
-    // Perf: toDoubleArray() already returns a new array, clone() is redundant
-    double[] resultData = tensor.value.toDoubleArray();
+    // Perf: toFloatArray() already returns a new array, clone() is redundant
+    float[] resultData = tensor.value.toFloatArray();
     int batchStride = M * N;
     int batchCount = resultData.length / batchStride;
 
@@ -519,7 +522,7 @@ public static IDiffTensor triu(RereDiffTensor tensor, int diagonal) {
         for (int i = 0; i < M; i++) {
             for (int j = 0; j < N; j++) {
                 if (j < i + diagonal) {
-                    resultData[base + i * N + j] = 0.0;
+                    resultData[base + i * N + j] = 0.0f;
                 }
             }
         }
@@ -535,13 +538,13 @@ public static IDiffTensor triu(RereDiffTensor tensor, int diagonal) {
         // C6: clone to avoid mutating self.grad in-place
         // SISD: triangular masking is a structural loop over batch/row/col with a positional
         // condition (j < i + diagonal), not element-wise arithmetic (§7a structural-loop exception)
-        double[] gradCopy = self.grad.clone();
+        float[] gradCopy = self.grad.clone();
         for (int b = 0; b < bCount; b++) {
             int base = b * bStride;
             for (int i = 0; i < fShape[fShape.length - 2]; i++) {
                 for (int j = 0; j < fShape[fShape.length - 1]; j++) {
                     if (j < i + fDiagonal) {
-                        gradCopy[base + i * fShape[fShape.length - 1] + j] = 0.0;
+                        gradCopy[base + i * fShape[fShape.length - 1] + j] = 0.0f;
                     }
                 }
             }
@@ -565,9 +568,9 @@ public static IDiffTensor diag(RereDiffTensor tensor) {
     for (int i = 0; i < r - 2; i++) batchDim *= s[i];
     int n = (int) Math.min(M, N);
 
-    double[] vals = tensor.value.toDoubleArray();
+    float[] vals = tensor.value.toFloatArray();
     int totalDiagSize = batchDim * n;
-    double[] resultData = new double[totalDiagSize];
+    float[] resultData = new float[totalDiagSize];
 
     for (int b = 0; b < batchDim; b++) {
         int base = b * M * N;
@@ -585,20 +588,20 @@ public static IDiffTensor diag(RereDiffTensor tensor) {
         resultShape[r - 2] = n;
     }
 
-    if (!tensor.requiresGrad) return tensor.toNonDiff(new RereDoubleTensor(resultData, resultShape));
+    if (!tensor.requiresGrad) return tensor.toNonDiff(new RereFloatTensor(resultData, resultShape));
 
     int fM = M, fN = N, fBatchDim = batchDim;
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor input = self.inputs.get(0);
         int total = fBatchDim * fM * fN;
-        double[] inGrad = AutodiffBufferPool.acquire(total);
+        float[] inGrad = new float[total];
         for (int b = 0; b < fBatchDim; b++) {
             int base = b * fM * fN;
             for (int i = 0; i < n; i++) {
                 inGrad[base + i * fN + i] = self.grad[b * n + i];
             }
         }
-        input.accGradFromPooled(inGrad, total);
+        input.accGrad(inGrad);
     };
     return new RereDiffTensor(resultData, resultShape, List.of(tensor), bw, "diag");
 }
@@ -624,8 +627,8 @@ public static IDiffTensor diagonal(RereDiffTensor tensor, int offset, int dim1, 
     int inner = 1;
     for (int i = maxDim + 1; i < r; i++) inner *= s[i];
 
-    double[] vals = tensor.value.toDoubleArray();
-    double[] resultData = new double[outer * effectiveSize * inner];
+    float[] vals = tensor.value.toFloatArray();
+    float[] resultData = new float[outer * effectiveSize * inner];
 
     // Compute diagonal extraction
     for (int o = 0; o < outer; o++) {
@@ -663,7 +666,7 @@ public static IDiffTensor diagonal(RereDiffTensor tensor, int offset, int dim1, 
         resultShape[minDim] = effectiveSize;
     }
 
-    if (!tensor.requiresGrad) return tensor.toNonDiff(new RereDoubleTensor(resultData, resultShape));
+    if (!tensor.requiresGrad) return tensor.toNonDiff(new RereFloatTensor(resultData, resultShape));
 
     int fOffset = offset, fEffSize = effectiveSize, fOuter = outer, fInner = inner;
     int[] fShape = s;
@@ -673,7 +676,7 @@ public static IDiffTensor diagonal(RereDiffTensor tensor, int offset, int dim1, 
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor input = self.inputs.get(0);
         int total = (int) DiffTensorUtil.computeSize(fShape);
-        double[] inGrad = AutodiffBufferPool.acquire(total);
+        float[] inGrad = new float[total];
         for (int o = 0; o < fOuter; o++) {
             for (int k = 0; k < fEffSize; k++) {
                 for (int i = 0; i < fInner; i++) {
@@ -694,7 +697,7 @@ public static IDiffTensor diagonal(RereDiffTensor tensor, int offset, int dim1, 
                 }
             }
         }
-        input.accGradFromPooled(inGrad, total);
+        input.accGrad(inGrad);
     };
     return new RereDiffTensor(resultData, resultShape, List.of(tensor), bw, "diagonal");
 }
@@ -720,8 +723,8 @@ public static IDiffTensor unfold(RereDiffTensor tensor, int dim, int size, int s
     for (int i = d + 1; i < tensor.rank(); i++) resultShape[i] = s[i];
     resultShape[tensor.rank()] = size;
 
-    double[] vals = tensor.value.toDoubleArray();
-    double[] result = new double[outerElems * numPatches * innerElems * size];
+    float[] vals = tensor.value.toFloatArray();
+    float[] result = new float[outerElems * numPatches * innerElems * size];
     for (int o = 0; o < outerElems; o++) {
         for (int p = 0; p < numPatches; p++) {
             for (int ii = 0; ii < innerElems; ii++) {
@@ -738,7 +741,7 @@ public static IDiffTensor unfold(RereDiffTensor tensor, int dim, int size, int s
     int total = (int) tensor.value.totalSize();
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor input = self.inputs.get(0);
-        double[] inGrad = new double[total];
+        float[] inGrad = new float[total];
         for (int o = 0; o < fOuterElems; o++) {
             for (int p = 0; p < fNumPatches; p++) {
                 for (int ii = 0; ii < fInnerElems; ii++) {
@@ -756,16 +759,16 @@ public static IDiffTensor unfold(RereDiffTensor tensor, int dim, int size, int s
 }
 
 public static IDiffTensor nonzero(RereDiffTensor tensor) {
-    IDoubleTensor r = tensor.value.nonzero();
+    IFloatTensor r = tensor.value.nonzero();
     return tensor.toNonDiff(r);
 }
 
-public static IDiffTensor maskedSelect(RereDiffTensor tensor, IDoubleTensor mask) {
+public static IDiffTensor maskedSelect(RereDiffTensor tensor, IFloatTensor mask) {
     if (!tensor.requiresGrad) return tensor.toNonDiff(tensor.value.maskedSelect(mask));
     int[] s = tensor.shape();
     int total = (int) tensor.value.totalSize();
-    double[] inData = tensor.value.toDoubleArray();
-    ArrayList<Double> selected = new ArrayList<>();
+    float[] inData = tensor.value.toFloatArray();
+    ArrayList<Float> selected = new ArrayList<>();
     ArrayList<Integer> selectedIndices = new ArrayList<>();
     for (int i = 0; i < total; i++) {
         int[] idx = DiffTensorUtil.unlinearizeInt(i, s);
@@ -775,46 +778,46 @@ public static IDiffTensor maskedSelect(RereDiffTensor tensor, IDoubleTensor mask
         }
     }
     int outLen = selected.size();
-    double[] resultData = new double[outLen];
+    float[] resultData = new float[outLen];
     for (int i = 0; i < outLen; i++) resultData[i] = selected.get(i);
     int[] fSelectedIdx = new int[outLen];
     for (int i = 0; i < outLen; i++) fSelectedIdx[i] = selectedIndices.get(i);
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor input = self.inputs.get(0);
-        double[] inGrad = new double[total];
+        float[] inGrad = new float[total];
         for (int i = 0; i < self.grad.length; i++) inGrad[fSelectedIdx[i]] += self.grad[i];
         input.accGrad(inGrad);
     };
     return new RereDiffTensor(resultData, new int[]{outLen}, List.of(tensor), bw, "maskedSelect");
 }
 
-public static IDiffTensor maskedFill(RereDiffTensor tensor, IDoubleTensor mask, double fillValue) {
+public static IDiffTensor maskedFill(RereDiffTensor tensor, IFloatTensor mask, float fillValue) {
     if (!tensor.requiresGrad) return tensor.toNonDiff(tensor.value.maskedFill(mask, fillValue));
     int[] s = tensor.shape();
     int total = (int) tensor.value.totalSize();
-    double[] inData = tensor.value.toDoubleArray();
+    float[] inData = tensor.value.toFloatArray();
     boolean[] maskArr = new boolean[total];
     for (int i = 0; i < total; i++) {
         int[] idx = DiffTensorUtil.unlinearizeInt(i, s);
         maskArr[i] = mask.get(idx) > 0.5;
     }
-    double[] resultData = new double[total];
+    float[] resultData = new float[total];
     for (int i = 0; i < total; i++) resultData[i] = maskArr[i] ? fillValue : inData[i];
     boolean[] fMask = maskArr;
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor input = self.inputs.get(0);
-        double[] inGrad = new double[self.grad.length];
-        for (int i = 0; i < self.grad.length; i++) inGrad[i] = fMask[i] ? 0.0 : self.grad[i];
+        float[] inGrad = new float[self.grad.length];
+        for (int i = 0; i < self.grad.length; i++) inGrad[i] = fMask[i] ? 0.0f : self.grad[i];
         input.accGrad(inGrad);
     };
     return new RereDiffTensor(resultData, s, List.of(tensor), bw, "maskedFill");
 }
 
-public static IDiffTensor cat(RereDiffTensor tensor, int dim, IDoubleTensor... others) {
+public static IDiffTensor cat(RereDiffTensor tensor, int dim, IFloatTensor... others) {
     if (dim < 0) dim += tensor.rank();
     int d = dim;
     if (!tensor.requiresGrad) {
-        IDoubleTensor[] detached = new IDoubleTensor[others.length];
+        IFloatTensor[] detached = new IFloatTensor[others.length];
         for (int i = 0; i < others.length; i++) detached[i] = others[i] instanceof IDiffTensor dt ? dt.detach() : others[i];
         return tensor.toNonDiff(tensor.value.cat(d, detached));
     }
@@ -826,9 +829,9 @@ public static IDiffTensor cat(RereDiffTensor tensor, int dim, IDoubleTensor... o
     long total = 1;
     for (int rs : resultShape) total *= rs;
     int totalSize = (int) total;
-    double[] resultData = new double[totalSize];
+    float[] resultData = new float[totalSize];
     int[] shapeA = tensor.shape();
-    double[] aData = tensor.value.toDoubleArray();
+    float[] aData = tensor.value.toFloatArray();
     int r = tensor.rank();
     int innerSize = 1;
     for (int j = d + 1; j < r; j++) innerSize *= shapeA[j];
@@ -845,8 +848,8 @@ public static IDiffTensor cat(RereDiffTensor tensor, int dim, IDoubleTensor... o
     // The backward code MUST do the same (see ⚠️ below).
     int offsetInBlock = shapeA[d] * innerSize;
     for (int ti = 0; ti < others.length; ti++) {
-        IDoubleTensor t = others[ti];
-        double[] tData = t instanceof RereDiffTensor rdt3 ? rdt3.value.toDoubleArray() : t.toDoubleArray();
+        IFloatTensor t = others[ti];
+        float[] tData = t instanceof RereDiffTensor rdt3 ? rdt3.value.toFloatArray() : t.toFloatArray();
         int tBlockSize = t.dim(d) * innerSize;
         for (int g = 0; g < outerGroups; g++) {
             System.arraycopy(tData, g * tBlockSize, resultData, g * resultBlockSize + offsetInBlock, tBlockSize);
@@ -859,7 +862,7 @@ public static IDiffTensor cat(RereDiffTensor tensor, int dim, IDoubleTensor... o
     allInputs.add(tensor);
     List<int[]> allShapes = new java.util.ArrayList<>();
     allShapes.add(tensor.shape());
-    for (IDoubleTensor other : others) {
+    for (IFloatTensor other : others) {
         if (other instanceof RereDiffTensor rdt4 && rdt4.requiresGrad) {
             allInputs.add(rdt4);
             allShapes.add(other.shape());
@@ -897,7 +900,7 @@ public static IDiffTensor cat(RereDiffTensor tensor, int dim, IDoubleTensor... o
             // ⚠️ startOffset is in dimension units (e.g., row count). cumOffset[1]=1 means "row 1".
             // flatArrayPos = startOffset * fInnerSize — do NOT use startOffset alone.
             int startOffset = cumOffset[ai];
-            double[] subGrad = new double[tFlat];
+            float[] subGrad = new float[tFlat];
             int tBlockSize = tShape[fDim] * fInnerSize;
             for (int g = 0; g < fOuterGroups; g++) {
                 // ⚠️ CRITICAL: startOffset is in dim-units, fResultBlockSize/tBlockSize are flat-units.
@@ -913,7 +916,7 @@ public static IDiffTensor cat(RereDiffTensor tensor, int dim, IDoubleTensor... o
     // Encode concatenation dimension for GPU/HPC backends.
     // GPU cat forward uses scalar to perform block-interleaved concatenation;
     // dim=0 is equivalent to flat concatenation (the legacy GPU path).
-    result.setScalarParam((double) d);
+    result.setScalarParam((float) d);
     // Symbolic backward: split g along concatenation dim into per-input pieces (tape-of-tape)
     final int catDim = d;
     final int[] catSizes = sizes.clone();
@@ -939,9 +942,9 @@ public static IDiffTensor cat(RereDiffTensor tensor, int dim, IDoubleTensor... o
     return result;
 }
 
-public static IDiffTensor stack(RereDiffTensor tensor, int dim, IDoubleTensor... others) {
+public static IDiffTensor stack(RereDiffTensor tensor, int dim, IFloatTensor... others) {
     if (!tensor.requiresGrad) {
-        IDoubleTensor[] detached = new IDoubleTensor[others.length];
+        IFloatTensor[] detached = new IFloatTensor[others.length];
         for (int i = 0; i < others.length; i++) detached[i] = others[i] instanceof IDiffTensor dt ? dt.detach() : others[i];
         return tensor.toNonDiff(tensor.value.stack(dim, detached));
     }
@@ -950,11 +953,11 @@ public static IDiffTensor stack(RereDiffTensor tensor, int dim, IDoubleTensor...
     all[0] = tensor.unsqueeze(d);
     for (int i = 0; i < others.length; i++) {
         if (others[i] instanceof IDiffTensor dt && !dt.requiresGrad()) {
-            all[i + 1] = IDiffTensor.constantTensor(others[i].toDoubleArray(), others[i].shape()).unsqueeze(d);
+            all[i + 1] = IDiffTensor.constantTensor(others[i].toFloatArray(), others[i].shape()).unsqueeze(d);
         } else if (others[i] instanceof IDiffTensor dt) {
             all[i + 1] = dt.unsqueeze(d);
         } else {
-            all[i + 1] = IDiffTensor.constantTensor(others[i].toDoubleArray(), others[i].shape()).unsqueeze(d);
+            all[i + 1] = IDiffTensor.constantTensor(others[i].toFloatArray(), others[i].shape()).unsqueeze(d);
         }
     }
     return all[0].cat(d, java.util.Arrays.copyOfRange(all, 1, all.length));
@@ -1021,11 +1024,11 @@ public static IDiffTensor[] unbind(RereDiffTensor tensor, int dim) {
     return result;
 }
 
-public static List<IDoubleTensor> unstack(RereDiffTensor tensor, int dim) {
+public static List<IFloatTensor> unstack(RereDiffTensor tensor, int dim) {
     return tensor.value.unstack(dim);
 }
 
-public static IDiffTensor normalize(RereDiffTensor tensor, double p, int dim) {
+public static IDiffTensor normalize(RereDiffTensor tensor, float p, int dim) {
     int d = (dim < 0 ? dim + tensor.rank() : dim);
     if (!tensor.requiresGrad) return tensor.toNonDiff(tensor.value.normalize(p, d));
     int[] s = tensor.shape();
@@ -1035,14 +1038,14 @@ public static IDiffTensor normalize(RereDiffTensor tensor, double p, int dim) {
     int inner = 1;
     for (int i = d + 1; i < tensor.rank(); i++) inner *= s[i];
 
-    double[] inData = tensor.value.toDoubleArray();
-    double[] resultData = new double[inData.length];
-    double[] normVals = new double[outer * inner];
+    float[] inData = tensor.value.toFloatArray();
+    float[] resultData = new float[inData.length];
+    float[] normVals = new float[outer * inner];
     for (int o = 0; o < outer; o++) {
         for (int ii = 0; ii < inner; ii++) {
-            double normP = 0;
-            for (int r = 0; r < reduce; r++) normP += Math.pow(Math.abs(inData[(o * reduce + r) * inner + ii]), p);
-            double norm = Math.pow(normP, 1.0 / p);
+            float normP = 0f;
+            for (int r = 0; r < reduce; r++) normP += (float) Math.pow(Math.abs(inData[(o * reduce + r) * inner + ii]), p);
+            float norm = (float) Math.pow(normP, 1.0f / p);
             normVals[o * inner + ii] = norm;
             if (norm > 0) {
                 for (int r = 0; r < reduce; r++) {
@@ -1053,30 +1056,30 @@ public static IDiffTensor normalize(RereDiffTensor tensor, double p, int dim) {
         }
     }
     int fOuter = outer, fReduce = reduce, fInner = inner;
-    double fP = p;
-    double[] savedNorms = normVals;
-    double[] savedIn = inData;
-    double[] savedResult = resultData;
+    float fP = p;
+    float[] savedNorms = normVals;
+    float[] savedIn = inData;
+    float[] savedResult = resultData;
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor input = self.inputs.get(0);
-        double[] inGrad = new double[self.grad.length];
+        float[] inGrad = new float[self.grad.length];
         for (int o = 0; o < fOuter; o++) {
             for (int ii = 0; ii < fInner; ii++) {
-                double norm = savedNorms[o * fInner + ii];
+                float norm = savedNorms[o * fInner + ii];
                 if (norm == 0) continue;
-                double dot = 0;
+                float dot = 0f;
                 for (int r = 0; r < fReduce; r++) {
                     int idx = (o * fReduce + r) * fInner + ii;
                     dot += self.grad[idx] * savedResult[idx];
                 }
                 for (int r = 0; r < fReduce; r++) {
                     int idx = (o * fReduce + r) * fInner + ii;
-                    double xi = savedIn[idx];
-                    if (fP == 2.0) {
+                    float xi = savedIn[idx];
+                    if (fP == 2.0f) {
                         inGrad[idx] = (self.grad[idx] - xi * dot / norm) / norm;
                     } else {
-                        double signX = xi >= 0 ? 1.0 : -1.0;
-                        inGrad[idx] = (self.grad[idx] - signX * Math.pow(Math.abs(xi), fP - 1) * dot / Math.pow(norm, fP - 1)) / norm;
+                        float signX = xi >= 0 ? 1.0f : -1.0f;
+                        inGrad[idx] = (self.grad[idx] - signX * (float) Math.pow(Math.abs(xi), fP - 1) * dot / (float) Math.pow(norm, fP - 1)) / norm;
                     }
                 }
             }

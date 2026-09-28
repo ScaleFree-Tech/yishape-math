@@ -1,7 +1,7 @@
 package com.yishape.lab.math.autodiff;
 
-import com.yishape.lab.math.linalg.IDoubleMatrix;
-import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatMatrix;
+import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.Linalg;
 import com.yishape.lab.math.optimize.OptResult;
 import com.yishape.lab.math.optimize.Opts;
@@ -52,7 +52,8 @@ public class AutodiffExample {
     static void demoMatrixAutodiff() {
         log.info("\n=== 3. 矩阵 autodiff: matmul + transpose ===");
 
-        IDiffMatrix W = AD.matrix(new double[][] { { 1.0, 2.0 }, { 3.0, 4.0 } });
+        double[][] wData = { { 1.0, 2.0 }, { 3.0, 4.0 } };
+        IDiffMatrix W = AD.matrix(wData);
         IDiffVector x = AD.vector(new double[] { 1.0, 2.0 });
         IDiffVector z = W.matmul(x);
         IDiffVector loss = z.pow(2).sum();
@@ -66,9 +67,9 @@ public class AutodiffExample {
         log.info("  d(loss)/dW = " + matStr(W.getGradient()));
     }
 
-    private static String vecStr(IDoubleVector v) {
+    private static String vecStr(IFloatVector v) {
         StringBuilder sb = new StringBuilder("[");
-        double[] d = v.getData();
+        float[] d = v.getData();
         for (int i = 0; i < d.length; i++) {
             if (i > 0) sb.append(",");
             sb.append(String.format("%.2f", d[i]));
@@ -76,9 +77,9 @@ public class AutodiffExample {
         return sb.append("]").toString();
     }
 
-    private static String matStr(IDoubleMatrix m) {
+    private static String matStr(IFloatMatrix m) {
         StringBuilder sb = new StringBuilder("[");
-        double[][] d = m.getData();
+        float[][] d = m.getData();
         for (int i = 0; i < d.length; i++) {
             if (i > 0) sb.append("; ");
             for (int j = 0; j < d[i].length; j++) {

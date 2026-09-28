@@ -22,9 +22,9 @@ public class ADFusionTest {
         IDiffVector loss = y.sum();
         loss.backward();
 
-        double[] result = y.getValue().getData();
-        assertArrayEquals(new double[] { 1, 8, 27 }, result, TOL);
-        assertArrayEquals(new double[] { 3, 12, 27 }, x.getGradient().getData(), TOL);
+        float[] result = y.getValue().getData();
+        assertArrayEquals(new float[] { 1f, 8f, 27f }, result, (float) TOL);
+        assertArrayEquals(new float[] { 3f, 12f, 27f }, x.getGradient().getData(), (float) TOL);
     }
 
     @Test
@@ -34,8 +34,8 @@ public class ADFusionTest {
         IDiffVector loss = y.sum();
         loss.backward();
 
-        assertArrayEquals(new double[] { 6, 7, 8 }, y.getValue().getData(), TOL);
-        assertArrayEquals(new double[] { 1, 1, 1 }, x.getGradient().getData(), TOL);
+        assertArrayEquals(new float[] { 6f, 7f, 8f }, y.getValue().getData(), (float) TOL);
+        assertArrayEquals(new float[] { 1f, 1f, 1f }, x.getGradient().getData(), (float) TOL);
     }
 
     @Test
@@ -45,8 +45,8 @@ public class ADFusionTest {
         IDiffVector loss = y.sum();
         loss.backward();
 
-        assertArrayEquals(new double[] { 3, 5, 7 }, y.getValue().getData(), TOL);
-        assertArrayEquals(new double[] { 1, 1, 1 }, x.getGradient().getData(), TOL);
+        assertArrayEquals(new float[] { 3f, 5f, 7f }, y.getValue().getData(), (float) TOL);
+        assertArrayEquals(new float[] { 1f, 1f, 1f }, x.getGradient().getData(), (float) TOL);
     }
 
     @Test
@@ -56,8 +56,8 @@ public class ADFusionTest {
         IDiffVector loss = y.sum();
         loss.backward();
 
-        assertArrayEquals(new double[] { 3, 6, 9 }, y.getValue().getData(), TOL);
-        assertArrayEquals(new double[] { 3, 3, 3 }, x.getGradient().getData(), TOL);
+        assertArrayEquals(new float[] { 3f, 6f, 9f }, y.getValue().getData(), (float) TOL);
+        assertArrayEquals(new float[] { 3f, 3f, 3f }, x.getGradient().getData(), (float) TOL);
     }
 
     @Test
@@ -67,8 +67,8 @@ public class ADFusionTest {
         IDiffVector loss = y.sum();
         loss.backward();
 
-        assertArrayEquals(new double[] { 3, 4, 5 }, y.getValue().getData(), TOL);
-        assertArrayEquals(new double[] { 0.5, 0.5, 0.5 }, x.getGradient().getData(), TOL);
+        assertArrayEquals(new float[] { 3f, 4f, 5f }, y.getValue().getData(), (float) TOL);
+        assertArrayEquals(new float[] { 0.5f, 0.5f, 0.5f }, x.getGradient().getData(), (float) TOL);
     }
 
     @Test
@@ -78,7 +78,7 @@ public class ADFusionTest {
         IDiffVector loss = y.sum();
         loss.backward();
 
-        double[] autoGrad = x.getGradient().getData();
+        float[] autoGrad = x.getGradient().getData();
         double eps = 1e-6;
         double[] xData = { 1.0, 2.0, 3.0 };
         for (int i = 0; i < xData.length; i++) {
@@ -88,7 +88,7 @@ public class ADFusionTest {
             double fm = mixedScalarEval(xData);
             xData[i] += eps;
             double numGrad = (fp - fm) / (2 * eps);
-            assertEquals(numGrad, autoGrad[i], 1e-5);
+            assertEquals(numGrad, autoGrad[i], 1e-5f);
         }
     }
 
@@ -108,15 +108,15 @@ public class ADFusionTest {
         IDiffVector y1 = AD.fuse(x1).mul(2).add(1).pow(3).div(4).compute();
         IDiffVector loss1 = y1.sum();
         loss1.backward();
-        double[] fusedGrad = x1.getGradient().getData().clone();
+        float[] fusedGrad = x1.getGradient().getData().clone();
 
         IDiffVector x2 = AD.vector(xData.clone());
         IDiffVector y2 = x2.mul(2).add(1).pow(3).div(4);
         IDiffVector loss2 = y2.sum();
         loss2.backward();
-        double[] unfusedGrad = x2.getGradient().getData().clone();
+        float[] unfusedGrad = x2.getGradient().getData().clone();
 
-        assertArrayEquals(unfusedGrad, fusedGrad, 1e-10);
+        assertArrayEquals(unfusedGrad, fusedGrad, 1e-10f);
     }
 
     @Test
@@ -126,7 +126,7 @@ public class ADFusionTest {
         IDiffVector loss = y.sum();
         loss.backward();
 
-        double[] autoGrad = x.getGradient().getData();
+        float[] autoGrad = x.getGradient().getData();
         double eps = 1e-6;
         double[] xData = { 0.5, 1.0, 1.5, 2.0 };
         for (int i = 0; i < xData.length; i++) {
@@ -136,7 +136,7 @@ public class ADFusionTest {
             double fm = powExpEval(xData);
             xData[i] += eps;
             double numGrad = (fp - fm) / (2 * eps);
-            assertEquals(numGrad, autoGrad[i], 1e-5);
+            assertEquals(numGrad, autoGrad[i], 1e-5f);
         }
     }
 
@@ -154,7 +154,7 @@ public class ADFusionTest {
     void testMatrixFusedExpLog() {
         IDiffMatrix A = AD.matrix(new double[][] { { 1, 2 }, { 3, 4 } });
         IDiffMatrix Z = AD.fuseMatrix(A).exp().log().compute();
-        double[][] result = Z.getValue().getData();
+        float[][] result = Z.getValue().getData();
 
         assertEquals(1.0, result[0][0], TOL);
         assertEquals(2.0, result[0][1], TOL);
@@ -166,7 +166,7 @@ public class ADFusionTest {
     void testMatrixFusedSqrtSquare() {
         IDiffMatrix A = AD.matrix(new double[][] { { 1, 4 }, { 9, 16 } });
         IDiffMatrix Z = AD.fuseMatrix(A).sqrt().square().compute();
-        double[][] result = Z.getValue().getData();
+        float[][] result = Z.getValue().getData();
 
         assertEquals(1.0, result[0][0], TOL);
         assertEquals(4.0, result[0][1], TOL);
@@ -192,7 +192,7 @@ public class ADFusionTest {
         IDiffMatrix loss = Z.sum();
         loss.backward();
 
-        double[][] autoGrad = A.getGradient().getData();
+        float[][] autoGrad = A.getGradient().getData();
         double eps = 1e-6;
         double[][] aData = { { 0.5, 1.0 }, { 1.5, 2.0 } };
         for (int i = 0; i < 2; i++) {
@@ -256,13 +256,13 @@ public class ADFusionTest {
         IDiffMatrix loss = Z.sum();
         loss.backward();
 
-        double[][] result = Z.getValue().getData();
+        float[][] result = Z.getValue().getData();
         assertEquals(0.0, result[0][0], TOL);
         assertEquals(0.0, result[0][1], TOL);
         assertEquals(1.0, result[1][0], TOL);
         assertEquals(3.0, result[1][1], TOL);
 
-        double[][] gradA = A.getGradient().getData();
+        float[][] gradA = A.getGradient().getData();
         assertEquals(0.0, gradA[0][0], TOL);
         assertEquals(0.0, gradA[0][1], TOL);
         assertEquals(1.0, gradA[1][0], TOL);
@@ -276,7 +276,7 @@ public class ADFusionTest {
         IDiffMatrix loss = Z.sum();
         loss.backward();
 
-        double[][] gradA = A.getGradient().getData();
+        float[][] gradA = A.getGradient().getData();
         double s0 = 1.0 / (1.0 + 1.0);
         double s1 = 1.0 / (1.0 + Math.exp(-1));
         double s_1 = 1.0 / (1.0 + Math.exp(1));
@@ -294,13 +294,13 @@ public class ADFusionTest {
         IDiffMatrix loss = Z.sum();
         loss.backward();
 
-        double[][] result = Z.getValue().getData();
+        float[][] result = Z.getValue().getData();
         assertEquals(1.0, result[0][0], TOL);
         assertEquals(8.0, result[0][1], TOL);
         assertEquals(27.0, result[1][0], TOL);
         assertEquals(64.0, result[1][1], TOL);
 
-        double[][] gradA = A.getGradient().getData();
+        float[][] gradA = A.getGradient().getData();
         assertEquals(3.0, gradA[0][0], TOL);
         assertEquals(12.0, gradA[0][1], TOL);
         assertEquals(27.0, gradA[1][0], TOL);
@@ -314,12 +314,12 @@ public class ADFusionTest {
         IDiffMatrix loss = Z.sum();
         loss.backward();
 
-        double[][] result = Z.getValue().getData();
+        float[][] result = Z.getValue().getData();
         for (int i = 0; i < 2; i++)
             for (int j = 0; j < 2; j++)
                 assertEquals(A.getValue().get(i, j) + 10, result[i][j], TOL);
 
-        double[][] gradA = A.getGradient().getData();
+        float[][] gradA = A.getGradient().getData();
         for (int i = 0; i < 2; i++)
             for (int j = 0; j < 2; j++)
                 assertEquals(1.0, gradA[i][j], TOL);
@@ -332,13 +332,13 @@ public class ADFusionTest {
         IDiffMatrix loss = Z.sum();
         loss.backward();
 
-        double[][] result = Z.getValue().getData();
+        float[][] result = Z.getValue().getData();
         assertEquals(5.0, result[0][0], TOL);
         assertEquals(10.0, result[0][1], TOL);
         assertEquals(15.0, result[1][0], TOL);
         assertEquals(20.0, result[1][1], TOL);
 
-        double[][] gradA = A.getGradient().getData();
+        float[][] gradA = A.getGradient().getData();
         for (int i = 0; i < 2; i++)
             for (int j = 0; j < 2; j++)
                 assertEquals(5.0, gradA[i][j], TOL);
@@ -351,7 +351,7 @@ public class ADFusionTest {
         IDiffMatrix loss = Z.sum();
         loss.backward();
 
-        double[][] gradA = A.getGradient().getData();
+        float[][] gradA = A.getGradient().getData();
         double t0 = Math.tanh(0), t1 = Math.tanh(1), t_1 = Math.tanh(-1), t2 = Math.tanh(2);
         assertEquals(1 - t0 * t0, gradA[0][0], TOL);
         assertEquals(1 - t1 * t1, gradA[0][1], TOL);
@@ -368,7 +368,7 @@ public class ADFusionTest {
         IDiffMatrix loss = Z.sum();
         loss.backward();
 
-        double[][] autoGrad = A.getGradient().getData();
+        float[][] autoGrad = A.getGradient().getData();
         double eps = 1e-6;
         double[][] aData = { { 0.5, 1.0 }, { 1.5, 2.0 } };
         for (int i = 0; i < 2; i++) {
@@ -406,7 +406,7 @@ public class ADFusionTest {
         IDiffMatrix loss = Z.sum();
         loss.backward();
 
-        double[][] result = Z.getValue().getData();
+        float[][] result = Z.getValue().getData();
         assertEquals(1.0, result[0][0], TOL);
         assertEquals(2.0, result[0][1], TOL);
         assertEquals(3.0, result[1][0], TOL);
@@ -423,9 +423,9 @@ public class ADFusionTest {
         IDiffVector loss = z.sum();
         loss.backward();
 
-        assertArrayEquals(new double[] { 5, 7, 9 }, z.getValue().getData(), TOL);
-        assertArrayEquals(new double[] { 1, 1, 1 }, x.getGradient().getData(), TOL);
-        assertArrayEquals(new double[] { 1, 1, 1 }, y.getGradient().getData(), TOL);
+        assertArrayEquals(new float[] { 5f, 7f, 9f }, z.getValue().getData(), (float) TOL);
+        assertArrayEquals(new float[] { 1f, 1f, 1f }, x.getGradient().getData(), (float) TOL);
+        assertArrayEquals(new float[] { 1f, 1f, 1f }, y.getGradient().getData(), (float) TOL);
     }
 
     @Test
@@ -436,9 +436,9 @@ public class ADFusionTest {
         IDiffVector loss = z.sum();
         loss.backward();
 
-        assertArrayEquals(new double[] { 3, 4, 5 }, z.getValue().getData(), TOL);
-        assertArrayEquals(new double[] { 1, 1, 1 }, x.getGradient().getData(), TOL);
-        assertArrayEquals(new double[] { -1, -1, -1 }, y.getGradient().getData(), TOL);
+        assertArrayEquals(new float[] { 3f, 4f, 5f }, z.getValue().getData(), (float) TOL);
+        assertArrayEquals(new float[] { 1f, 1f, 1f }, x.getGradient().getData(), (float) TOL);
+        assertArrayEquals(new float[] { -1f, -1f, -1f }, y.getGradient().getData(), (float) TOL);
     }
 
     @Test
@@ -449,9 +449,9 @@ public class ADFusionTest {
         IDiffVector loss = z.sum();
         loss.backward();
 
-        assertArrayEquals(new double[] { 8, 15 }, z.getValue().getData(), TOL);
-        assertArrayEquals(new double[] { 4, 5 }, x.getGradient().getData(), TOL);
-        assertArrayEquals(new double[] { 2, 3 }, y.getGradient().getData(), TOL);
+        assertArrayEquals(new float[] { 8f, 15f }, z.getValue().getData(), (float) TOL);
+        assertArrayEquals(new float[] { 4f, 5f }, x.getGradient().getData(), (float) TOL);
+        assertArrayEquals(new float[] { 2f, 3f }, y.getGradient().getData(), (float) TOL);
     }
 
     @Test
@@ -462,7 +462,7 @@ public class ADFusionTest {
         IDiffVector loss = z.sum();
         loss.backward();
 
-        assertArrayEquals(new double[] { 3, 2 }, z.getValue().getData(), TOL);
+        assertArrayEquals(new float[] { 3f, 2f }, z.getValue().getData(), (float) TOL);
         assertEquals(1.0 / 2.0, x.getGradient().get(0), TOL);
         assertEquals(1.0 / 4.0, x.getGradient().get(1), TOL);
         assertEquals(-6.0 / 4.0, y.getGradient().get(0), TOL);
@@ -477,8 +477,8 @@ public class ADFusionTest {
         IDiffVector loss = z.sum();
         loss.backward();
 
-        double[] autoGradX = x.getGradient().getData();
-        double[] autoGradY = y.getGradient().getData();
+        float[] autoGradX = x.getGradient().getData();
+        float[] autoGradY = y.getGradient().getData();
         double eps = 1e-6;
         double[] xData = { 1.0, 2.0, 3.0 };
         double[] yData = { 0.5, 1.0, 1.5 };
@@ -520,10 +520,10 @@ public class ADFusionTest {
         loss.backward();
 
         // z = (x + a) * b
-        assertArrayEquals(new double[] { 20, 36 }, z.getValue().getData(), TOL);
-        assertArrayEquals(new double[] { 5, 6 }, x.getGradient().getData(), TOL);
-        assertArrayEquals(new double[] { 5, 6 }, a.getGradient().getData(), TOL);
-        assertArrayEquals(new double[] { 4, 6 }, b.getGradient().getData(), TOL);
+        assertArrayEquals(new float[] { 20f, 36f }, z.getValue().getData(), (float) TOL);
+        assertArrayEquals(new float[] { 5f, 6f }, x.getGradient().getData(), (float) TOL);
+        assertArrayEquals(new float[] { 5f, 6f }, a.getGradient().getData(), (float) TOL);
+        assertArrayEquals(new float[] { 4f, 6f }, b.getGradient().getData(), (float) TOL);
     }
 
     @Test
@@ -535,10 +535,10 @@ public class ADFusionTest {
         loss.backward();
 
         // z = (x + y) * y
-        assertArrayEquals(new double[] { 12, 24 }, z.getValue().getData(), TOL);
-        assertArrayEquals(new double[] { 3, 4 }, x.getGradient().getData(), TOL);
+        assertArrayEquals(new float[] { 12f, 24f }, z.getValue().getData(), (float) TOL);
+        assertArrayEquals(new float[] { 3f, 4f }, x.getGradient().getData(), (float) TOL);
         // d/dy = d/dy[(x+y)*y] = y + (x+y) = x + 2y = [7, 10]
-        assertArrayEquals(new double[] { 7, 10 }, y.getGradient().getData(), TOL);
+        assertArrayEquals(new float[] { 7f, 10f }, y.getGradient().getData(), (float) TOL);
     }
 
     // ================ auto-fusion (elementwise) ================
@@ -551,13 +551,13 @@ public class ADFusionTest {
         loss.backward();
 
         // exp(log(sqrt(x^2))) - wait, order is: sqrt(square(log(exp(x)))) = sqrt(x^2) = |x|
-        assertArrayEquals(new double[] { 1, 2, 3 }, y.getValue().getData(), 1e-10);
+        assertArrayEquals(new float[] { 1f, 2f, 3f }, y.getValue().getData(), 1e-10f);
 
         IDiffVector x2 = AD.vector(new double[] { 1.0, 2.0, 3.0 });
         IDiffVector y2 = x2.exp().log().sqrt().square();
         IDiffVector loss2 = y2.sum();
         loss2.backward();
-        assertArrayEquals(x2.getGradient().getData(), x.getGradient().getData(), 1e-10);
+        assertArrayEquals(x2.getGradient().getData(), x.getGradient().getData(), 1e-10f);
     }
 
     @Test
@@ -567,14 +567,14 @@ public class ADFusionTest {
         IDiffVector loss = y.sum();
         loss.backward();
 
-        double[] fusedGrad = x.getGradient().getData().clone();
+        float[] fusedGrad = x.getGradient().getData().clone();
 
         IDiffVector x2 = AD.vector(new double[] { 1.0, 2.0, 3.0 });
         IDiffVector y2 = x2.mul(2).add(1).pow(3);
         IDiffVector loss2 = y2.sum();
         loss2.backward();
 
-        assertArrayEquals(x2.getGradient().getData(), fusedGrad, 1e-10);
+        assertArrayEquals(x2.getGradient().getData(), fusedGrad, 1e-10f);
     }
 
     @Test
@@ -585,8 +585,8 @@ public class ADFusionTest {
         IDiffVector loss = y.sum();
         loss.backward();
 
-        double[] fusedGradX = x.getGradient().getData().clone();
-        double[] fusedGradB = b.getGradient().getData().clone();
+        float[] fusedGradX = x.getGradient().getData().clone();
+        float[] fusedGradB = b.getGradient().getData().clone();
 
         IDiffVector x2 = AD.vector(new double[] { 1.0, 2.0, 3.0 });
         IDiffVector b2 = AD.vector(new double[] { 4.0, 5.0, 6.0 });
@@ -594,8 +594,8 @@ public class ADFusionTest {
         IDiffVector loss2 = y2.sum();
         loss2.backward();
 
-        assertArrayEquals(x2.getGradient().getData(), fusedGradX, 1e-10);
-        assertArrayEquals(b2.getGradient().getData(), fusedGradB, 1e-10);
+        assertArrayEquals(x2.getGradient().getData(), fusedGradX, 1e-10f);
+        assertArrayEquals(b2.getGradient().getData(), fusedGradB, 1e-10f);
     }
 
     @Test
@@ -620,7 +620,7 @@ public class ADFusionTest {
         IDiffVector x = AD.vector(new double[] { 1.0, 2.0, 3.0 });
         // Identity function — no element-wise ops means empty chain, triggers fallback
         IDiffVector y = AD.elementwise(x, v -> v);
-        assertArrayEquals(x.getValue().getData(), y.getValue().getData(), TOL);
+        assertArrayEquals(x.getValue().getData(), y.getValue().getData(), (float) TOL);
     }
 
     @Test
@@ -629,14 +629,14 @@ public class ADFusionTest {
         IDiffVector yAuto = AD.elementwise(x, v -> v.exp().sqrt().square());
         IDiffVector lossAuto = yAuto.sum();
         lossAuto.backward();
-        double[] autoGrad = x.getGradient().getData().clone();
+        float[] autoGrad = x.getGradient().getData().clone();
 
         IDiffVector x2 = AD.vector(new double[] { 1.0, 2.0, 3.0 });
         IDiffVector yExplicit = AD.fuse(x2).exp().sqrt().square().compute();
         IDiffVector lossExp = yExplicit.sum();
         lossExp.backward();
-        double[] explicitGrad = x2.getGradient().getData().clone();
+        float[] explicitGrad = x2.getGradient().getData().clone();
 
-        assertArrayEquals(explicitGrad, autoGrad, 1e-10);
+        assertArrayEquals(explicitGrad, autoGrad, 1e-10f);
     }
 }

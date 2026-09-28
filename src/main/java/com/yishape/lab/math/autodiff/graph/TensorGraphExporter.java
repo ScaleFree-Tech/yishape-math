@@ -82,7 +82,7 @@ public final class TensorGraphExporter {
 
         // Leaf data
         if (v.isLeaf()) {
-            double[] data = v.value().toDoubleArray();
+            float[] data = v.value().toFloatArray();
             sb.append(",\"data\":[");
             for (int i = 0; i < data.length; i++) {
                 if (i > 0) sb.append(',');

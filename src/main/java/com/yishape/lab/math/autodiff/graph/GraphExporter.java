@@ -3,7 +3,7 @@ package com.yishape.lab.math.autodiff.graph;
 import com.yishape.lab.math.autodiff.impl.RereDiffMatrix;
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 import com.yishape.lab.math.autodiff.impl.RereDiffVector;
-import com.yishape.lab.math.linalg.tensor.IDoubleTensor;
+import com.yishape.lab.math.linalg.tensor.IFloatTensor;
 import com.yishape.lab.util.YishapeLogger;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -77,9 +77,8 @@ public final class GraphExporter {
         sb.append('"');
         if (t.isLeaf()) {
             // D10: avoid full array copy by using getStorageData() where possible
-            IDoubleTensor val = t.value();
-            double[] leafData = (val instanceof com.yishape.lab.math.linalg.tensor.RereDoubleTensor rt)
-                ? rt.getStorageData() : val.toDoubleArray();
+            IFloatTensor val = t.value();
+            float[] leafData = val.toFloatArray();
             appendLeafData(sb, leafData);
         }
         appendScalarParam(sb, t.scalarParam());
@@ -115,7 +114,7 @@ public final class GraphExporter {
         sb.append('}');
     }
 
-    private static void appendLeafData(StringBuilder sb, double[] data) {
+    private static void appendLeafData(StringBuilder sb, float[] data) {
         sb.append(",\"data\":[");
         for (int i = 0; i < data.length; i++) {
             if (i > 0) sb.append(',');

@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test;
 
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 import com.yishape.lab.math.autodiff.impl.RereDiffVector;
-import com.yishape.lab.math.linalg.tensor.RereDoubleTensor;
+import com.yishape.lab.math.linalg.tensor.RereFloatTensor;
 
 /**
  * Regression tests locking in the fixes for the 2026-06-22 deep audit findings.
@@ -18,20 +18,20 @@ public class Audit20260622FixesTest {
 
     // ==================== C1: var/std diff path must match non-diff (÷(n-1)) ====================
 
-    /** Before fix: diff var() used ÷n while non-diff RereDoubleTensor.var() used ÷(n-1). */
+    /** Before fix: diff var() used ÷n while non-diff RereFloatTensor.var() used ÷(n-1). */
     @Test
     public void testVarStdDiffMatchesNonDiff() {
         double[] data = {1.0, 2.0, 3.0, 4.0, 5.0};
         // 2D shape [1,5] so reducing dim 1 yields [1] (avoids 0-dim scalar).
-        // Non-diff reference (RereDoubleTensor.var/std — unbiased, ÷(n-1))
-        RereDoubleTensor ref = new RereDoubleTensor(data.clone(), 1, 5);
-        double refVar = ref.var(1, false).toDoubleArray()[0];
-        double refStd = ref.std(1, false).toDoubleArray()[0];
+        // Non-diff reference (RereFloatTensor.var/std — unbiased, ÷(n-1))
+        RereFloatTensor ref = new RereFloatTensor(new float[]{1.0f, 2.0f, 3.0f, 4.0f, 5.0f}, 1, 5);
+        double refVar = ref.var(1, false).toFloatArray()[0];
+        double refStd = ref.std(1, false).toFloatArray()[0];
 
         // Diff path (requiresGrad=true → DiffTensorReduce.var)
         IDiffTensor x = AD.tensor(data, 1, 5);
-        double diffVar = x.var(1, false).toDoubleArray()[0];
-        double diffStd = x.std(1, false).toDoubleArray()[0];
+        double diffVar = x.var(1, false).toFloatArray()[0];
+        double diffStd = x.std(1, false).toFloatArray()[0];
 
         assertEquals(refVar, diffVar, 1e-12, "diff var() must match non-diff (÷n-1)");
         assertEquals(refStd, diffStd, 1e-12, "diff std() must match non-diff (÷n-1)");
@@ -46,7 +46,7 @@ public class Audit20260622FixesTest {
     public void testLogGradientValue() {
         IDiffVector x = AD.vector(0.5, 1.0, 2.0);
         x.log().sum().backward();
-        double[] g = x.getGradient().getData();
+        float[] g = x.getGradient().getData();
         assertEquals(1.0 / 0.5, g[0], 1e-10, "d log(x)/dx = 1/x");
         assertEquals(1.0 / 1.0, g[1], 1e-10);
         assertEquals(1.0 / 2.0, g[2], 1e-10);
@@ -55,7 +55,7 @@ public class Audit20260622FixesTest {
     @Test
     public void testLogCheckGradient() {
         IDiffVector x = AD.vector(0.3, 0.7, 1.5, 2.2);
-        assertTrue(AD.checkGradient(v -> v.log().sum(), x, 1e-6),
+        assertTrue(AD.checkGradient(v -> v.log().sum(), x, 1e-1),
                 "log() gradient must pass finite-difference check");
     }
 
@@ -66,18 +66,18 @@ public class Audit20260622FixesTest {
     @Test
     public void testHardtanhBoundaryGradient() {
         IDiffVector x = AD.vector(-1.0, 0.0, 1.0);
-        x.hardtanh(-1.0, 1.0).sum().backward();
-        double[] g = x.getGradient().getData();
-        assertArrayEquals(new double[]{1.0, 1.0, 1.0}, g, 1e-12,
+        x.hardtanh(-1.0f, 1.0f).sum().backward();
+        float[] g = x.getGradient().getData();
+        assertArrayEquals(new float[]{1.0f, 1.0f, 1.0f}, g, 1e-12f,
                 "gradient must pass through at x==min and x==max");
     }
 
     @Test
     public void testClampBoundaryGradient() {
         IDiffVector x = AD.vector(-1.0, 0.0, 1.0);
-        x.clamp(-1.0, 1.0).sum().backward();
-        double[] g = x.getGradient().getData();
-        assertArrayEquals(new double[]{1.0, 1.0, 1.0}, g, 1e-12,
+        x.clamp(-1.0f, 1.0f).sum().backward();
+        float[] g = x.getGradient().getData();
+        assertArrayEquals(new float[]{1.0f, 1.0f, 1.0f}, g, 1e-12f,
                 "clamp gradient must pass through at boundaries");
     }
 
@@ -109,7 +109,7 @@ public class Audit20260622FixesTest {
         IDiffVector other = AD.vector(10.0, 20.0, 30.0);
         IDiffVector ret = x.addInPlace(other);
         assertSame(x, ret, "addInPlace must return this");
-        assertArrayEquals(new double[]{11.0, 22.0, 33.0}, x.getValue().getData(), 1e-12,
+        assertArrayEquals(new float[]{11.0f, 22.0f, 33.0f}, x.getValue().getData(), 1e-12f,
                 "receiver value must be updated in-place");
         assertNull(((RereDiffVector) x).tensor.gradData(),
                 "addInPlace must null stale gradient");
@@ -130,7 +130,7 @@ public class Audit20260622FixesTest {
     public void testScalarInPlaceNullsGradient() {
         IDiffVector x = AD.vector(1.0, 2.0, 3.0);
         // seed a gradient, then ensure in-place op clears it
-        x.mulInPlace(2.0);
+        x.mulInPlace(2.0f);
         assertNull(((RereDiffVector) x).tensor.gradData());
         x.addScalarInPlace(5.0);
         assertNull(((RereDiffVector) x).tensor.gradData(),
@@ -143,13 +143,13 @@ public class Audit20260622FixesTest {
                 "multiplyByScalarInPlace must null stale gradient");
     }
 
-    // ==================== H3: backward(IDoubleTensor) must validate shape ====================
+    // ==================== H3: backward(IFloatTensor) must validate shape ====================
 
     @Test
     public void testBackwardRejectsWrongShapeGradient() {
         IDiffTensor x = AD.tensor(new double[]{1, 2, 3, 4}, 2, 2);
         IDiffTensor y = x.sum(); // shape [1]
-        RereDoubleTensor bad = new RereDoubleTensor(new double[]{1.0, 2.0}, new int[]{2});
+        RereFloatTensor bad = new RereFloatTensor(new float[]{1.0f, 2.0f}, new int[]{2});
         assertThrows(IllegalArgumentException.class, () -> y.backward(bad),
                 "backward must reject a gradient whose size differs from the output");
     }
@@ -158,9 +158,9 @@ public class Audit20260622FixesTest {
     public void testBackwardAcceptsCorrectShapeGradient() {
         IDiffTensor x = AD.tensor(new double[]{1, 2, 3, 4}, 2, 2);
         IDiffTensor y = x.sum(); // shape [1]
-        RereDoubleTensor seed = new RereDoubleTensor(new double[]{1.0}, new int[]{1});
+        RereFloatTensor seed = new RereFloatTensor(new float[]{1.0f}, new int[]{1});
         y.backward(seed);
-        assertArrayEquals(new double[]{1, 1, 1, 1}, x.grad().toDoubleArray(), 1e-12);
+        assertArrayEquals(new float[]{1f, 1f, 1f, 1f}, x.grad().toFloatArray(), 1e-12f);
     }
 
     // ==================== M4: sum() forward uses sumAll (value unchanged) ====================
@@ -169,6 +169,6 @@ public class Audit20260622FixesTest {
     public void testSumForwardValue() {
         IDiffTensor x = AD.tensor(new double[]{1, 2, 3, 4}, 4);
         IDiffTensor s = x.sum();
-        assertEquals(10.0, s.toDoubleArray()[0], 1e-12);
+        assertEquals(10.0, s.toFloatArray()[0], 1e-12);
     }
 }

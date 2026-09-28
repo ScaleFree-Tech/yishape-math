@@ -141,7 +141,7 @@ public class RandomForestHyperparameterOptimizer implements IObjectiveFunction {
         IVector initialParams = Linalg.vector(new double[]{0.5, 0.5, 0.5, 0.5, 0.5});
         
         // 创建Adam优化器
-        RereOnlineAdam adam = new RereOnlineAdam(learningRate, 0.9, 0.999, 1e-8, 0.0);
+        RereOnlineAdam adam = new RereOnlineAdam((float)learningRate, 0.9f, 0.999f, 1e-8f, 0.0f);
         
         // 初始化优化器
         adam.initialize(initialParams);

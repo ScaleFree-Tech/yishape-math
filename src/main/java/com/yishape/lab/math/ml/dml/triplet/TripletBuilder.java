@@ -17,7 +17,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
-import com.yishape.lab.math.vecidx.IDoubleVecIdx;
+import com.yishape.lab.math.vecidx.IMutableDoubleVecIdx;
 
 /**
  * 从带标签样本批量构造 {@link Triplet}，供对角 DML（{@code ddml}）等使用。
@@ -167,9 +167,9 @@ public final class TripletBuilder {
         int[] sameRows = listToRowIndexArray(idxClass);
         String[] sameIds = intArrayToStringIds(sameRows);
         String[] otherIds = intArrayToStringIds(otherRows);
-        IDoubleVecIdx sameNn =
+        IMutableDoubleVecIdx sameNn =
                 VI.buildDoubleSubset(x, sameIds, nnOpts);
-        IDoubleVecIdx otherNn = VI.buildDoubleSubset(x, otherIds, nnOpts);
+        IMutableDoubleVecIdx otherNn = VI.buildDoubleSubset(x, otherIds, nnOpts);
 
         if (!anchorParallel) {
             ArrayList<Triplet> acc = new ArrayList<>(Math.max(8, sc));
@@ -227,7 +227,7 @@ public final class TripletBuilder {
     }
 
     private static Triplet tripletAt(int rowJ, double[][] x,
-            IDoubleVecIdx sameNn, IDoubleVecIdx otherNn) {
+            IMutableDoubleVecIdx sameNn, IMutableDoubleVecIdx otherNn) {
         try {
             double[] xj = x[rowJ];
             List<SearchHit> hSame = sameNn.searchExact(xj, 1, 10,

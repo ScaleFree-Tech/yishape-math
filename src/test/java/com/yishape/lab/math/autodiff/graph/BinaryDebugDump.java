@@ -33,9 +33,9 @@ public class BinaryDebugDump {
 
         // CPU reference
         loss.backward();
-        double cpuLoss = loss.value().toDoubleArray()[0];
-        double[] cpuGa = a.gradData().clone();
-        double[] cpuGb = b.gradData().clone();
+        double cpuLoss = loss.value().toFloatArray()[0];
+        float[] cpuGa = a.gradData().clone();
+        float[] cpuGb = b.gradData().clone();
 
         System.out.printf("CPU loss=%.12f%n", cpuLoss);
         System.out.printf("d1 sum=%.6f d2 sum=%.6f expected=%.6f%n",

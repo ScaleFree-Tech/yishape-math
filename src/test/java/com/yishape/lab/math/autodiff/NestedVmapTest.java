@@ -20,7 +20,7 @@ public class NestedVmapTest {
         RereDiffTensor x2 = new RereDiffTensor(new double[]{5, 6, 7, 8}, 4);
         RereDiffTensor x3 = new RereDiffTensor(new double[]{9, 10, 11, 12}, 4);
 
-        Function<IDiffTensor, IDiffTensor> fn = x -> x.mul(2.0);
+        Function<IDiffTensor, IDiffTensor> fn = x -> x.mul(2.0f);
 
         IDiffTensor result = AD.vmapStackedT(fn, List.of(x1, x2, x3));
         assertInstanceOf(BatchedDiffTensor.class, result);
@@ -40,7 +40,7 @@ public class NestedVmapTest {
         IDiffTensor result = AD.vmapStackedT(fn, List.of(x1, x2, x3));
         BatchedDiffTensor bdt = (BatchedDiffTensor) result;
         assertArrayEquals(new int[]{3}, bdt.shape());
-        double[] vals = bdt.toDoubleArray();
+        float[] vals = bdt.toFloatArray();
         assertEquals(10.0, vals[0], 1e-12);
         assertEquals(26.0, vals[1], 1e-12);
         assertEquals(42.0, vals[2], 1e-12);
@@ -58,8 +58,8 @@ public class NestedVmapTest {
         IDiffTensor result = AD.vmapStackedT(fn, List.of(x1, x2));
         result.backward();
 
-        assertArrayEquals(new double[]{1, 1, 1, 1}, x1.gradData(), 1e-12);
-        assertArrayEquals(new double[]{1, 1, 1, 1}, x2.gradData(), 1e-12);
+        assertArrayEquals(new float[]{1, 1, 1, 1}, x1.gradData(), 1e-12f);
+        assertArrayEquals(new float[]{1, 1, 1, 1}, x2.gradData(), 1e-12f);
     }
 
     // ==================== Nested vmap depth=2 (data: [B2, B1, D1, D2] = [2, 3, 4, 5]) ====================
@@ -217,7 +217,7 @@ public class NestedVmapTest {
     @Test
     void testNestingWrapPreservesDepth() {
         BatchedDiffTensor bdt = depth2Data();
-        IDiffTensor result = bdt.mul(2.0);
+        IDiffTensor result = bdt.mul(2.0f);
         assertInstanceOf(BatchedDiffTensor.class, result);
         assertEquals(2, ((BatchedDiffTensor) result).nestingDepth());
     }
@@ -244,8 +244,8 @@ public class NestedVmapTest {
         result.backward();
 
         // d/dx of relu(x)^2 summed = 2*x if x>0 else 0
-        double[] grad = data.gradData();
-        double[] raw = data.toDoubleArray();
+        float[] grad = data.gradData();
+        float[] raw = data.toFloatArray();
         for (int i = 0; i < raw.length; i++) {
             double expected = raw[i] > 0 ? 2.0 * raw[i] : 0.0;
             assertEquals(expected, grad[i], 1e-10);
@@ -266,11 +266,11 @@ public class NestedVmapTest {
         BatchedDiffTensor bdt = new BatchedDiffTensor(data, 2);
 
         // Element-wise mul then reduce
-        IDiffTensor result = bdt.mul(2.0).sum();
+        IDiffTensor result = bdt.mul(2.0f).sum();
         result.backward();
 
         // d/dx of sum(2*x) = 2 for each element
-        double[] grad = data.gradData();
+        float[] grad = data.gradData();
         for (double g : grad) {
             assertEquals(2.0, g, 1e-12);
         }
@@ -280,7 +280,7 @@ public class NestedVmapTest {
     void testNestingDepth2Pad() {
         // [2, 3, 4, 5] — user sees [4, 5], pad with 1 on each side of each user dim
         BatchedDiffTensor bdt = depth2Data();
-        IDiffTensor padded = bdt.pad(new int[][]{{1, 1}, {1, 1}}, "constant", 0.0);
+        IDiffTensor padded = bdt.pad(new int[][]{{1, 1}, {1, 1}}, "constant", 0.0f);
         // user dims: 4+2=6, 5+2=7 → full: [2, 3, 6, 7]
         assertArrayEquals(new int[]{2, 3, 6, 7}, padded.shape());
     }

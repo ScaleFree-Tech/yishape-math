@@ -1,7 +1,6 @@
 package com.yishape.lab.math.linalg.tensor;
 
 import com.yishape.lab.math.autodiff.IDiffTensor;
-import com.yishape.lab.math.linalg.IDoubleVector;
 import com.yishape.lab.math.autodiff.AD;
 import com.yishape.lab.math.autodiff.IDiffVector;
 import org.junit.jupiter.api.Test;
@@ -26,7 +25,7 @@ class DiffTensorTest {
 
     @Test
     void testFromTensor() {
-        IDoubleTensor data = ITensor.tensor(new double[]{1, 2, 3, 4}, 2, 2);
+        IFloatTensor data = IFloatTensor.tensor(new float[]{1, 2, 3, 4}, 2, 2);
         IDiffTensor t = IDiffTensor.fromTensor(data, true);
         assertArrayEquals(new int[]{2, 2}, t.shape());
         assertTrue(t.requiresGrad());
@@ -50,10 +49,10 @@ class DiffTensorTest {
     void testScalarGrad() {
         IDiffVector vec = AD.vector(3.0);
         IDiffTensor x = IDiffTensor.fromDiffVector(vec, 1);
-        IDiffTensor y = x.mul(2.0);
+        IDiffTensor y = x.mul(2.0f);
         y.backward();
 
-        IDoubleTensor g = x.grad();
+        IFloatTensor g = x.grad();
         assertNotNull(g);
         assertEquals(2.0, g.item(), 1e-10);
     }
@@ -83,7 +82,7 @@ class DiffTensorTest {
     @Test
     void testGradChain() {
         IDiffTensor x = IDiffTensor.fromDiffVector(AD.vector(3.0), 1);
-        IDiffTensor y = x.add(1.0).mul(2.0);
+        IDiffTensor y = x.add(1.0f).mul(2.0f);
         y.backward();
         assertEquals(2.0, x.grad().item(), 1e-10);
     }
@@ -96,12 +95,12 @@ class DiffTensorTest {
         IDiffTensor b = IDiffTensor.fromDiffVector(AD.vector(5, 6, 7, 8), 2, 2);
 
         IDiffTensor c = a.add(b);
-        IDoubleTensor ones = ITensor.ones(2, 2);
+        IFloatTensor ones = IFloatTensor.ones(2, 2);
         c.backward(ones);
 
-        IDoubleTensor ga = a.grad();
+        IFloatTensor ga = a.grad();
         assertNotNull(ga);
-        for (int i = 0; i < 4; i++) assertEquals(1.0, ga.toDoubleArray()[i], 1e-10);
+        for (int i = 0; i < 4; i++) assertEquals(1.0, ga.toFloatArray()[i], 1e-10);
     }
 
     @Test
@@ -127,10 +126,10 @@ class DiffTensorTest {
     @Test
     void testScalarOps() {
         IDiffTensor x = IDiffTensor.fromDiffVector(AD.vector(2.0), 1);
-        assertEquals(5.0, x.add(3.0).item(), 1e-10);
-        assertEquals(-1.0, x.sub(3.0).item(), 1e-10);
-        assertEquals(6.0, x.mul(3.0).item(), 1e-10);
-        assertEquals(1.0, x.div(2.0).item(), 1e-10);
+        assertEquals(5.0, x.add(3.0f).item(), 1e-10);
+        assertEquals(-1.0, x.sub(3.0f).item(), 1e-10);
+        assertEquals(6.0, x.mul(3.0f).item(), 1e-10);
+        assertEquals(1.0, x.div(2.0f).item(), 1e-10);
     }
 
     @Test
@@ -185,9 +184,9 @@ class DiffTensorTest {
         assertEquals(6.0, s.get(1), 1e-10); // 2+4
 
         s.backward();
-        IDoubleTensor g = x.grad();
+        IFloatTensor g = x.grad();
         assertNotNull(g);
-        for (int i = 0; i < 4; i++) assertEquals(1.0, g.toDoubleArray()[i], 1e-10);
+        for (int i = 0; i < 4; i++) assertEquals(1.0, g.toFloatArray()[i], 1e-10);
     }
 
     @Test
@@ -209,8 +208,8 @@ class DiffTensorTest {
         // 2D mean along dim=0
         IDiffTensor x2 = IDiffTensor.fromDiffVector(AD.vector(1, 2, 3, 4), 2, 2);
         IDiffTensor m2 = x2.mean(0, false);
-        m2.backward(ITensor.ones(m2.shape()));
-        IDoubleTensor g = x2.grad();
+        m2.backward(IFloatTensor.ones(m2.shape()));
+        IFloatTensor g = x2.grad();
         assertNotNull(g);
         assertEquals(0.5, g.get(0, 0), 1e-10);
         assertEquals(0.5, g.get(0, 1), 1e-10);
@@ -295,12 +294,12 @@ class DiffTensorTest {
     @Test
     void testGradThroughView() {
         IDiffTensor x = IDiffTensor.fromDiffVector(AD.vector(1, 2, 3, 4), 2, 2);
-        IDiffTensor y = x.transpose().mul(2.0);
+        IDiffTensor y = x.transpose().mul(2.0f);
         y.backward();
 
-        IDoubleTensor g = x.grad();
+        IFloatTensor g = x.grad();
         assertNotNull(g);
-        for (int i = 0; i < 4; i++) assertEquals(2.0, g.toDoubleArray()[i], 1e-10);
+        for (int i = 0; i < 4; i++) assertEquals(2.0, g.toFloatArray()[i], 1e-10);
     }
 
     // ==================== 梯度方法 ====================
@@ -308,38 +307,38 @@ class DiffTensorTest {
     @Test
     void testDetach() {
         // detach() 采用 PyTorch 语义：返回一个脱离计算图的 IDiffTensor（requiresGrad=false），
-        // 而非降级为纯 IDoubleTensor。这样 detached 张量仍可参与后续可微运算，
+        // 而非降级为纯 IFloatTensor。这样 detached 张量仍可参与后续可微运算，
         // 只是其梯度不再向原张量的祖先回流。
         IDiffTensor x = IDiffTensor.fromDiffVector(AD.vector(2.0, 4.0), 2);
-        IDiffTensor y = x.mul(3.0); // y = [6, 12], 与 x 连图
+        IDiffTensor y = x.mul(3.0f); // y = [6, 12], 与 x 连图
         IDiffTensor d = y.detach();
 
         assertTrue(d instanceof IDiffTensor);
         assertFalse(d.requiresGrad());
-        assertArrayEquals(new double[]{6.0, 12.0}, d.flattenValue().toDoubleArray(), 1e-12);
+        assertArrayEquals(new float[]{6.0f, 12.0f}, d.flattenValue().toFloatArray(), 1e-5f);
 
         // 关键：detach 截断梯度流。对 d 求导不应回流到 x（NN 训练中 stop-gradient 的语义保证）。
         d.sum().backward();
-        IDoubleTensor gStopped = x.grad();
-        assertTrue(gStopped == null || allZero(gStopped.toDoubleArray()));
+        IFloatTensor gStopped = x.grad();
+        assertTrue(gStopped == null || allZero(gStopped.toFloatArray()));
 
         // 对照组：不 detach 时梯度正常回流，证明上面截断确实由 detach 引起。
         IDiffTensor x2 = IDiffTensor.fromDiffVector(AD.vector(2.0, 4.0), 2);
-        x2.mul(3.0).sum().backward();
-        IDoubleTensor gFlow = x2.grad();
+        x2.mul(3.0f).sum().backward();
+        IFloatTensor gFlow = x2.grad();
         assertNotNull(gFlow);
-        assertArrayEquals(new double[]{3.0, 3.0}, gFlow.toDoubleArray(), 1e-12);
+        assertArrayEquals(new float[]{3.0f, 3.0f}, gFlow.toFloatArray(), 1e-5f);
     }
 
-    private static boolean allZero(double[] a) {
-        for (double v : a) if (v != 0.0) return false;
+    private static boolean allZero(float[] a) {
+        for (float v : a) if (v != 0.0f) return false;
         return true;
     }
 
     @Test
     void testFlattenGrad() {
         IDiffTensor x = IDiffTensor.fromDiffVector(AD.vector(1, 2, 3, 4), 2, 2);
-        IDiffTensor y = x.mul(2.0);
+        IDiffTensor y = x.mul(2.0f);
         y.backward();
         IDiffVector fg = x.flattenGrad();
         assertNotNull(fg);
@@ -358,7 +357,7 @@ class DiffTensorTest {
     @Test
     void testZeroGradient() {
         IDiffTensor x = IDiffTensor.fromDiffVector(AD.vector(2.0), 1);
-        IDiffTensor y = x.mul(2.0);
+        IDiffTensor y = x.mul(2.0f);
         y.backward();
         assertNotNull(x.grad());
         x.zeroGradient();
@@ -380,7 +379,7 @@ class DiffTensorTest {
     @Test
     void testFillInPlace() {
         IDiffTensor x = IDiffTensor.fromDiffVector(AD.vector(1, 2, 3), 3);
-        x.fill_(0.0);
+        x.fill_(0.0f);
         for (int i = 0; i < 3; i++) assertEquals(0.0, x.get(i), 1e-10);
     }
 
@@ -398,7 +397,7 @@ class DiffTensorTest {
         IDiffTensor e = a.mul(b).add(c.sub(d));
         e.backward();
 
-        IDoubleTensor ga = a.grad();
+        IFloatTensor ga = a.grad();
         assertNotNull(ga);
         assertEquals(4.0, ga.get(0), 1e-10); // de/da[0] = b[0] = 4
         assertEquals(5.0, ga.get(1), 1e-10); // de/da[1] = b[1] = 5
@@ -456,12 +455,12 @@ class DiffTensorTest {
         double[] data = new double[100];
         for (int i = 0; i < 100; i++) data[i] = i;
         IDiffTensor x = IDiffTensor.fromDiffVector(AD.vector(data), 10, 10);
-        IDiffTensor y = x.mul(2.0).add(1.0);
+        IDiffTensor y = x.mul(2.0f).add(1.0f);
         y.backward();
-        IDoubleTensor g = x.grad();
+        IFloatTensor g = x.grad();
         assertNotNull(g);
         assertEquals(100, g.totalSize());
-        for (int i = 0; i < 100; i++) assertEquals(2.0, g.toDoubleArray()[i], 1e-10);
+        for (int i = 0; i < 100; i++) assertEquals(2.0, g.toFloatArray()[i], 1e-10);
     }
 
     // ==================== 链式操作 ====================
@@ -470,9 +469,9 @@ class DiffTensorTest {
     void testViewChainThenOp() {
         IDiffTensor x = IDiffTensor.fromDiffVector(AD.vector(1, 2, 3, 4, 5, 6), 2, 3);
         // reshape on contiguous tensor preserves AD graph
-        IDiffTensor y = x.reshape(3, 2).mul(2.0);
+        IDiffTensor y = x.reshape(3, 2).mul(2.0f);
         y.backward();
-        IDoubleTensor g = x.grad();
+        IFloatTensor g = x.grad();
         assertNotNull(g);
         assertEquals(6, g.totalSize());
     }
@@ -481,12 +480,12 @@ class DiffTensorTest {
     void testPermuteThenOp() {
         // permute creates non-contiguous view, gradient still flows through vec
         IDiffTensor x = IDiffTensor.fromDiffVector(AD.vector(1, 2, 3, 4), 2, 2);
-        IDiffTensor y = x.transpose().mul(2.0);
+        IDiffTensor y = x.transpose().mul(2.0f);
         y.backward();
-        IDoubleTensor g = x.grad();
+        IFloatTensor g = x.grad();
         assertNotNull(g);
         assertEquals(4, g.totalSize());
-        for (int i = 0; i < 4; i++) assertEquals(2.0, g.toDoubleArray()[i], 1e-10);
+        for (int i = 0; i < 4; i++) assertEquals(2.0, g.toFloatArray()[i], 1e-10);
     }
 
     // ==================== backward with custom gradient ====================
@@ -494,10 +493,10 @@ class DiffTensorTest {
     @Test
     void testBackwardWithCustomGradient() {
         IDiffTensor x = IDiffTensor.fromDiffVector(AD.vector(1, 2, 3), 3);
-        IDiffTensor y = x.mul(2.0);
-        IDoubleTensor customGrad = ITensor.tensor(new double[]{0.1, 0.2, 0.3}, 3);
+        IDiffTensor y = x.mul(2.0f);
+        IFloatTensor customGrad = IFloatTensor.tensor(new float[]{0.1f, 0.2f, 0.3f}, 3);
         y.backward(customGrad);
-        IDoubleTensor g = x.grad();
+        IFloatTensor g = x.grad();
         assertNotNull(g);
         assertEquals(0.2, g.get(0), 1e-10);
         assertEquals(0.6, g.get(2), 1e-10);
@@ -509,7 +508,7 @@ class DiffTensorTest {
         IDiffTensor b = IDiffTensor.fromDiffVector(AD.vector(10, 20, 30), 1, 3);
         IDiffTensor c = a.add(b);
         c.backward();
-        IDoubleTensor ga = a.grad();
+        IFloatTensor ga = a.grad();
         assertNotNull(ga);
         assertEquals(1.0, ga.get(0, 0), 1e-10);
     }
@@ -522,7 +521,7 @@ class DiffTensorTest {
         IDiffTensor c = a.add(b);
         c.backward();
         // a is involved in non-diff fallback, so gradient for a might be null
-        IDoubleTensor ga = a.grad();
+        IFloatTensor ga = a.grad();
         // gradient may or may not be null depending on whether the fallback tracked it
         // For now, just verify the forward value is correct
         assertEquals(2.0, c.get(0, 0), 1e-10);
@@ -543,7 +542,7 @@ class DiffTensorTest {
         IDiffTensor x = IDiffTensor.fromDiffVector(AD.vector(2.0), 1);
         x.setRequiresGrad(false);
         // Operations when requiresGrad=false should not build AD graph
-        IDiffTensor y = x.mul(2.0);
+        IDiffTensor y = x.mul(2.0f);
         assertFalse(x.requiresGrad());
         // Check forward value still correct
         assertEquals(4.0, y.item(), 1e-10);
@@ -552,7 +551,7 @@ class DiffTensorTest {
     @Test
     void testGradNonLeafBeforeBackward() {
         IDiffTensor x = IDiffTensor.fromDiffVector(AD.vector(2.0), 1);
-        IDiffTensor y = x.add(1.0);
+        IDiffTensor y = x.add(1.0f);
         // Before backward, non-leaf should have null grad
         assertNull(y.grad());
     }

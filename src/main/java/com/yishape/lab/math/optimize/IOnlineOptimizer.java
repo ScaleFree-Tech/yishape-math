@@ -50,7 +50,7 @@ public interface IOnlineOptimizer  extends Serializable{
      * @throws IllegalStateException 如果优化器未初始化 / if optimizer is not initialized
      * @throws IllegalArgumentException 如果梯度为null / if gradient is null
      */
-    default IVector step(IVector gradient, double loss) {
+    default IVector step(IVector gradient, float loss) {
         return step(gradient);
     }
     
@@ -74,7 +74,7 @@ public interface IOnlineOptimizer  extends Serializable{
         
         // 计算当前参数的损失值
         IVector currentParams = getCurrentParams();
-        double loss = lossFunction.apply(currentParams, sample);
+        float loss = lossFunction.apply(currentParams, sample).floatValue();
         
         // 计算梯度（数值梯度）
         IVector gradient = computeNumericalGradient(currentParams, sample, lossFunction);
@@ -105,7 +105,7 @@ public interface IOnlineOptimizer  extends Serializable{
         IVector currentParams = getCurrentParams();
         
         // 计算小批量的平均损失和平均梯度
-        double totalLoss = 0.0;
+        float totalLoss = 0.0f;
         IVector totalGradient = null;
         
         for (int i = 0; i < samples.length; i++) {
@@ -115,7 +115,7 @@ public interface IOnlineOptimizer  extends Serializable{
             }
             
             // 计算当前样本的损失值
-            double loss = lossFunction.apply(currentParams, sample);
+            float loss = lossFunction.apply(currentParams, sample).floatValue();
             totalLoss += loss;
             
             // 计算当前样本的梯度
@@ -130,7 +130,7 @@ public interface IOnlineOptimizer  extends Serializable{
         }
         
         // 计算平均损失和平均梯度
-        double averageLoss = totalLoss / samples.length;
+        float averageLoss = totalLoss / samples.length;
         IVector averageGradient = totalGradient.multiplyByScalar(1.0 / samples.length);
         
         // 执行优化步骤
@@ -147,26 +147,26 @@ public interface IOnlineOptimizer  extends Serializable{
      * @return 梯度向量 / Gradient vector
      */
     default <T> IVector computeNumericalGradient(IVector params, T sample, BiFunction<IVector, T, Double> lossFunction) {
-        double epsilon = 1e-6;
+        float epsilon = 1e-6f;
         IVector gradient = params.copy().multiplyByScalar(0.0);
         
         // 对每个参数计算偏导数
         for (int i = 0; i < params.size(); i++) {
             // 保存原始参数值
-            double originalValue = params.get(i);
+            float originalValue =(float) params.get(i);
             
             // 计算 f(x + ε)
             IVector paramsPlus = params.copy();
             paramsPlus.set(i, originalValue + epsilon);
-            double lossPlus = lossFunction.apply(paramsPlus, sample);
+            float lossPlus = lossFunction.apply(paramsPlus, sample).floatValue();
             
             // 计算 f(x - ε)
             IVector paramsMinus = params.copy();
             paramsMinus.set(i, originalValue - epsilon);
-            double lossMinus = lossFunction.apply(paramsMinus, sample);
+            float lossMinus = lossFunction.apply(paramsMinus, sample).floatValue();
             
             // 计算梯度分量: (f(x + ε) - f(x - ε)) / (2 * ε)
-            double grad = (lossPlus - lossMinus) / (2.0 * epsilon);
+            float grad = (float)((lossPlus - lossMinus) / (2.0 * epsilon));
             gradient.set(i, grad);
         }
         
@@ -197,7 +197,7 @@ public interface IOnlineOptimizer  extends Serializable{
      * 
      * @return 当前学习率 / Current learning rate
      */
-    double getCurrentLearningRate();
+    float getCurrentLearningRate();
     
     /**
      * 设置学习率
@@ -206,7 +206,7 @@ public interface IOnlineOptimizer  extends Serializable{
      * @param learningRate 新的学习率 / New learning rate
      * @throws IllegalArgumentException 如果学习率小于等于0 / if learning rate is &lt;= 0
      */
-    void setLearningRate(double learningRate);
+    void setLearningRate(float learningRate);
     
     /**
      * 获取当前迭代步数
@@ -256,7 +256,7 @@ public interface IOnlineOptimizer  extends Serializable{
      * Export optimizer internal state buffers (momentum, velocity, etc.) for checkpointing.
      * Returns empty map by default — override in subclasses that maintain state.
      */
-    default java.util.Map<String, double[]> optimizerStateDict() {
+    default java.util.Map<String, float[]> optimizerStateDict() {
         return java.util.Map.of();
     }
 
@@ -264,6 +264,6 @@ public interface IOnlineOptimizer  extends Serializable{
      * Load optimizer internal state from a state dictionary.
      * No-op by default — override in subclasses that maintain state.
      */
-    default void loadOptimizerStateDict(java.util.Map<String, double[]> stateDict) {
+    default void loadOptimizerStateDict(java.util.Map<String, float[]> stateDict) {
     }
 }

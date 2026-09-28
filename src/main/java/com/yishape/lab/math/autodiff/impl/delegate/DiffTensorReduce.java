@@ -5,9 +5,9 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import com.yishape.lab.math.autodiff.IDiffTensor;
-import com.yishape.lab.math.autodiff.impl.AutodiffBufferPool;
+import com.yishape.lab.math.autodiff.impl.FloatAutodiffBufferPool;
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
-import com.yishape.lab.math.linalg.tensor.RereDoubleTensor;
+import com.yishape.lab.math.linalg.tensor.RereFloatTensor;
 
 /**
  * Reduction operations extracted from {@link RereDiffTensor}.
@@ -38,13 +38,13 @@ static IDiffTensor sumDimImpl(RereDiffTensor tensor, int d, boolean keepdim) {
     int inner = 1;
     for (int i = d + 1; i < tensor.rank(); i++) inner *= s[i];
 
-    double[] vals = tensor.value.toDoubleArray();
+    float[] vals = tensor.value.toFloatArray();
     int[] resultShape = tensor.reducedShape(d, keepdim);
     int resultLen = outer * inner;
-    double[] result = new double[resultLen];
+    float[] result = new float[resultLen];
     for (int o = 0; o < outer; o++) {
         for (int i = 0; i < inner; i++) {
-            double sum = 0;
+            float sum = 0;
             for (int r = 0; r < reduce; r++) {
                 sum += vals[(o * reduce + r) * inner + i];
             }
@@ -55,7 +55,7 @@ static IDiffTensor sumDimImpl(RereDiffTensor tensor, int d, boolean keepdim) {
     // SISD backward with buffer pooling: broadcasts grad to all reduced positions.
     // Data is strided by inner: elements for a given (o,i) are at offset
     // (o*reduce+r)*inner+i, which is non-contiguous when inner > 1.
-    // DoubleVectorComputer.binaryOperate() requires contiguous arrays; gathering
+    // FloatVectorComputer.binaryOperate() requires contiguous arrays; gathering
     // strided elements + processing + scattering back costs more than the raw loop.
     // When inner==1 (last-dim reduction), Arrays.fill would suffice; the general
     // inner>1 case is also cheap (pure copy, no arithmetic). Pooling amortizes
@@ -63,7 +63,7 @@ static IDiffTensor sumDimImpl(RereDiffTensor tensor, int d, boolean keepdim) {
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor input = self.inputs.get(0);
         int total = fOuter * fReduce * fInner;
-        double[] inGrad = AutodiffBufferPool.acquire(total);
+        float[] inGrad = FloatAutodiffBufferPool.acquire(total);
         for (int o = 0; o < fOuter; o++) {
             for (int r = 0; r < fReduce; r++) {
                 for (int i = 0; i < fInner; i++) {
@@ -81,9 +81,9 @@ static IDiffTensor sumDimImpl(RereDiffTensor tensor, int d, boolean keepdim) {
     final int[] symInputShape = s.clone();
     rd.symbolicBackwardFn = g -> {
         IDiffTensor expanded = symKeepdim ? g : g.unsqueeze(symD);
-        double[] ones = new double[symTotal];
-        java.util.Arrays.fill(ones, 1.0);
-        IDiffTensor factorTensor = tensor.mul(0.0).add(IDiffTensor.constantTensor(ones, symInputShape));
+        float[] ones = new float[symTotal];
+        java.util.Arrays.fill(ones, 1.0f);
+        IDiffTensor factorTensor = tensor.mul(0.0f).add(IDiffTensor.constantTensor(ones, symInputShape));
         return new IDiffTensor[]{ expanded.mul(factorTensor) };
     };
     // ╔══════════════════════════════════════════════════════════════════════════╗
@@ -127,37 +127,37 @@ public static IDiffTensor mean(RereDiffTensor tensor, int dim, boolean keepdim) 
     IDiffTensor fused = tensor.tryFuseMeanDim(d, keepdim);
     if (fused != null) return fused;
     IDiffTensor s = sum(tensor, d, keepdim);
-    double scale = 1.0 / tensor.dim(d);
+    float scale = 1.0f / tensor.dim(d);
     return s.mul(scale);
 }
 
 public static IDiffTensor logSumExp(RereDiffTensor tensor, int dim, boolean keepdim) {
     int d = (dim < 0 ? dim + tensor.rank() : dim);
     if (!tensor.requiresGrad) {
-        double[] vals = tensor.value.toDoubleArray();
+        float[] vals = tensor.value.toFloatArray();
         int[] s = tensor.shape();
         int outer = 1;
         for (int i = 0; i < d; i++) outer *= s[i];
         int reduce = s[d];
         int inner = 1;
         for (int i = d + 1; i < tensor.rank(); i++) inner *= s[i];
-        double[] result = new double[outer * inner];
+        float[] result = new float[outer * inner];
         for (int o = 0; o < outer; o++) {
             for (int i = 0; i < inner; i++) {
                 // Find max for numerical stability
-                double max = vals[o * reduce * inner + i];
+                float max = vals[o * reduce * inner + i];
                 for (int r = 1; r < reduce; r++) {
-                    double v = vals[(o * reduce + r) * inner + i];
+                    float v = vals[(o * reduce + r) * inner + i];
                     if (v > max) max = v;
                 }
-                double sumExp = 0;
+                float sumExp = 0;
                 for (int r = 0; r < reduce; r++) {
-                    sumExp += Math.exp(vals[(o * reduce + r) * inner + i] - max);
+                    sumExp += (float) Math.exp(vals[(o * reduce + r) * inner + i] - max);
                 }
-                result[o * inner + i] = Math.log(sumExp) + max;
+                result[o * inner + i] = (float) Math.log(sumExp) + max;
             }
         }
-        return tensor.toNonDiff(new RereDoubleTensor(result, tensor.reducedShape(d, keepdim)));
+        return tensor.toNonDiff(new RereFloatTensor(result, tensor.reducedShape(d, keepdim)));
     }
 
     int[] s = tensor.shape();
@@ -167,35 +167,35 @@ public static IDiffTensor logSumExp(RereDiffTensor tensor, int dim, boolean keep
     int inner = 1;
     for (int i = d + 1; i < tensor.rank(); i++) inner *= s[i];
 
-    double[] vals = tensor.value.toDoubleArray();
+    float[] vals = tensor.value.toFloatArray();
     int[] resultShape = tensor.reducedShape(d, keepdim);
     int resultLen = outer * inner;
 
     // Forward: max → exp(x-max) → sum → log + max
-    double[] maxVals = new double[resultLen];
-    double[] sumExpVals = new double[resultLen];
-    double[] result = new double[resultLen];
+    float[] maxVals = new float[resultLen];
+    float[] sumExpVals = new float[resultLen];
+    float[] result = new float[resultLen];
 
     for (int o = 0; o < outer; o++) {
         for (int i = 0; i < inner; i++) {
-            double max = vals[o * reduce * inner + i];
+            float max = vals[o * reduce * inner + i];
             for (int r = 1; r < reduce; r++) {
-                double v = vals[(o * reduce + r) * inner + i];
+                float v = vals[(o * reduce + r) * inner + i];
                 if (v > max) max = v;
             }
-            double sumExp = 0;
+            float sumExp = 0;
             for (int r = 0; r < reduce; r++) {
-                sumExp += Math.exp(vals[(o * reduce + r) * inner + i] - max);
+                sumExp += (float) Math.exp(vals[(o * reduce + r) * inner + i] - max);
             }
             maxVals[o * inner + i] = max;
             sumExpVals[o * inner + i] = sumExp;
-            result[o * inner + i] = Math.log(sumExp) + max;
+            result[o * inner + i] = (float) Math.log(sumExp) + max;
         }
     }
 
     int fOuter = outer, fReduce = reduce, fInner = inner;
-    double[] fMaxVals = maxVals;
-    double[] fSumExpVals = sumExpVals;
+    float[] fMaxVals = maxVals;
+    float[] fSumExpVals = sumExpVals;
     // SISD backward with buffer pooling: softmax-weighted gradient distribution.
     // The exp/sumExp computation is per-element and strided (same as sumDimImpl).
     // When inner>1, elements are non-contiguous; gathering for vc processing costs
@@ -203,14 +203,14 @@ public static IDiffTensor logSumExp(RereDiffTensor tensor, int dim, boolean keep
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor input = self.inputs.get(0);
         int total = fOuter * fReduce * fInner;
-        double[] inGrad = AutodiffBufferPool.acquire(total);
+        float[] inGrad = FloatAutodiffBufferPool.acquire(total);
         for (int o = 0; o < fOuter; o++) {
             for (int r = 0; r < fReduce; r++) {
                 for (int i = 0; i < fInner; i++) {
                     int flatIdx = (o * fReduce + r) * fInner + i;
                     int gradIdx = o * fInner + i;
                     // d(lse)/dx = exp(x - max) / sumExp
-                    double weight = Math.exp(vals[flatIdx] - fMaxVals[gradIdx]) / fSumExpVals[gradIdx];
+                    float weight = (float) (Math.exp(vals[flatIdx] - fMaxVals[gradIdx]) / fSumExpVals[gradIdx]);
                     inGrad[flatIdx] = self.grad[gradIdx] * weight;
                 }
             }
@@ -237,15 +237,15 @@ static IDiffTensor minMax(RereDiffTensor tensor, int dim, boolean keepdim, boole
     int inner = 1;
     for (int i = d + 1; i < tensor.rank(); i++) inner *= s[i];
 
-    double[] vals = tensor.value.toDoubleArray();
-    double[] result = new double[outer * inner];
+    float[] vals = tensor.value.toFloatArray();
+    float[] result = new float[outer * inner];
     int[] argIdx = new int[outer * inner];
-    double init = isMax ? Double.NEGATIVE_INFINITY : Double.POSITIVE_INFINITY;
+    float init = isMax ? Float.NEGATIVE_INFINITY : Float.POSITIVE_INFINITY;
     Arrays.fill(result, init);
     for (int o = 0; o < outer; o++) {
         for (int i = 0; i < inner; i++) {
             for (int r = 0; r < reduce; r++) {
-                double v = vals[(o * reduce + r) * inner + i];
+                float v = vals[(o * reduce + r) * inner + i];
                 if ((isMax && v > result[o * inner + i]) || (!isMax && v < result[o * inner + i])) {
                     result[o * inner + i] = v;
                     argIdx[o * inner + i] = r;
@@ -262,7 +262,7 @@ static IDiffTensor minMax(RereDiffTensor tensor, int dim, boolean keepdim, boole
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor input = self.inputs.get(0);
         int total = fOuter * fReduce * fInner;
-        double[] inGrad = AutodiffBufferPool.acquire(total);
+        float[] inGrad = FloatAutodiffBufferPool.acquire(total);
         for (int o = 0; o < fOuter; o++) {
             for (int i = 0; i < fInner; i++) {
                 int ri = fArg[o * fInner + i];
@@ -284,9 +284,9 @@ public static IDiffTensor prod(RereDiffTensor tensor, int dim, boolean keepdim) 
     int inner = 1;
     for (int i = d + 1; i < tensor.rank(); i++) inner *= s[i];
 
-    double[] vals = tensor.value.toDoubleArray();
-    double[] result = new double[outer * inner];
-    Arrays.fill(result, 1.0);
+    float[] vals = tensor.value.toFloatArray();
+    float[] result = new float[outer * inner];
+    Arrays.fill(result, 1.0f);
     for (int o = 0; o < outer; o++) {
         for (int i = 0; i < inner; i++) {
             for (int r = 0; r < reduce; r++) {
@@ -295,8 +295,8 @@ public static IDiffTensor prod(RereDiffTensor tensor, int dim, boolean keepdim) 
         }
     }
     int fOuter = outer, fReduce = reduce, fInner = inner;
-    double[] savedVals = vals;
-    double[] savedResult = result;
+    float[] savedVals = vals;
+    float[] savedResult = result;
     // SISD backward with buffer pooling: grad_i = grad * prod / x_i for each i.
     // Requires per-element division by savedVals[idx] which varies per position;
     // the strided access pattern (same as sumDimImpl) prevents contiguous-slice
@@ -304,15 +304,15 @@ public static IDiffTensor prod(RereDiffTensor tensor, int dim, boolean keepdim) 
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor input = self.inputs.get(0);
         int total = fOuter * fReduce * fInner;
-        double[] inGrad = AutodiffBufferPool.acquire(total);
+        float[] inGrad = FloatAutodiffBufferPool.acquire(total);
         for (int o = 0; o < fOuter; o++) {
             for (int i = 0; i < fInner; i++) {
-                double prodVal = savedResult[o * fInner + i];
-                double gi = self.grad[o * fInner + i];
+                float prodVal = savedResult[o * fInner + i];
+                float gi = self.grad[o * fInner + i];
                 for (int r = 0; r < fReduce; r++) {
                     int idx = (o * fReduce + r) * fInner + i;
-                    double xi = savedVals[idx];
-                    inGrad[idx] = (xi != 0.0) ? gi * prodVal / xi : 0.0;
+                    float xi = savedVals[idx];
+                    inGrad[idx] = (xi != 0.0f) ? gi * prodVal / xi : 0.0f;
                 }
             }
         }
@@ -335,33 +335,33 @@ public static IDiffTensor var(RereDiffTensor tensor, int dim, boolean keepdim) {
     int inner = 1;
     for (int i = d + 1; i < tensor.rank(); i++) inner *= s[i];
 
-    double[] vals = tensor.value.toDoubleArray();
+    float[] vals = tensor.value.toFloatArray();
     // Compute means
-    double[] means = new double[outer * inner];
+    float[] means = new float[outer * inner];
     for (int o = 0; o < outer; o++) {
         for (int i = 0; i < inner; i++) {
-            double sum = 0;
+            float sum = 0;
             for (int r = 0; r < reduce; r++) sum += vals[(o * reduce + r) * inner + i];
             means[o * inner + i] = sum / reduce;
         }
     }
-    double[] varData = new double[outer * inner];
-    // Unbiased sample variance (÷(n-1)) — MUST match RereDoubleTensor.var() so
+    float[] varData = new float[outer * inner];
+    // Unbiased sample variance (÷(n-1)) — MUST match RereFloatTensor.var() so
     // AD.checkGradient()'s finite-difference reference (non-diff path) agrees with
     // the diff path. d(var)/dx_i = 2(x_i-mean)/(n-1); the mean-dependence cancels
     // because Σ(x_j-mean)=0, so this formula is exact.
     for (int o = 0; o < outer; o++) {
         for (int i = 0; i < inner; i++) {
-            double sumSq = 0;
+            float sumSq = 0;
             for (int r = 0; r < reduce; r++) {
-                double diff = vals[(o * reduce + r) * inner + i] - means[o * inner + i];
+                float diff = vals[(o * reduce + r) * inner + i] - means[o * inner + i];
                 sumSq += diff * diff;
             }
             varData[o * inner + i] = sumSq / (reduce - 1);
         }
     }
     int fOuter = outer, fReduce = reduce, fInner = inner;
-    double[] fMeans = means;
+    float[] fMeans = means;
     // SISD backward with buffer pooling: grad_i = 2*grad/n * (x_i - mean).
     // Linear per-element computation with strided access (same as sumDimImpl).
     // When inner==1 (last-dim reduction), the slice is contiguous and could use
@@ -371,11 +371,11 @@ public static IDiffTensor var(RereDiffTensor tensor, int dim, boolean keepdim) {
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor input = self.inputs.get(0);
         int total = fOuter * fReduce * fInner;
-        double[] inGrad = AutodiffBufferPool.acquire(total);
+        float[] inGrad = FloatAutodiffBufferPool.acquire(total);
         for (int o = 0; o < fOuter; o++) {
             for (int i = 0; i < fInner; i++) {
-                double m = fMeans[o * fInner + i];
-                double scale = 2.0 * self.grad[o * fInner + i] / (fReduce - 1);
+                float m = fMeans[o * fInner + i];
+                float scale = 2.0f * self.grad[o * fInner + i] / (fReduce - 1);
                 for (int r = 0; r < fReduce; r++) {
                     inGrad[(o * fReduce + r) * fInner + i] = scale * (vals[(o * fReduce + r) * fInner + i] - m);
                 }
@@ -397,34 +397,36 @@ public static IDiffTensor var(RereDiffTensor tensor, int dim, boolean keepdim) {
 public static IDiffTensor dot(RereDiffTensor a, IDiffTensor other) {
     RereDiffTensor b = (RereDiffTensor) other;
     int m = (int) a.value.totalSize();
-    double[] aData = a.value.toDoubleArray();
-    double[] bData = b.value.toDoubleArray();
-    com.yishape.lab.math.compute.DoubleVectorComputer vc =
-        new com.yishape.lab.math.compute.DoubleVectorComputer();
-    double[] prod = vc.binaryOperate(aData, bData,
+    float[] aData = a.value.toFloatArray();
+    float[] bData = b.value.toFloatArray();
+    com.yishape.lab.math.compute.FloatVectorComputer vc =
+        new com.yishape.lab.math.compute.FloatVectorComputer();
+    float[] prod = vc.binaryOperate(aData, bData,
         com.yishape.lab.math.compute.ops.BinaryOperation.MULTIPLY);
-    double total = vc.reduceOperate(prod,
+    float total = vc.reduceOperate(prod,
         com.yishape.lab.math.compute.ops.ReduceOperation.SUM);
 
-    double[] bCopy = bData.clone();
-    double[] aCopy = aData.clone();
+    float[] bCopy = bData.clone();
+    float[] aCopy = aData.clone();
     Consumer<RereDiffTensor> bw = self -> {
-        double g = self.grad[0];
-        double[] daBuf = AutodiffBufferPool.acquire(m);
-        double[] dbBuf = AutodiffBufferPool.acquire(m);
+        float g = self.grad[0];
+        float[] daBuf = FloatAutodiffBufferPool.acquire(m);
+        float[] dbBuf = FloatAutodiffBufferPool.acquire(m);
         // ∂a = g·b (grad of A comes from B's data); ∂b = g·a (grad of B from A's data).
         // Names encode direction to prevent future transposition bugs.
-        double[] gradAfromB = vc.binaryOperate(bCopy, g,
+        float[] gradAfromB = vc.binaryOperate(bCopy, (float) g,
             com.yishape.lab.math.compute.ops.BinaryOperation.MULTIPLY);
-        double[] gradBfromA = vc.binaryOperate(aCopy, g,
+        float[] gradBfromA = vc.binaryOperate(aCopy, (float) g,
             com.yishape.lab.math.compute.ops.BinaryOperation.MULTIPLY);
         System.arraycopy(gradAfromB, 0, daBuf, 0, m);
         System.arraycopy(gradBfromA, 0, dbBuf, 0, m);
         a.accGradFromPooled(daBuf, m);
         b.accGradFromPooled(dbBuf, m);
     };
-    RereDiffTensor rt = new RereDiffTensor(new double[]{total}, new int[]{1}, List.of(a, b), bw, "dot");
-    rt.setExportShape(a.shape());
+    RereDiffTensor rt = new RereDiffTensor(new float[]{total}, new int[]{1}, List.of(a, b), bw, "dot");
+    // BUG-FIX: Do NOT setExportShape(a.shape()) here — dot outputs a scalar [1],
+    // not the input shape [3]. serializationShape() must return the output shape [1]
+    // so the Rust backward allocates a 1-element grad buffer matching the 1-element value.
     rt.setSymbolicBackwardFn(g -> new IDiffTensor[]{ g.mul(b), g.mul(a) });
     return rt;
 }

@@ -2,10 +2,11 @@ package com.yishape.lab.math.autodiff.impl;
 
 import com.yishape.lab.math.autodiff.IDiffTensor;
 import com.yishape.lab.math.autodiff.graph.GraphOpSchema;
-import com.yishape.lab.math.compute.DoubleVectorComputer;
+import com.yishape.lab.math.compute.FloatVectorComputer;
 import com.yishape.lab.math.compute.ops.ReduceOperation;
 import com.yishape.lab.math.compute.ops.UniversalOperation;
-import com.yishape.lab.math.linalg.tensor.RereDoubleTensor;
+
+import com.yishape.lab.math.linalg.tensor.RereFloatTensor;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -30,21 +31,21 @@ import java.util.function.DoubleUnaryOperator;
  */
 public final class TensorFusedReductionOps {
 
-    private static final DoubleVectorComputer COMPUTER = new DoubleVectorComputer();
+    private static final FloatVectorComputer COMPUTER = new FloatVectorComputer();
 
     private final RereDiffTensor root;
     private final int totalSize;
     private final int[] originalShape;
-    private final List<double[]> opInputs = new ArrayList<>();
+    private final List<float[]> opInputs = new ArrayList<>();
     private final List<DoubleBinaryOperator> opBackwards = new ArrayList<>();
     private final List<String> opTags = new ArrayList<>();
-    private double[] cur;
+    private float[] cur;
 
     public TensorFusedReductionOps(RereDiffTensor input) {
         this.root = input;
         this.totalSize = (int) input.value().totalSize();
         this.originalShape = input.shape();
-        this.cur = input.value().toDoubleArray();
+        this.cur = input.value().toFloatArray();
     }
 
     // ── Element-wise builder methods ──
@@ -52,8 +53,8 @@ public final class TensorFusedReductionOps {
     /** Register a unary op with a universal operation (SIMD-accelerated forward). */
     private TensorFusedReductionOps addOp(UniversalOperation uop,
                                            DoubleBinaryOperator backward, String tag) {
-        double[] input = cur;
-        double[] output = COMPUTER.universalOperate(input, uop, 0.0);
+        float[] input = cur;
+        float[] output = COMPUTER.universalOperate(input, uop, 0.0f);
         opInputs.add(input);
         opBackwards.add(backward);
         opTags.add(tag);
@@ -64,9 +65,9 @@ public final class TensorFusedReductionOps {
     /** Register a unary op with a custom lambda forward (no SIMD). */
     private TensorFusedReductionOps addOp(DoubleUnaryOperator forward,
                                            DoubleBinaryOperator backward, String tag) {
-        double[] input = cur;
-        double[] output = new double[totalSize];
-        for (int i = 0; i < totalSize; i++) output[i] = forward.applyAsDouble(input[i]);
+        float[] input = cur;
+        float[] output = new float[totalSize];
+        for (int i = 0; i < totalSize; i++) output[i] = (float) forward.applyAsDouble(input[i]);
         opInputs.add(input);
         opBackwards.add(backward);
         opTags.add(tag);
@@ -169,16 +170,16 @@ public final class TensorFusedReductionOps {
      */
     public IDiffTensor sum(int dim, boolean keepdim) {
         int[] outShape = reducedShape(originalShape, dim, keepdim);
-        double[] result = reduceSum(cur, originalShape, dim);
+        float[] result = reduceSum(cur, originalShape, dim);
         String chainTag = toChainTag(opTags, "sum");
         return buildFusedNode(result, outShape, chainTag, "sum", dim, keepdim);
     }
 
     /** Reduce-sum over all elements (SIMD-accelerated). */
     public IDiffTensor sum() {
-        double s = COMPUTER.reduceOperate(cur, ReduceOperation.SUM);
+        float s = COMPUTER.reduceOperate(cur, ReduceOperation.SUM);
         String chainTag = toChainTag(opTags, "sum");
-        return buildFusedNode(new double[]{s}, new int[]{1}, chainTag, "sumAll", -1, false);
+        return buildFusedNode(new float[]{s}, new int[]{1}, chainTag, "sumAll", -1, false);
     }
 
     /**
@@ -188,18 +189,18 @@ public final class TensorFusedReductionOps {
      */
     public IDiffTensor mean(int dim, boolean keepdim) {
         int[] outShape = reducedShape(originalShape, dim, keepdim);
-        double scale = 1.0 / originalShape[dim];
-        double[] summed = reduceSum(cur, originalShape, dim);
-        double[] result = COMPUTER.binaryOperate(summed, scale, com.yishape.lab.math.compute.ops.BinaryOperation.MULTIPLY);
+        float scale = 1.0f / originalShape[dim];
+        float[] summed = reduceSum(cur, originalShape, dim);
+        float[] result = COMPUTER.binaryOperate(summed, scale, com.yishape.lab.math.compute.ops.BinaryOperation.MULTIPLY);
         String chainTag = toChainTag(opTags, "mean");
         return buildFusedNode(result, outShape, chainTag, "mean", dim, keepdim);
     }
 
     /** Reduce-mean over all elements (SIMD-accelerated). */
     public IDiffTensor mean() {
-        double s = COMPUTER.reduceOperate(cur, ReduceOperation.SUM) / totalSize;
+        float s = COMPUTER.reduceOperate(cur, ReduceOperation.SUM) / totalSize;
         String chainTag = toChainTag(opTags, "mean");
-        return buildFusedNode(new double[]{s}, new int[]{1}, chainTag, "meanAll", -1, false);
+        return buildFusedNode(new float[]{s}, new int[]{1}, chainTag, "meanAll", -1, false);
     }
 
     /**
@@ -207,7 +208,7 @@ public final class TensorFusedReductionOps {
      */
     public IDiffTensor softmax(int dim) {
         int[] outShape = originalShape.clone();
-        double[] result = softmaxForward(cur, originalShape, dim);
+        float[] result = softmaxForward(cur, originalShape, dim);
         String chainTag = toChainTag(opTags, "softmax");
         return buildFusedNode(result, outShape, chainTag, "softmax", dim, false);
     }
@@ -218,35 +219,34 @@ public final class TensorFusedReductionOps {
      */
     public IDiffTensor logSoftmax(int dim) {
         int[] outShape = originalShape.clone();
-        double[] result = logSoftmaxForward(cur, originalShape, dim);
+        float[] result = logSoftmaxForward(cur, originalShape, dim);
         String chainTag = toChainTag(opTags, "logSoftmax");
         return buildFusedNode(result, outShape, chainTag, "logSoftmax", dim, false);
     }
 
     // ── Internal: reduction forward ──
 
-    static double[] reduceSum(double[] data, int[] shape, int dim) {
+    static float[] reduceSum(float[] data, int[] shape, int dim) {
         int d = dim;
         int rank = shape.length;
         int outer = 1, reduce = shape[d], inner = 1;
         for (int i = 0; i < d; i++) outer *= shape[i];
         for (int i = d + 1; i < rank; i++) inner *= shape[i];
 
-        double[] result = new double[outer * inner];
-        // B15: delegate per-slice summation to DoubleVectorComputer (GPU/HPC/SIMD chain)
-        // Slice extraction from non-contiguous memory is structural data-movement (§7a structural exception)
-        com.yishape.lab.math.compute.DoubleVectorComputer vc = new com.yishape.lab.math.compute.DoubleVectorComputer();
+        float[] result = new float[outer * inner];
+        // B15: delegate per-slice summation to FloatVectorComputer (GPU/HPC/SIMD chain)
+        com.yishape.lab.math.compute.FloatVectorComputer vc = new com.yishape.lab.math.compute.FloatVectorComputer();
         if (inner == 1) {
             // Contiguous along reduce dim: direct slice via System.arraycopy
             for (int o = 0; o < outer; o++) {
-                double[] slice = new double[reduce];
+                float[] slice = new float[reduce];
                 System.arraycopy(data, o * reduce, slice, 0, reduce);
                 result[o] = vc.reduceOperate(slice, com.yishape.lab.math.compute.ops.ReduceOperation.SUM);
             }
         } else {
             for (int o = 0; o < outer; o++) {
                 for (int i = 0; i < inner; i++) {
-                    double[] slice = new double[reduce];
+                    float[] slice = new float[reduce];
                     for (int r = 0; r < reduce; r++) {
                         slice[r] = data[(o * reduce + r) * inner + i];
                     }
@@ -272,49 +272,49 @@ public final class TensorFusedReductionOps {
         return s;
     }
 
-    static double[] softmaxForward(double[] data, int[] shape, int dim) {
+    static float[] softmaxForward(float[] data, int[] shape, int dim) {
         int d = dim;
         int rank = shape.length;
         int outer = 1, reduce = shape[d], inner = 1;
         for (int i = 0; i < d; i++) outer *= shape[i];
         for (int i = d + 1; i < rank; i++) inner *= shape[i];
 
-        double[] result = new double[data.length];
+        float[] result = new float[data.length];
         for (int o = 0; o < outer; o++) {
             for (int i = 0; i < inner; i++) {
-                double maxVal = Double.NEGATIVE_INFINITY;
+                float maxVal = Float.NEGATIVE_INFINITY;
                 for (int r = 0; r < reduce; r++) {
-                    double v = data[(o * reduce + r) * inner + i];
+                    float v = data[(o * reduce + r) * inner + i];
                     if (v > maxVal) maxVal = v;
                 }
                 double sumExp = 0;
                 for (int r = 0; r < reduce; r++) {
                     int idx = (o * reduce + r) * inner + i;
-                    result[idx] = Math.exp(data[idx] - maxVal);
+                    result[idx] = (float) Math.exp(data[idx] - maxVal);
                     sumExp += result[idx];
                 }
                 for (int r = 0; r < reduce; r++) {
-                    result[(o * reduce + r) * inner + i] /= sumExp;
+                    result[(o * reduce + r) * inner + i] = (float) (result[(o * reduce + r) * inner + i] / sumExp);
                 }
             }
         }
         return result;
     }
 
-    static double[] logSoftmaxForward(double[] data, int[] shape, int dim) {
+    static float[] logSoftmaxForward(float[] data, int[] shape, int dim) {
         int d = dim;
         int rank = shape.length;
         int outer = 1, reduce = shape[d], inner = 1;
         for (int i = 0; i < d; i++) outer *= shape[i];
         for (int i = d + 1; i < rank; i++) inner *= shape[i];
 
-        double[] result = new double[data.length];
+        float[] result = new float[data.length];
         for (int o = 0; o < outer; o++) {
             for (int i = 0; i < inner; i++) {
                 // Find max for numerical stability
-                double maxVal = Double.NEGATIVE_INFINITY;
+                float maxVal = Float.NEGATIVE_INFINITY;
                 for (int r = 0; r < reduce; r++) {
-                    double v = data[(o * reduce + r) * inner + i];
+                    float v = data[(o * reduce + r) * inner + i];
                     if (v > maxVal) maxVal = v;
                 }
                 // Compute logSumExp = max + log(sum(exp(x - max)))
@@ -325,7 +325,7 @@ public final class TensorFusedReductionOps {
                 double lse = maxVal + Math.log(sumExp);
                 // logSoftmax = x - logSumExp
                 for (int r = 0; r < reduce; r++) {
-                    result[(o * reduce + r) * inner + i] = data[(o * reduce + r) * inner + i] - lse;
+                    result[(o * reduce + r) * inner + i] = (float) (data[(o * reduce + r) * inner + i] - lse);
                 }
             }
         }
@@ -343,37 +343,37 @@ public final class TensorFusedReductionOps {
         return GraphOpSchema.FusedTag.ofChain(opTags, reduceTag);
     }
 
-    private IDiffTensor buildFusedNode(double[] result, int[] outShape,
+    private IDiffTensor buildFusedNode(float[] result, int[] outShape,
                                         String chainTag, String reduceTag,
                                         int reduceDim, boolean keepdim) {
         if (!root.requiresGrad()) {
-            return new ConstantDiffTensor(new RereDoubleTensor(result, outShape));
+            return new ConstantDiffTensor(new RereFloatTensor(result, outShape));
         }
 
         int n = totalSize;
-        double[] inData = cur; // element-wise output = input to reduction
-        double[] softmaxOut = "softmax".equals(reduceTag) ? result : null;
-        double[] logSoftmaxOut = "logSoftmax".equals(reduceTag) ? result : null;
+        float[] inData = cur; // element-wise output = input to reduction
+        float[] softmaxOut = "softmax".equals(reduceTag) ? result : null;
+        float[] logSoftmaxOut = "logSoftmax".equals(reduceTag) ? result : null;
         int[] origShape = originalShape;
 
         // Capture for backward
-        List<double[]> savedInputs = new ArrayList<>(opInputs);
+        List<float[]> savedInputs = new ArrayList<>(opInputs);
         List<DoubleBinaryOperator> savedBackwards = new ArrayList<>(opBackwards);
 
         Consumer<RereDiffTensor> bw = self -> {
-            double[] gradBuf = AutodiffBufferPool.acquire(n);
+            float[] gradBuf = FloatAutodiffBufferPool.acquire(n);
 
             // Step 1: Reduction backward → broadcast grad to full shape
             switch (reduceTag) {
                 case "sum" -> reductionBackwardSum(self.gradData(), gradBuf, origShape, reduceDim);
                 case "sumAll" -> {
-                    double g = self.gradData()[0];
-                    Arrays.fill(gradBuf, 0, n, g);
+                    float g = self.gradData()[0];
+                    java.util.Arrays.fill(gradBuf, 0, n, g);
                 }
                 case "mean" -> reductionBackwardMean(self.gradData(), gradBuf, origShape, reduceDim);
                 case "meanAll" -> {
-                    double g = self.gradData()[0] / n;
-                    Arrays.fill(gradBuf, 0, n, g);
+                    float g = self.gradData()[0] / n;
+                    java.util.Arrays.fill(gradBuf, 0, n, g);
                 }
                 case "softmax" -> reductionBackwardSoftmax(self.gradData(), softmaxOut, gradBuf, origShape, reduceDim);
                 case "logSoftmax" -> reductionBackwardLogSoftmax(self.gradData(), logSoftmaxOut, gradBuf, origShape, reduceDim);
@@ -381,10 +381,10 @@ public final class TensorFusedReductionOps {
 
             // Step 2: Element-wise backward chain (reverse order)
             for (int k = savedBackwards.size() - 1; k >= 0; k--) {
-                double[] in = savedInputs.get(k);
+                float[] in = savedInputs.get(k);
                 DoubleBinaryOperator bwd = savedBackwards.get(k);
                 for (int i = 0; i < n; i++) {
-                    gradBuf[i] = bwd.applyAsDouble(gradBuf[i], in[i]);
+                    gradBuf[i] = (float) bwd.applyAsDouble(gradBuf[i], in[i]);
                 }
             }
 
@@ -405,7 +405,7 @@ public final class TensorFusedReductionOps {
 
     // ── Reduction backward helpers ──
 
-    static void reductionBackwardSum(double[] grad, double[] buf, int[] shape, int dim) {
+    static void reductionBackwardSum(float[] grad, float[] buf, int[] shape, int dim) {
         int d = dim;
         int rank = shape.length;
         int outer = 1, reduce = shape[d], inner = 1;
@@ -421,14 +421,14 @@ public final class TensorFusedReductionOps {
         }
     }
 
-    static void reductionBackwardMean(double[] grad, double[] buf, int[] shape, int dim) {
+    static void reductionBackwardMean(float[] grad, float[] buf, int[] shape, int dim) {
         int d = dim;
         int rank = shape.length;
         int outer = 1, reduce = shape[d], inner = 1;
         for (int i = 0; i < d; i++) outer *= shape[i];
         for (int i = d + 1; i < rank; i++) inner *= shape[i];
 
-        double scale = 1.0 / reduce;
+        float scale = 1.0f / reduce;
         for (int o = 0; o < outer; o++) {
             for (int r = 0; r < reduce; r++) {
                 for (int i = 0; i < inner; i++) {
@@ -438,8 +438,8 @@ public final class TensorFusedReductionOps {
         }
     }
 
-    static void reductionBackwardSoftmax(double[] grad, double[] softmaxOut,
-                                          double[] buf, int[] shape, int dim) {
+    static void reductionBackwardSoftmax(float[] grad, float[] softmaxOut,
+                                          float[] buf, int[] shape, int dim) {
         int d = dim;
         int rank = shape.length;
         int outer = 1, reduce = shape[d], inner = 1;
@@ -448,7 +448,7 @@ public final class TensorFusedReductionOps {
 
         for (int o = 0; o < outer; o++) {
             for (int i = 0; i < inner; i++) {
-                double dot = 0;
+                float dot = 0;
                 for (int r = 0; r < reduce; r++) {
                     int idx = (o * reduce + r) * inner + i;
                     dot += grad[idx] * softmaxOut[idx];
@@ -462,8 +462,8 @@ public final class TensorFusedReductionOps {
     }
 
     /** Backward for logSoftmax: grad_input_i = grad_i - softmax_i * sum_j(grad_j). */
-    static void reductionBackwardLogSoftmax(double[] grad, double[] logSoftmaxOut,
-                                           double[] buf, int[] shape, int dim) {
+    static void reductionBackwardLogSoftmax(float[] grad, float[] logSoftmaxOut,
+                                           float[] buf, int[] shape, int dim) {
         int d = dim;
         int rank = shape.length;
         int outer = 1, reduce = shape[d], inner = 1;
@@ -480,10 +480,10 @@ public final class TensorFusedReductionOps {
                 }
                 for (int r = 0; r < reduce; r++) {
                     int idx = (o * reduce + r) * inner + i;
-                    double sm = Math.exp(logSoftmaxOut[idx]); // softmax = exp(logSoftmax)
+                    float sm = (float) Math.exp(logSoftmaxOut[idx]); // softmax = exp(logSoftmax)
                     // C8: guard NaN from forward NaN or overflow/underflow
-                    if (sm != sm) sm = 0.0;
-                    buf[idx] = grad[idx] - sm * sumGrad;
+                    if (sm != sm) sm = 0.0f;
+                    buf[idx] = (float) (grad[idx] - sm * sumGrad);
                 }
             }
         }
@@ -492,5 +492,6 @@ public final class TensorFusedReductionOps {
     // ── Accessors ──
 
     /** Returns the current intermediate data (after all element-wise ops). */
-    public double[] intermediateData() { return cur; }
+    public float[] intermediateData() { return cur; }
+
 }

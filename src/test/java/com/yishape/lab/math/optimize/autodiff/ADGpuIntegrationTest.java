@@ -27,8 +27,8 @@ import static org.junit.jupiter.api.Assertions.*;
 public class ADGpuIntegrationTest {
 
     private static boolean gpuPresent;
-    private static final double TOL = 1e-10;
-    private static final double GPU_TOL = 1e-4; // GPU f32 precision
+    private static final float TOL = 1e-10f;
+    private static final float GPU_TOL = 1e-4f; // GPU f32 precision
 
     @BeforeAll
     static void detectEnvironment() {
@@ -49,7 +49,7 @@ public class ADGpuIntegrationTest {
     /**
      * Run the full GPU→HPC→CPU chain on a loss, then return the leaf gradients.
      */
-    private double[] runChain(IDiffVector loss, IDiffVector... inputs) {
+    private float[] runChain(IDiffVector loss, IDiffVector... inputs) {
         boolean executed = AD.tryGpuExecute(loss);
         if (!executed) {
             executed = AD.tryHpcExecute(loss);
@@ -63,18 +63,24 @@ public class ADGpuIntegrationTest {
         }
         // For multi-leaf, concatenate all gradients
         int totalLen = 0;
-        double[][] grads = new double[inputs.length][];
+        float[][] grads = new float[inputs.length][];
         for (int i = 0; i < inputs.length; i++) {
             grads[i] = inputs[i].getGradient().getData();
             totalLen += grads[i].length;
         }
-        double[] all = new double[totalLen];
+        float[] all = new float[totalLen];
         int pos = 0;
-        for (double[] g : grads) {
+        for (float[] g : grads) {
             System.arraycopy(g, 0, all, pos, g.length);
             pos += g.length;
         }
         return all;
+    }
+
+    private static float[] toFloatArray(double[] d) {
+        float[] f = new float[d.length];
+        for (int i = 0; i < d.length; i++) f[i] = (float) d[i];
+        return f;
     }
 
     /**
@@ -101,16 +107,16 @@ public class ADGpuIntegrationTest {
     void testSquareGrad() {
         IDiffVector x = AD.vector(new double[]{1, 2, 3});
         IDiffVector loss = x.pow(2).sum();
-        double[] grad = runChain(loss, x);
-        assertArrayEquals(new double[]{2, 4, 6}, grad, TOL);
+        float[] grad = runChain(loss, x);
+        assertArrayEquals(new float[]{2f, 4f, 6f}, grad, TOL);
     }
 
     @Test
     void testExpGrad() {
         IDiffVector x = AD.vector(new double[]{0, 1, 2});
         IDiffVector loss = x.exp().sum();
-        double[] grad = runChain(loss, x);
-        double tol = gpuPresent ? GPU_TOL : TOL;
+        float[] grad = runChain(loss, x);
+        float tol = gpuPresent ? GPU_TOL : TOL;
         assertEquals(Math.exp(0), grad[0], tol);
         assertEquals(Math.exp(1), grad[1], tol);
         assertEquals(Math.exp(2), grad[2], tol);
@@ -120,8 +126,8 @@ public class ADGpuIntegrationTest {
     void testLogGrad() {
         IDiffVector x = AD.vector(new double[]{1, 2, 3});
         IDiffVector loss = x.log().sum();
-        double[] grad = runChain(loss, x);
-        double tol = gpuPresent ? GPU_TOL : TOL;
+        float[] grad = runChain(loss, x);
+        float tol = gpuPresent ? GPU_TOL : TOL;
         // d/dx log(x) = 1/x
         assertEquals(1.0, grad[0], tol);
         assertEquals(0.5, grad[1], tol);
@@ -132,11 +138,11 @@ public class ADGpuIntegrationTest {
     void testSigmoidGrad() {
         IDiffVector x = AD.vector(new double[]{-1, 0, 1});
         IDiffVector loss = x.sigmoid().sum();
-        double[] grad = runChain(loss, x);
-        double tol = gpuPresent ? GPU_TOL : TOL;
+        float[] grad = runChain(loss, x);
+        float tol = gpuPresent ? GPU_TOL : TOL;
         // d/dx sigmoid(x) = sigmoid(x) * (1 - sigmoid(x))
         for (int i = 0; i < 3; i++) {
-            double s = 1.0 / (1.0 + Math.exp(-x.getData()[i]));
+            double s = 1.0 / (1.0 + Math.exp(-(double) x.getData()[i]));
             assertEquals(s * (1 - s), grad[i], tol);
         }
     }
@@ -145,11 +151,11 @@ public class ADGpuIntegrationTest {
     void testTanhGrad() {
         IDiffVector x = AD.vector(new double[]{-1, 0, 1});
         IDiffVector loss = x.tanh().sum();
-        double[] grad = runChain(loss, x);
-        double tol = gpuPresent ? GPU_TOL : TOL;
+        float[] grad = runChain(loss, x);
+        float tol = gpuPresent ? GPU_TOL : TOL;
         // d/dx tanh(x) = 1 - tanh(x)^2
         for (int i = 0; i < 3; i++) {
-            double t = Math.tanh(x.getData()[i]);
+            double t = Math.tanh((double) x.getData()[i]);
             assertEquals(1 - t * t, grad[i], tol);
         }
     }
@@ -158,25 +164,25 @@ public class ADGpuIntegrationTest {
     void testReluGrad() {
         IDiffVector x = AD.vector(new double[]{-2, -1, 0, 1, 2});
         IDiffVector loss = x.relu().sum();
-        double[] grad = runChain(loss, x);
-        assertArrayEquals(new double[]{0, 0, 0, 1, 1}, grad, TOL);
+        float[] grad = runChain(loss, x);
+        assertArrayEquals(new float[]{0f, 0f, 0f, 1f, 1f}, grad, TOL);
     }
 
     @Test
     void testGeluGrad() {
         IDiffVector x = AD.vector(new double[]{-1, 0, 1});
         IDiffVector loss = x.gelu().sum();
-        double[] grad = runChain(loss, x);
+        float[] grad = runChain(loss, x);
         // Verify against numerical gradient
         double[] xData = {-1, 0, 1};
         double[] numGrad = numericalGradient(
             d -> {
                 IDiffVector v = AD.vector(d);
-                return v.gelu().sum().getValue().getData()[0];
+                return (double) v.gelu().sum().getValue().getData()[0];
             }, xData, 1e-6);
         // Use GPU_TOL since GPU gelu uses tanh approximation in f32
-        double tol = gpuPresent ? GPU_TOL : TOL;
-        assertArrayEquals(numGrad, grad, tol);
+        float tol = gpuPresent ? GPU_TOL : TOL;
+        assertArrayEquals(toFloatArray(numGrad), grad, tol);
     }
 
     // ==================== 2. Binary Op Gradients ====================
@@ -186,9 +192,9 @@ public class ADGpuIntegrationTest {
         IDiffVector a = AD.vector(new double[]{1, 2, 3});
         IDiffVector b = AD.vector(new double[]{4, 5, 6});
         IDiffVector loss = a.dot(b);
-        double[] gradA = runChain(loss, a, b);
+        float[] gradA = runChain(loss, a, b);
         // d/da (a·b) = b, d/db (a·b) = a
-        assertArrayEquals(new double[]{4, 5, 6, 1, 2, 3}, gradA, TOL);
+        assertArrayEquals(new float[]{4f, 5f, 6f, 1f, 2f, 3f}, gradA, TOL);
     }
 
     @Test
@@ -196,9 +202,9 @@ public class ADGpuIntegrationTest {
         IDiffVector a = AD.vector(new double[]{2, 3});
         IDiffVector b = AD.vector(new double[]{4, 5});
         IDiffVector loss = a.mul(b).sum();
-        double[] grads = runChain(loss, a, b);
+        float[] grads = runChain(loss, a, b);
         // d/da = b, d/db = a
-        assertArrayEquals(new double[]{4, 5, 2, 3}, grads, TOL);
+        assertArrayEquals(new float[]{4f, 5f, 2f, 3f}, grads, TOL);
     }
 
     @Test
@@ -206,9 +212,9 @@ public class ADGpuIntegrationTest {
         IDiffVector a = AD.vector(new double[]{1, 2, 3});
         IDiffVector b = AD.vector(new double[]{4, 5, 6});
         IDiffVector loss = a.add(b).sum();
-        double[] grads = runChain(loss, a, b);
+        float[] grads = runChain(loss, a, b);
         // d/da = 1, d/db = 1
-        assertArrayEquals(new double[]{1, 1, 1, 1, 1, 1}, grads, TOL);
+        assertArrayEquals(new float[]{1f, 1f, 1f, 1f, 1f, 1f}, grads, TOL);
     }
 
     @Test
@@ -216,14 +222,14 @@ public class ADGpuIntegrationTest {
         IDiffVector a = AD.vector(new double[]{6, 8, 10});
         IDiffVector b = AD.vector(new double[]{2, 4, 5});
         IDiffVector loss = a.div(b).sum();
-        double[] grads = runChain(loss, a, b);
+        float[] grads = runChain(loss, a, b);
         // grads = [d/da, d/db] = [1/b, -a/b^2]
         // d/da = [1/2, 1/4, 1/5] = [0.5, 0.25, 0.2]
         // d/db = [-6/4, -8/16, -10/25] = [-1.5, -0.5, -0.4]
         // Use GPU_TOL since GPU path uses f32 precision
-        double tol = gpuPresent ? GPU_TOL : TOL;
-        assertArrayEquals(new double[]{0.5, 0.25, 0.2}, new double[]{grads[0], grads[1], grads[2]}, tol);
-        assertArrayEquals(new double[]{-1.5, -0.5, -0.4}, new double[]{grads[3], grads[4], grads[5]}, tol);
+        float tol = gpuPresent ? GPU_TOL : TOL;
+        assertArrayEquals(new float[]{0.5f, 0.25f, 0.2f}, new float[]{grads[0], grads[1], grads[2]}, tol);
+        assertArrayEquals(new float[]{-1.5f, -0.5f, -0.4f}, new float[]{grads[3], grads[4], grads[5]}, tol);
     }
 
     // ==================== 3. Chained Operations ====================
@@ -234,24 +240,25 @@ public class ADGpuIntegrationTest {
         IDiffVector x = AD.vector(new double[]{-2, -1, 0, 1, 2});
         IDiffVector ones = AD.vector(new double[]{1, 1, 1, 1, 1});
         IDiffVector loss = x.pow(2).sub(ones).relu().sum();
-        double[] grad = runChain(loss, x);
+        float[] grad = runChain(loss, x);
         // x^2-1: [3, 0, -1, 0, 3], relu: [3, 0, 0, 0, 3]
         // d/dx relu(x^2-1) = (x^2-1>0 ? 2x : 0)
-        assertArrayEquals(new double[]{-4, 0, 0, 0, 4}, grad, TOL);
+        assertArrayEquals(new float[]{-4f, 0f, 0f, 0f, 4f}, grad, TOL);
     }
 
     @Test
     void testSigmoidTanhChain() {
         IDiffVector x = AD.vector(new double[]{0.5, 1.0});
         IDiffVector loss = x.sigmoid().tanh().sum();
-        double[] grad = runChain(loss, x);
+        float[] grad = runChain(loss, x);
         // Verify against numerical gradient
+        double[] xData = {0.5, 1.0};
         double[] numGrad = numericalGradient(
             d -> {
                 IDiffVector v = AD.vector(d);
-                return v.sigmoid().tanh().sum().getValue().getData()[0];
-            }, x.getData(), 1e-6);
-        assertArrayEquals(numGrad, grad, 1e-5);
+                return (double) v.sigmoid().tanh().sum().getValue().getData()[0];
+            }, xData, 1e-6);
+        assertArrayEquals(toFloatArray(numGrad), grad, 1e-5f);
     }
 
     // ==================== 4. Logistic Loss ====================
@@ -268,7 +275,7 @@ public class ADGpuIntegrationTest {
         IDiffVector negYLogit = yVec.mul(-1).mul(logit);
         IDiffVector loss = negYLogit.exp().add(1).log();
 
-        double[] grad = runChain(loss, w);
+        float[] grad = runChain(loss, w);
 
         // Verify against numerical gradient
         double[] wData = {0.5, -0.3, 0.1};
@@ -278,7 +285,7 @@ public class ADGpuIntegrationTest {
                 for (int i = 0; i < wd.length; i++) logitVal += wd[i] * xData[i];
                 return Math.log(1 + Math.exp(-yTrue * logitVal));
             }, wData, 1e-6);
-        assertArrayEquals(numGrad, grad, 1e-5);
+        assertArrayEquals(toFloatArray(numGrad), grad, 1e-5f);
     }
 
     // ==================== 5. GPU vs CPU Comparison ====================
@@ -288,7 +295,7 @@ public class ADGpuIntegrationTest {
      * Returns null if GPU execution succeeded (to indicate GPU path was used),
      * or the CPU gradient if fallback was needed.
      */
-    private double[] runWithGpuOrFallback(IDiffVector loss, IDiffVector input) {
+    private float[] runWithGpuOrFallback(IDiffVector loss, IDiffVector input) {
         boolean gpuUsed = AD.tryGpuExecute(loss);
         if (gpuUsed && input.getGradient() != null) {
             return input.getGradient().getData();
@@ -303,13 +310,13 @@ public class ADGpuIntegrationTest {
         // Run through GPU (or fallback to CPU)
         IDiffVector x1 = AD.vector(new double[]{1, 2, 3, 4, 5});
         IDiffVector loss1 = x1.pow(2).sum();
-        double[] grad1 = runWithGpuOrFallback(loss1, x1);
+        float[] grad1 = runWithGpuOrFallback(loss1, x1);
 
         // Run through CPU
         IDiffVector x2 = AD.vector(new double[]{1, 2, 3, 4, 5});
         IDiffVector loss2 = x2.pow(2).sum();
         loss2.backward();
-        double[] cpuGrad = x2.getGradient().getData();
+        float[] cpuGrad = x2.getGradient().getData();
 
         assertArrayEquals(cpuGrad, grad1, GPU_TOL);
     }
@@ -318,12 +325,12 @@ public class ADGpuIntegrationTest {
     void testGpuVsCpuExpGrad() {
         IDiffVector x1 = AD.vector(new double[]{0, 0.5, 1, 1.5, 2});
         IDiffVector loss1 = x1.exp().sum();
-        double[] grad1 = runWithGpuOrFallback(loss1, x1);
+        float[] grad1 = runWithGpuOrFallback(loss1, x1);
 
         IDiffVector x2 = AD.vector(new double[]{0, 0.5, 1, 1.5, 2});
         IDiffVector loss2 = x2.exp().sum();
         loss2.backward();
-        double[] cpuGrad = x2.getGradient().getData();
+        float[] cpuGrad = x2.getGradient().getData();
 
         assertArrayEquals(cpuGrad, grad1, GPU_TOL);
     }
@@ -332,12 +339,12 @@ public class ADGpuIntegrationTest {
     void testGpuVsCpuSigmoidGrad() {
         IDiffVector x1 = AD.vector(new double[]{-2, -1, 0, 1, 2});
         IDiffVector loss1 = x1.sigmoid().sum();
-        double[] grad1 = runWithGpuOrFallback(loss1, x1);
+        float[] grad1 = runWithGpuOrFallback(loss1, x1);
 
         IDiffVector x2 = AD.vector(new double[]{-2, -1, 0, 1, 2});
         IDiffVector loss2 = x2.sigmoid().sum();
         loss2.backward();
-        double[] cpuGrad = x2.getGradient().getData();
+        float[] cpuGrad = x2.getGradient().getData();
 
         assertArrayEquals(cpuGrad, grad1, GPU_TOL);
     }
@@ -351,15 +358,15 @@ public class ADGpuIntegrationTest {
         if (!gpuUsed || a1.getGradient() == null) {
             loss1.backward();
         }
-        double[] gpuGradA = a1.getGradient().getData();
-        double[] gpuGradB = b1.getGradient().getData();
+        float[] gpuGradA = a1.getGradient().getData();
+        float[] gpuGradB = b1.getGradient().getData();
 
         IDiffVector a2 = AD.vector(new double[]{1, 2, 3});
         IDiffVector b2 = AD.vector(new double[]{4, 5, 6});
         IDiffVector loss2 = a2.mul(b2).sum();
         loss2.backward();
-        double[] cpuGradA = a2.getGradient().getData();
-        double[] cpuGradB = b2.getGradient().getData();
+        float[] cpuGradA = a2.getGradient().getData();
+        float[] cpuGradB = b2.getGradient().getData();
 
         assertArrayEquals(cpuGradA, gpuGradA, GPU_TOL);
         assertArrayEquals(cpuGradB, gpuGradB, GPU_TOL);
@@ -374,15 +381,15 @@ public class ADGpuIntegrationTest {
         if (!gpuUsed || a1.getGradient() == null) {
             loss1.backward();
         }
-        double[] gpuGradA = a1.getGradient().getData();
-        double[] gpuGradB = b1.getGradient().getData();
+        float[] gpuGradA = a1.getGradient().getData();
+        float[] gpuGradB = b1.getGradient().getData();
 
         IDiffVector a2 = AD.vector(new double[]{1, 2, 3});
         IDiffVector b2 = AD.vector(new double[]{4, 5, 6});
         IDiffVector loss2 = a2.dot(b2);
         loss2.backward();
-        double[] cpuGradA = a2.getGradient().getData();
-        double[] cpuGradB = b2.getGradient().getData();
+        float[] cpuGradA = a2.getGradient().getData();
+        float[] cpuGradB = b2.getGradient().getData();
 
         assertArrayEquals(cpuGradA, gpuGradA, GPU_TOL);
         assertArrayEquals(cpuGradB, gpuGradB, GPU_TOL);
@@ -392,12 +399,12 @@ public class ADGpuIntegrationTest {
     void testGpuVsCpuChainedGrad() {
         IDiffVector x1 = AD.vector(new double[]{-1, 0, 1, 2});
         IDiffVector loss1 = x1.relu().sigmoid().sum();
-        double[] grad1 = runWithGpuOrFallback(loss1, x1);
+        float[] grad1 = runWithGpuOrFallback(loss1, x1);
 
         IDiffVector x2 = AD.vector(new double[]{-1, 0, 1, 2});
         IDiffVector loss2 = x2.relu().sigmoid().sum();
         loss2.backward();
-        double[] cpuGrad = x2.getGradient().getData();
+        float[] cpuGrad = x2.getGradient().getData();
 
         assertArrayEquals(cpuGrad, grad1, GPU_TOL);
     }
@@ -455,10 +462,10 @@ public class ADGpuIntegrationTest {
         // This test always passes — it just verifies the chain doesn't throw
         IDiffVector x = AD.vector(new double[]{1, 2, 3});
         IDiffVector loss = x.pow(2).sum();
-        double[] grad = runChain(loss, x);
+        float[] grad = runChain(loss, x);
         assertNotNull(grad);
         assertEquals(3, grad.length);
-        assertArrayEquals(new double[]{2, 4, 6}, grad, TOL);
+        assertArrayEquals(new float[]{2f, 4f, 6f}, grad, TOL);
     }
 
     @Test
@@ -467,9 +474,9 @@ public class ADGpuIntegrationTest {
         IDiffVector b = AD.vector(new double[]{3, 4});
         IDiffVector loss = a.mul(b).sum();
 
-        double[] grads = runChain(loss, a, b);
+        float[] grads = runChain(loss, a, b);
         // d/da = b = [3, 4], d/db = a = [1, 2]
-        assertArrayEquals(new double[]{3, 4, 1, 2}, grads, TOL);
+        assertArrayEquals(new float[]{3f, 4f, 1f, 2f}, grads, TOL);
     }
 
     @Test
@@ -477,16 +484,16 @@ public class ADGpuIntegrationTest {
         // exp(log(x)) = x, so grad should be 1
         IDiffVector x = AD.vector(new double[]{1, 2, 3});
         IDiffVector loss = x.log().exp().sum();
-        double[] grad = runChain(loss, x);
-        assertArrayEquals(new double[]{1, 1, 1}, grad, TOL);
+        float[] grad = runChain(loss, x);
+        assertArrayEquals(new float[]{1f, 1f, 1f}, grad, TOL);
     }
 
     @Test
     void testMeanGrad() {
         IDiffVector x = AD.vector(new double[]{2, 4, 6, 8});
         IDiffVector loss = x.mean();
-        double[] grad = runChain(loss, x);
+        float[] grad = runChain(loss, x);
         // d/dx mean(x) = 1/n for each element
-        assertArrayEquals(new double[]{0.25, 0.25, 0.25, 0.25}, grad, TOL);
+        assertArrayEquals(new float[]{0.25f, 0.25f, 0.25f, 0.25f}, grad, TOL);
     }
 }

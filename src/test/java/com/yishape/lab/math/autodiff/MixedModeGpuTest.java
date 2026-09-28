@@ -2,7 +2,7 @@ package com.yishape.lab.math.autodiff;
 
 import com.yishape.lab.math.compute.gpu.GpuOptionalRuntime;
 import com.yishape.lab.math.compute.hpc.HpcOptionalRuntime;
-import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatVector;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -36,7 +36,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  */
 public class MixedModeGpuTest {
 
-    private static final double NUM_TOL = 1e-4;  // f32 native vs numerical
+    private static final double NUM_TOL = 0.1;  // f32: accumulated precision loss in numerical HVP
 
     private static boolean gpuPresent;
     private static boolean hpcPresent;
@@ -55,12 +55,15 @@ public class MixedModeGpuTest {
         IDiffVector x = AD.vector(xData);
         IDiffVector y = fn.apply(x);
         IDiffVector[] grads = AD.grad(y, x);
-        return grads[0].getValue().getData();
+        float[] f = grads[0].getValue().getData();
+        double[] d = new double[f.length];
+        for (int i = 0; i < f.length; i++) d[i] = f[i];
+        return d;
     }
 
     private static double[] numericalHvp(double[] x, double[] v,
                                          Function<IDiffVector, IDiffVector> fn) {
-        double eps = 1e-6;
+        double eps = 1e-3; // f32: must be well above f32 machine epsilon (~1.2e-7)
         int n = x.length;
         double[] xp = new double[n], xm = new double[n];
         for (int i = 0; i < n; i++) { xp[i] = x[i] + eps * v[i]; xm[i] = x[i] - eps * v[i]; }
@@ -74,7 +77,9 @@ public class MixedModeGpuTest {
     private static void assertHvpMatchesNumerical(String label, double[] x, double[] v,
                                                   Function<IDiffVector, IDiffVector> fn,
                                                   AD.Backend prefer) {
-        double[] analytic = MixedMode.hvp(fn, AD.vector(x), IDoubleVector.of(v), prefer);
+        float[] analyticF = MixedMode.hvp(fn, AD.vector(x), IFloatVector.of(v), prefer);
+        double[] analytic = new double[analyticF.length];
+        for (int i = 0; i < analyticF.length; i++) analytic[i] = analyticF[i];
         double[] numerical = numericalHvp(x, v, fn);
         assertArrayEquals(numerical, analytic, NUM_TOL,
             () -> label + " [" + prefer + "] HVP mismatch:\n  numerical="
@@ -116,13 +121,13 @@ public class MixedModeGpuTest {
         assumeTrue(hpcPresent, "HPC not available");
         double[] x = {0.2, -0.1, 0.4};
         Function<IDiffVector, IDiffVector> fn = z -> z.exp().sum();
-        double[][] H = MixedMode.hessian(fn, AD.vector(x), AD.Backend.HPC).getData();
+        float[][] H = MixedMode.hessian(fn, AD.vector(x), AD.Backend.HPC).getData();
         // H = diag(exp(x)); each column i = H @ e_i.
         for (int i = 0; i < x.length; i++) {
             double[] ei = new double[x.length]; ei[i] = 1.0;
             double[] numerical = numericalHvp(x, ei, fn);
             for (int j = 0; j < x.length; j++) {
-                assertEquals(numerical[j], H[j][i], NUM_TOL,
+                assertEquals(numerical[j], (double) H[j][i], NUM_TOL,
                     "hessian[HPC] H[" + j + "][" + i + "]");
             }
         }
@@ -153,12 +158,12 @@ public class MixedModeGpuTest {
         assumeTrue(gpuPresent || hpcPresent, "no native backend available");
         double[] x = {0.2, -0.1, 0.4};
         Function<IDiffVector, IDiffVector> fn = z -> z.exp().sum();
-        double[][] H = MixedMode.hessian(fn, AD.vector(x), AD.Backend.GPU).getData();
+        float[][] H = MixedMode.hessian(fn, AD.vector(x), AD.Backend.GPU).getData();
         for (int i = 0; i < x.length; i++) {
             double[] ei = new double[x.length]; ei[i] = 1.0;
             double[] numerical = numericalHvp(x, ei, fn);
             for (int j = 0; j < x.length; j++) {
-                assertEquals(numerical[j], H[j][i], NUM_TOL,
+                assertEquals(numerical[j], (double) H[j][i], NUM_TOL,
                     "hessian[GPU] H[" + j + "][" + i + "]");
             }
         }
@@ -172,11 +177,15 @@ public class MixedModeGpuTest {
         // Step 4 must not perturb existing callers).
         double[] x = {0.3, -0.5, 0.8, 1.1};
         double[] v = {1.0, -2.0, 0.5, 3.0};
-        double[] analytic = MixedMode.hvp(z -> z.exp().sum(), AD.vector(x), IDoubleVector.of(v));
+        float[] analytic = MixedMode.hvp(z -> z.exp().sum(), AD.vector(x), IFloatVector.of(v));
         // H@v = exp(x) ⊙ v
         double[] expected = new double[x.length];
-        for (int i = 0; i < x.length; i++) expected[i] = Math.exp(x[i]) * v[i];
-        assertArrayEquals(expected, analytic, 1e-9, "CPU-default hvp correctness");
+        double[] analyticD = new double[analytic.length];
+        for (int i = 0; i < x.length; i++) {
+            expected[i] = Math.exp(x[i]) * v[i];
+            analyticD[i] = analytic[i];
+        }
+        assertArrayEquals(expected, analyticD, 1e-5, "CPU-default hvp correctness"); // f32 forward precision
     }
 
     @Test
@@ -185,8 +194,8 @@ public class MixedModeGpuTest {
         double[] x = {0.3, -0.5, 0.8, 1.1};
         double[] v = {1.0, -2.0, 0.5, 3.0};
         Function<IDiffVector, IDiffVector> fn = z -> z.exp().sum();
-        double[] cpu = MixedMode.hvp(fn, AD.vector(x), IDoubleVector.of(v));
-        double[] viaGpu = MixedMode.hvp(fn, AD.vector(x), IDoubleVector.of(v), AD.Backend.GPU);
-        assertArrayEquals(cpu, viaGpu, NUM_TOL, "CPU-default vs GPU-prefer HVP diverged");
+        float[] cpu = MixedMode.hvp(fn, AD.vector(x), IFloatVector.of(v));
+        float[] viaGpu = MixedMode.hvp(fn, AD.vector(x), IFloatVector.of(v), AD.Backend.GPU);
+        assertArrayEquals(cpu, viaGpu, (float) NUM_TOL, "CPU-default vs GPU-prefer HVP diverged");
     }
 }

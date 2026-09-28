@@ -17,8 +17,8 @@ public class HigherOrderADTest {
         IDiffTensor f = x.relu().sum();
 
         IDiffTensor[] grads = AD.grad(f, x);
-        double[] g = grads[0].toDoubleArray();
-        assertArrayEquals(new double[]{0, 1, 0, 1}, g, 1e-12);
+        float[] g = grads[0].toFloatArray();
+        assertArrayEquals(new float[]{0f, 1f, 0f, 1f}, g, 1e-12f);
     }
 
     @Test
@@ -29,8 +29,8 @@ public class HigherOrderADTest {
         IDiffTensor f = x.exp().sum();
 
         IDiffTensor[] grads = AD.grad(f, x);
-        double[] g = grads[0].toDoubleArray();
-        assertArrayEquals(new double[]{1, Math.E, Math.E*Math.E}, g, 1e-10);
+        float[] g = grads[0].toFloatArray();
+        assertArrayEquals(new float[]{1f, (float) Math.E, (float) (Math.E * Math.E)}, g, 1e-10f);
     }
 
     @Test
@@ -40,8 +40,8 @@ public class HigherOrderADTest {
         IDiffTensor f = x.square().sum();
 
         IDiffTensor[] grads = AD.grad(f, x);
-        double[] g = grads[0].toDoubleArray();
-        assertArrayEquals(new double[]{2, 4, 6}, g, 1e-12);
+        float[] g = grads[0].toFloatArray();
+        assertArrayEquals(new float[]{2f, 4f, 6f}, g, 1e-12f);
     }
 
     @Test
@@ -51,8 +51,8 @@ public class HigherOrderADTest {
         IDiffTensor f = x.neg().sum();
 
         IDiffTensor[] grads = AD.grad(f, x);
-        double[] g = grads[0].toDoubleArray();
-        assertArrayEquals(new double[]{-1, -1, -1}, g, 1e-12);
+        float[] g = grads[0].toFloatArray();
+        assertArrayEquals(new float[]{-1f, -1f, -1f}, g, 1e-12f);
     }
 
     @Test
@@ -73,8 +73,8 @@ public class HigherOrderADTest {
         IDiffTensor h = g.sum();
 
         h.backward();
-        double[] d2 = x.gradData();
-        assertArrayEquals(new double[]{1, Math.E, Math.E*Math.E}, d2, 1e-10);
+        float[] d2 = x.gradData();
+        assertArrayEquals(new float[]{1f, (float) Math.E, (float) (Math.E * Math.E)}, d2, 1e-10f);
     }
 
     @Test
@@ -88,8 +88,8 @@ public class HigherOrderADTest {
         IDiffTensor f = c.sum();
 
         IDiffTensor[] grads = AD.grad(f, a, b);
-        assertArrayEquals(new double[]{1, 1, 1}, grads[0].toDoubleArray(), 1e-12);
-        assertArrayEquals(new double[]{1, 1, 1}, grads[1].toDoubleArray(), 1e-12);
+        assertArrayEquals(new float[]{1f, 1f, 1f}, grads[0].toFloatArray(), 1e-12f);
+        assertArrayEquals(new float[]{1f, 1f, 1f}, grads[1].toFloatArray(), 1e-12f);
     }
 
     @Test
@@ -103,7 +103,7 @@ public class HigherOrderADTest {
         IDiffTensor f = c.sum();
 
         IDiffTensor[] grads = AD.grad(f, a, b);
-        assertArrayEquals(new double[]{4, 5, 6}, grads[0].toDoubleArray(), 1e-12);
-        assertArrayEquals(new double[]{1, 2, 3}, grads[1].toDoubleArray(), 1e-12);
+        assertArrayEquals(new float[]{4f, 5f, 6f}, grads[0].toFloatArray(), 1e-12f);
+        assertArrayEquals(new float[]{1f, 2f, 3f}, grads[1].toFloatArray(), 1e-12f);
     }
 }

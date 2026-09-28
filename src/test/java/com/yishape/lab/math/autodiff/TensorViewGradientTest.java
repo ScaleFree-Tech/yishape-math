@@ -212,7 +212,7 @@ public class TensorViewGradientTest {
         // Only row 1 should get gradients
         assertNotNull(x.gradData());
         assertEquals(6, x.gradData().length);
-        assertArrayEquals(new double[]{0, 0, 0, 1, 1, 1}, x.gradData(), 1e-12);
+        assertArrayEquals(new float[]{0f, 0f, 0f, 1f, 1f, 1f}, x.gradData(), 1e-12f);
     }
 
     @Test
@@ -226,7 +226,7 @@ public class TensorViewGradientTest {
 
         assertNotNull(x.gradData());
         assertEquals(6, x.gradData().length);
-        assertArrayEquals(new double[]{0, 0, 1, 0, 0, 1}, x.gradData(), 1e-12);
+        assertArrayEquals(new float[]{0f, 0f, 1f, 0f, 0f, 1f}, x.gradData(), 1e-12f);
     }
 
     // ---- Slice ----
@@ -243,7 +243,7 @@ public class TensorViewGradientTest {
         // gradient is 1 on sliced rows, 0 on first row
         assertNotNull(x.gradData());
         assertEquals(6, x.gradData().length);
-        assertArrayEquals(new double[]{0, 0, 1, 1, 1, 1}, x.gradData(), 1e-12);
+        assertArrayEquals(new float[]{0f, 0f, 1f, 1f, 1f, 1f}, x.gradData(), 1e-12f);
     }
 
     // ---- Narrow ----
@@ -259,7 +259,7 @@ public class TensorViewGradientTest {
 
         assertNotNull(x.gradData());
         assertEquals(8, x.gradData().length);
-        assertArrayEquals(new double[]{0, 0, 1, 1, 1, 1, 0, 0}, x.gradData(), 1e-12);
+        assertArrayEquals(new float[]{0f, 0f, 1f, 1f, 1f, 1f, 0f, 0f}, x.gradData(), 1e-12f);
     }
 
     // ---- Expand ----
@@ -277,7 +277,7 @@ public class TensorViewGradientTest {
         // gradient per original element = sum over expanded dims = 2
         assertNotNull(x.gradData());
         assertEquals(3, x.gradData().length);
-        assertArrayEquals(new double[]{2, 2, 2}, x.gradData(), 1e-12);
+        assertArrayEquals(new float[]{2f, 2f, 2f}, x.gradData(), 1e-12f);
     }
 
     @Test
@@ -292,7 +292,7 @@ public class TensorViewGradientTest {
 
         assertNotNull(x.gradData());
         assertEquals(3, x.gradData().length);
-        assertArrayEquals(new double[]{8, 8, 8}, x.gradData(), 1e-12);
+        assertArrayEquals(new float[]{8f, 8f, 8f}, x.gradData(), 1e-12f);
     }
 
     // ---- Tile ----
@@ -309,7 +309,7 @@ public class TensorViewGradientTest {
         assertNotNull(x.gradData());
         assertEquals(4, x.gradData().length);
         // each original element contributes to 2 output elements
-        assertArrayEquals(new double[]{2, 2, 2, 2}, x.gradData(), 1e-12);
+        assertArrayEquals(new float[]{2f, 2f, 2f, 2f}, x.gradData(), 1e-12f);
     }
 
     // ---- BroadcastTo ----
@@ -325,7 +325,7 @@ public class TensorViewGradientTest {
 
         assertNotNull(x.gradData());
         assertEquals(3, x.gradData().length);
-        assertArrayEquals(new double[]{2, 2, 2}, x.gradData(), 1e-12);
+        assertArrayEquals(new float[]{2f, 2f, 2f}, x.gradData(), 1e-12f);
     }
 
     // ---- Chain: multiple view ops ----
@@ -366,7 +366,7 @@ public class TensorViewGradientTest {
 
         // relu gradient: 1 for positive, 0 for negative
         assertNotNull(x.gradData());
-        assertArrayEquals(new double[]{1, 0, 1, 0}, x.gradData(), 1e-12);
+        assertArrayEquals(new float[]{1f, 0f, 1f, 0f}, x.gradData(), 1e-12f);
     }
 
     // ---- Grad shape consistency check after multiple view ops ----

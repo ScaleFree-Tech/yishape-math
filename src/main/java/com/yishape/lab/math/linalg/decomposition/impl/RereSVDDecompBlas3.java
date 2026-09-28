@@ -689,7 +689,9 @@ public class RereSVDDecompBlas3 implements ISVDDecomposition {
                         }));
                     }
                     for (Future<?> f : futures) {
-                        try { f.get(); } catch (Exception ignored) { }
+                        try { f.get(); } catch (Exception e) {
+                            throw new RuntimeException("SVD parallel trailing-rows task failed", e);
+                        }
                     }
                 }
             }
@@ -1299,7 +1301,9 @@ public class RereSVDDecompBlas3 implements ISVDDecomposition {
             futures.add(pool.submit(() -> task.accept(new RowRange(r0, r1))));
         }
         for (Future<?> f : futures) {
-            try { f.get(); } catch (Exception ignored) { }
+            try { f.get(); } catch (Exception e) {
+                throw new RuntimeException("SVD parallel bidiagonal task failed", e);
+            }
         }
     }
 

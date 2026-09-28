@@ -2,15 +2,15 @@ package com.yishape.lab.math.autodiff.vmap;
 
 import java.util.Arrays;
 
-import com.yishape.lab.math.compute.DoubleFlatGemm;
-import com.yishape.lab.math.compute.IDoubleVectorComputer;
+import com.yishape.lab.math.compute.FloatFlatGemm;
+import com.yishape.lab.math.compute.IFloatVectorComputer;
 import com.yishape.lab.math.compute.ops.BinaryOperation;
 import com.yishape.lab.math.compute.ops.ReduceOperation;
 import com.yishape.lab.math.compute.ops.UniversalOperation;
 import com.yishape.lab.util.YishapeLogger;
 
 /**
- * SIMD (Vector API) vmap backend. Reflectively loads {@code SIMDDoubleComputer}
+ * SIMD (Vector API) vmap backend. Reflectively loads {@code SIMDFloatComputer}
  * so this class compiles even without {@code --add-modules jdk.incubator.vector}.
  * Falls back to {@link SisdVMap} when SIMD is unavailable.
  *
@@ -25,17 +25,17 @@ final class SimdVMap implements IVMap {
     private static final YishapeLogger log = YishapeLogger.getLogger(SimdVMap.class);
 
     private final SisdVMap sisd;
-    private final IDoubleVectorComputer simdComputer;
+    private final IFloatVectorComputer simdComputer;
 
     SimdVMap(SisdVMap sisdFallback) {
         this.sisd = sisdFallback;
         this.simdComputer = loadSimdComputer();
     }
 
-    private static IDoubleVectorComputer loadSimdComputer() {
+    private static IFloatVectorComputer loadSimdComputer() {
         try {
-            Class<?> cls = Class.forName("com.yishape.lab.math.compute.SIMDDoubleComputer");
-            return (IDoubleVectorComputer) cls.getDeclaredConstructor().newInstance();
+            Class<?> cls = Class.forName("com.yishape.lab.math.compute.SIMDFloatComputer");
+            return (IFloatVectorComputer) cls.getDeclaredConstructor().newInstance();
         } catch (Throwable t) {
             return null;
         }
@@ -48,26 +48,26 @@ final class SimdVMap implements IVMap {
     // ---- stack / unstack (pure memory) ----
 
     @Override
-    public double[] stack(double[][] arrays) {
+    public float[] stack(float[][] arrays) {
         return sisd.stack(arrays);
     }
 
     @Override
-    public double[][] unstack(double[] flat, int n, int d) {
+    public float[][] unstack(float[] flat, int n, int d) {
         return sisd.unstack(flat, n, d);
     }
 
     // ---- batchReduce: per-row SIMD reduce, fallback SISD ----
 
     @Override
-    public double[] batchReduce(double[] flat, int n, int d, ReduceOperation op) {
+    public float[] batchReduce(float[] flat, int n, int d, ReduceOperation op) {
         if (!simdAvailable()) {
             return sisd.batchReduce(flat, n, d, op);
         }
-        double[] result = new double[n];
+        float[] result = new float[n];
         for (int i = 0; i < n; i++) {
             int off = i * d;
-            double[] row = Arrays.copyOfRange(flat, off, off + d);
+            float[] row = Arrays.copyOfRange(flat, off, off + d);
             result[i] = simdComputer.reduceOperate(row, op);
         }
         return result;
@@ -76,7 +76,7 @@ final class SimdVMap implements IVMap {
     // ---- element-wise: delegate to SIMD, fallback SISD ----
 
     @Override
-    public double[] binaryOperate(double[] a, double[] b, BinaryOperation op) {
+    public float[] binaryOperate(float[] a, float[] b, BinaryOperation op) {
         if (simdAvailable()) {
             return simdComputer.binaryOperate(a, b, op);
         }
@@ -84,39 +84,39 @@ final class SimdVMap implements IVMap {
     }
 
     @Override
-    public double[] unaryOp(double[] a, UniversalOperation op, double param) {
+    public float[] unaryOp(float[] a, UniversalOperation op, float param) {
         if (simdAvailable()) {
             return simdComputer.universalOperate(a, op, param);
         }
         return sisd.unaryOp(a, op, param);
     }
 
-    // ---- batchMatmul via DoubleFlatGemm ----
+    // ---- batchMatmul via FloatFlatGemm ----
 
     @Override
-    public double[] batchMatmul(double[] a, double[] b, int batch, int m, int k, int n) {
-        return DoubleFlatGemm.flatMmulBatched(a, b, batch, m, k, n);
+    public float[] batchMatmul(float[] a, float[] b, int batch, int m, int k, int n) {
+        return FloatFlatGemm.flatMmulBatched(a, b, batch, m, k, n);
     }
 
     // ---- DL ops: delegate to SISD ----
 
     @Override
-    public double[] batchSoftmax(double[] flat, int batch, int dim) {
+    public float[] batchSoftmax(float[] flat, int batch, int dim) {
         return sisd.batchSoftmax(flat, batch, dim);
     }
 
     @Override
-    public double[] batchLayerNorm(double[] x, double[] gamma, double[] beta, int batch, int dim, float eps) {
+    public float[] batchLayerNorm(float[] x, float[] gamma, float[] beta, int batch, int dim, float eps) {
         return sisd.batchLayerNorm(x, gamma, beta, batch, dim, eps);
     }
 
     @Override
-    public double[] im2col(double[] input, int C, int H, int W, int kH, int kW, int stride, int pad) {
+    public float[] im2col(float[] input, int C, int H, int W, int kH, int kW, int stride, int pad) {
         return sisd.im2col(input, C, H, W, kH, kW, stride, pad);
     }
 
     @Override
-    public double[] batchDropout(double[] flat, double p, long seed) {
+    public float[] batchDropout(float[] flat, float p, long seed) {
         return sisd.batchDropout(flat, p, seed);
     }
 }

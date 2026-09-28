@@ -10,10 +10,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 
 import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatVector;
 
 public class ADHigherOrderTest {
 
-    private static final double TOL = 1e-10;
+    private static final float TOL = 1e-10f;
 
     // ================ tape-of-tape: grad() ================
 
@@ -24,7 +25,7 @@ public class ADHigherOrderTest {
         IDiffVector[] grads = AD.grad(z, x);
         IDiffVector gradX = grads[0];
 
-        double[] expected = { 2, 4, 6 };
+        float[] expected = { 2f, 4f, 6f };
         assertArrayEquals(expected, gradX.getValue().getData(), TOL);
     }
 
@@ -41,7 +42,7 @@ public class ADHigherOrderTest {
         IDiffVector[] secondGrads = AD.grad(gradXSum, x);
         IDiffVector hessianDiag = secondGrads[0];
 
-        double[] expected = { 2, 2, 2 };
+        float[] expected = { 2f, 2f, 2f };
         assertArrayEquals(expected, hessianDiag.getValue().getData(), TOL);
     }
 
@@ -58,7 +59,7 @@ public class ADHigherOrderTest {
         IDiffVector[] g3 = AD.grad(g2sum, x);
         // g3 = [6, 6, 6]
 
-        assertArrayEquals(new double[] { 6, 6, 6 }, g3[0].getValue().getData(), TOL);
+        assertArrayEquals(new float[] { 6f, 6f, 6f }, g3[0].getValue().getData(), TOL);
     }
 
     @Test
@@ -68,8 +69,8 @@ public class ADHigherOrderTest {
         IDiffVector z = x.add(y).sum();
         IDiffVector[] grads = AD.grad(z, x, y);
 
-        assertArrayEquals(new double[] { 1, 1 }, grads[0].getValue().getData(), TOL);
-        assertArrayEquals(new double[] { 1, 1 }, grads[1].getValue().getData(), TOL);
+        assertArrayEquals(new float[] { 1f, 1f }, grads[0].getValue().getData(), TOL);
+        assertArrayEquals(new float[] { 1f, 1f }, grads[1].getValue().getData(), TOL);
     }
 
     @Test
@@ -79,8 +80,8 @@ public class ADHigherOrderTest {
         IDiffVector z = x.sub(y).sum();
         IDiffVector[] grads = AD.grad(z, x, y);
 
-        assertArrayEquals(new double[] { 1, 1 }, grads[0].getValue().getData(), TOL);
-        assertArrayEquals(new double[] { -1, -1 }, grads[1].getValue().getData(), TOL);
+        assertArrayEquals(new float[] { 1f, 1f }, grads[0].getValue().getData(), TOL);
+        assertArrayEquals(new float[] { -1f, -1f }, grads[1].getValue().getData(), TOL);
     }
 
     @Test
@@ -90,8 +91,8 @@ public class ADHigherOrderTest {
         IDiffVector z = x.mul(y).sum();
         IDiffVector[] grads = AD.grad(z, x, y);
 
-        assertArrayEquals(new double[] { 4, 5 }, grads[0].getValue().getData(), TOL);
-        assertArrayEquals(new double[] { 2, 3 }, grads[1].getValue().getData(), TOL);
+        assertArrayEquals(new float[] { 4f, 5f }, grads[0].getValue().getData(), TOL);
+        assertArrayEquals(new float[] { 2f, 3f }, grads[1].getValue().getData(), TOL);
     }
 
     @Test
@@ -113,7 +114,7 @@ public class ADHigherOrderTest {
         IDiffVector z = x.exp().sum();
         IDiffVector[] grads = AD.grad(z, x);
 
-        double[] expected = { Math.exp(0), Math.exp(1), Math.exp(2) };
+        float[] expected = { (float)Math.exp(0), (float)Math.exp(1), (float)Math.exp(2) };
         assertArrayEquals(expected, grads[0].getValue().getData(), TOL);
     }
 
@@ -123,7 +124,7 @@ public class ADHigherOrderTest {
         IDiffVector z = x.log().sum();
         IDiffVector[] grads = AD.grad(z, x);
 
-        double[] expected = { 1.0, 0.5, 0.25 };
+        float[] expected = { 1.0f, 0.5f, 0.25f };
         assertArrayEquals(expected, grads[0].getValue().getData(), TOL);
     }
 
@@ -143,7 +144,7 @@ public class ADHigherOrderTest {
         IDiffVector z = x.mean();
         IDiffVector[] grads = AD.grad(z, x);
 
-        assertArrayEquals(new double[] { 0.25, 0.25, 0.25, 0.25 }, grads[0].getValue().getData(), TOL);
+        assertArrayEquals(new float[] { 0.25f, 0.25f, 0.25f, 0.25f }, grads[0].getValue().getData(), TOL);
     }
 
     @Test
@@ -153,8 +154,8 @@ public class ADHigherOrderTest {
         IDiffVector z = a.dot(b);
         IDiffVector[] grads = AD.grad(z, a, b);
 
-        assertArrayEquals(new double[] { 4, 5, 6 }, grads[0].getValue().getData(), TOL);
-        assertArrayEquals(new double[] { 1, 2, 3 }, grads[1].getValue().getData(), TOL);
+        assertArrayEquals(new float[] { 4f, 5f, 6f }, grads[0].getValue().getData(), TOL);
+        assertArrayEquals(new float[] { 1f, 2f, 3f }, grads[1].getValue().getData(), TOL);
     }
 
     @Test
@@ -163,7 +164,7 @@ public class ADHigherOrderTest {
         IDiffVector z = x.mul(3).sum();
         IDiffVector[] grads = AD.grad(z, x);
 
-        assertArrayEquals(new double[] { 3, 3, 3 }, grads[0].getValue().getData(), TOL);
+        assertArrayEquals(new float[] { 3f, 3f, 3f }, grads[0].getValue().getData(), TOL);
     }
 
     @Test
@@ -172,7 +173,7 @@ public class ADHigherOrderTest {
         IDiffVector z = x.mul(2).add(x.mul(3)).sum();
         IDiffVector[] grads = AD.grad(z, x);
 
-        assertArrayEquals(new double[] { 5, 5 }, grads[0].getValue().getData(), TOL);
+        assertArrayEquals(new float[] { 5f, 5f }, grads[0].getValue().getData(), TOL);
     }
 
     @Test
@@ -203,7 +204,7 @@ public class ADHigherOrderTest {
         IDiffVector z = x.pow(3).sum();
         IDiffVector[] grads = AD.grad(z, x);
 
-        assertArrayEquals(new double[] { 3, 12, 27 }, grads[0].getValue().getData(), TOL);
+        assertArrayEquals(new float[] { 3f, 12f, 27f }, grads[0].getValue().getData(), TOL);
     }
 
     @Test
@@ -221,7 +222,7 @@ public class ADHigherOrderTest {
         IDiffVector scalar = AD.vector(new double[] { 5.0 });
         IDiffVector broadcasted = scalar.broadcast(4);
 
-        assertArrayEquals(new double[] { 5, 5, 5, 5 }, broadcasted.getValue().getData(), TOL);
+        assertArrayEquals(new float[] { 5f, 5f, 5f, 5f }, broadcasted.getValue().getData(), TOL);
 
         IDiffVector loss = broadcasted.sum();
         loss.backward();
@@ -245,8 +246,8 @@ public class ADHigherOrderTest {
         IDiffVector y = AD.fuse(x).exp().log().compute();
 
         // exp(log(x)) ≈ x (within numerical precision)
-        double[] result = y.getValue().getData();
-        assertArrayEquals(new double[] { 1, 2, 3 }, result, 1e-10);
+        float[] result = y.getValue().getData();
+        assertArrayEquals(new float[] { 1f, 2f, 3f }, result, 1e-10f);
     }
 
     @Test
@@ -254,8 +255,8 @@ public class ADHigherOrderTest {
         IDiffVector x = AD.vector(new double[] { 1.0, 4.0, 9.0 });
         IDiffVector y = AD.fuse(x).sqrt().square().compute();
 
-        double[] result = y.getValue().getData();
-        assertArrayEquals(new double[] { 1, 4, 9 }, result, 1e-10);
+        float[] result = y.getValue().getData();
+        assertArrayEquals(new float[] { 1f, 4f, 9f }, result, 1e-10f);
     }
 
     @Test
@@ -274,7 +275,7 @@ public class ADHigherOrderTest {
         IDiffVector loss = y.sum();
         loss.backward();
 
-        double[] autoGrad = x.getGradient().getData();
+        float[] autoGrad = x.getGradient().getData();
         double eps = 1e-6;
         double[] xData = { 1.0, 2.0, 3.0 };
         for (int i = 0; i < xData.length; i++) {
@@ -305,7 +306,7 @@ public class ADHigherOrderTest {
         IDiffVector loss = y.sum();
         loss.backward();
 
-        double[] autoGrad = x.getGradient().getData();
+        float[] autoGrad = x.getGradient().getData();
         double eps = 1e-6;
         double[] xData = { 2.0, -1.0, 0.5 };
         for (int i = 0; i < xData.length; i++) {
@@ -338,15 +339,15 @@ public class ADHigherOrderTest {
         IDiffVector y1 = AD.fuse(x1).exp().log().sqrt().square().compute();
         IDiffVector loss1 = y1.sum();
         loss1.backward();
-        double[] fusedGrad = x1.getGradient().getData().clone();
+        float[] fusedGrad = x1.getGradient().getData().clone();
 
         IDiffVector x2 = AD.vector(xData.clone());
         IDiffVector y2 = x2.exp().log().sqrt().square();
         IDiffVector loss2 = y2.sum();
         loss2.backward();
-        double[] unfusedGrad = x2.getGradient().getData().clone();
+        float[] unfusedGrad = x2.getGradient().getData().clone();
 
-        assertArrayEquals(unfusedGrad, fusedGrad, 1e-10);
+        assertArrayEquals(unfusedGrad, fusedGrad, TOL);
     }
 
     @Test
@@ -356,9 +357,9 @@ public class ADHigherOrderTest {
         IDiffVector loss = y.sum();
         loss.backward();
 
-        double[] result = y.getValue().getData();
-        assertArrayEquals(new double[] { -1, 2, -3 }, result, TOL);
-        assertArrayEquals(new double[] { -1, -1, -1 }, x.getGradient().getData(), TOL);
+        float[] result = y.getValue().getData();
+        assertArrayEquals(new float[] { -1f, 2f, -3f }, result, TOL);
+        assertArrayEquals(new float[] { -1f, -1f, -1f }, x.getGradient().getData(), TOL);
     }
 
     @Test
@@ -368,8 +369,8 @@ public class ADHigherOrderTest {
         IDiffVector loss = y.sum();
         loss.backward();
 
-        double[] result = y.getValue().getData();
-        assertArrayEquals(new double[] { 1, 2, 0 }, result, TOL);
+        float[] result = y.getValue().getData();
+        assertArrayEquals(new float[] { 1f, 2f, 0f }, result, TOL);
         assertEquals(1.0, x.getGradient().get(0), TOL);
         assertEquals(-1.0, x.getGradient().get(1), TOL);
         assertEquals(0.0, x.getGradient().get(2), TOL);
@@ -392,7 +393,7 @@ public class ADHigherOrderTest {
         IDiffVector loss = y.sum();
         loss.backward();
 
-        double[] autoGrad = x.getGradient().getData();
+        float[] autoGrad = x.getGradient().getData();
         double eps = 1e-6;
         double[] xData = { 0.5, 1.0, 2.0 };
         for (int i = 0; i < xData.length; i++) {
@@ -425,7 +426,7 @@ public class ADHigherOrderTest {
 
     @Test
     void testConstantIsLeafVariable() {
-        IDiffVector c = AD.constant(IDoubleVector.of(new double[] { 1, 2, 3 }));
+        IDiffVector c = AD.constant(IFloatVector.of(new float[] { 1f, 2f, 3f }));
         assertTrue(c.isLeaf());
         // Constants are regular leaf variables; they can receive gradients
         // when used directly. Their role in tape-of-tape is to carry forward
@@ -433,7 +434,7 @@ public class ADHigherOrderTest {
         // spurious gradient paths to original variables.
         IDiffVector y = c.mul(2).sum();
         y.backward();
-        assertArrayEquals(new double[] { 2, 2, 2 }, c.getGradient().getData(), TOL);
+        assertArrayEquals(new float[] { 2f, 2f, 2f }, c.getGradient().getData(), TOL);
     }
 
     @Test
@@ -446,6 +447,6 @@ public class ADHigherOrderTest {
         // gradX should be a valid IDiffVector that we can further operate on
         assertNotNull(gradX);
         assertTrue(gradX instanceof IDiffVector);
-        assertArrayEquals(new double[] { 2, 4, 6 }, gradX.getValue().getData(), TOL);
+        assertArrayEquals(new float[] { 2f, 4f, 6f }, gradX.getValue().getData(), TOL);
     }
 }

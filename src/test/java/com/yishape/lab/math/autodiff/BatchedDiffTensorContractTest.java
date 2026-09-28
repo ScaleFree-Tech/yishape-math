@@ -1,7 +1,7 @@
 package com.yishape.lab.math.autodiff;
 
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
-import com.yishape.lab.math.linalg.tensor.IDoubleTensor;
+import com.yishape.lab.math.linalg.tensor.IFloatTensor;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -66,8 +66,8 @@ public class BatchedDiffTensorContractTest {
             assertArrayEquals(new int[]{3, 2}, p.shape());
         }
         // Verify values: first chunk cols 0-1, second cols 2-3
-        assertArrayEquals(new double[]{1, 2, 5, 6, 9, 10}, parts[0].toDoubleArray());
-        assertArrayEquals(new double[]{3, 4, 7, 8, 11, 12}, parts[1].toDoubleArray());
+        assertArrayEquals(new float[]{1, 2, 5, 6, 9, 10}, parts[0].toFloatArray());
+        assertArrayEquals(new float[]{3, 4, 7, 8, 11, 12}, parts[1].toFloatArray());
     }
 
     @Test
@@ -107,16 +107,16 @@ public class BatchedDiffTensorContractTest {
             assertArrayEquals(new int[]{3}, s.shape());
         }
         // Slice i holds column i across the 3 samples
-        assertArrayEquals(new double[]{1, 5, 9}, slices[0].toDoubleArray());
-        assertArrayEquals(new double[]{4, 8, 12}, slices[3].toDoubleArray());
+        assertArrayEquals(new float[]{1, 5, 9}, slices[0].toFloatArray());
+        assertArrayEquals(new float[]{4, 8, 12}, slices[3].toFloatArray());
     }
 
     @Test
     void unstackPreservesBatchWrapping() {
         BatchedDiffTensor bdt = batched3x4();
-        List<IDoubleTensor> slices = bdt.unstack(0);
+        List<IFloatTensor> slices = bdt.unstack(0);
         assertEquals(4, slices.size());
-        for (IDoubleTensor s : slices) {
+        for (IFloatTensor s : slices) {
             assertInstanceOf(BatchedDiffTensor.class, s);
             assertEquals(1, ((BatchedDiffTensor) s).nestingDepth());
             assertArrayEquals(new int[]{3}, s.shape());

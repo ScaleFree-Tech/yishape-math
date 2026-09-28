@@ -4,10 +4,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
-import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.autodiff.IDiffVector;
 
-import jdk.incubator.vector.DoubleVector;
+import jdk.incubator.vector.FloatVector;
 import jdk.incubator.vector.VectorOperators;
 import jdk.incubator.vector.VectorSpecies;
 
@@ -116,7 +116,7 @@ public class FusedOps {
     public FusedOps minimum(IDiffVector other) { ops.add(new FusedOp(OpType.MIN_V, 0, (RereDiffVector) other)); return this; }
 
     // ---- SIMD species ----
-    private static final VectorSpecies<Double> SPECIES = DoubleVector.SPECIES_PREFERRED;
+    private static final VectorSpecies<Float> SPECIES = FloatVector.SPECIES_PREFERRED;
 
     // ---- compute ----
 
@@ -126,36 +126,36 @@ public class FusedOps {
         }
 
         int n = x.getValue().size();
-        double[] xData = x.getValue().getData();
+        float[] xData = x.getValue().getData();
 
         // --- Fast path: single SIMD-friendly op → vectorized directly ---
         if (ops.size() == 1 && !ops.get(0).isBinary() && isSimdFriendlyUnary(ops.get(0).type)) {
             FusedOp singleOp = ops.get(0);
-            double[] result = new double[n];
-            double[] saved0 = AutodiffBufferPool.acquire(n);
+            float[] result = new float[n];
+            float[] saved0 = FloatAutodiffBufferPool.acquire(n);
             System.arraycopy(xData, 0, saved0, 0, n);
 
             // SIMD forward
             int vl = SPECIES.length();
             int i = 0;
             for (; i + vl <= n; i += vl) {
-                DoubleVector v = DoubleVector.fromArray(SPECIES, xData, i);
+                FloatVector v = FloatVector.fromArray(SPECIES, xData, i);
                 applySimdUnary(singleOp, v).intoArray(result, i);
             }
             for (; i < n; i++) {
-                result[i] = applyForwardUnary(singleOp, xData[i]);
+                result[i] = (float) applyForwardUnary(singleOp, xData[i]);
             }
 
-            IDoubleVector resultVal = IDoubleVector.of(result);
+            IFloatVector resultVal = IFloatVector.of(result);
             RereDiffVector self = this.x;
-            Consumer<IDoubleVector> backwardFn = (gradOut) -> {
-                double[] dx = AutodiffBufferPool.acquire(n);
-                double[] gradData = gradOut.getData();
+            Consumer<IFloatVector> backwardFn = (gradOut) -> {
+                float[] dx = FloatAutodiffBufferPool.acquire(n);
+                float[] gradData = gradOut.getData();
                 for (int bi = 0; bi < n; bi++) {
-                    dx[bi] = applyGradientUnary(singleOp, gradData[bi], saved0[bi], result[bi]);
+                    dx[bi] = (float) applyGradientUnary(singleOp, gradData[bi], saved0[bi], result[bi]);
                 }
                 self.accGradFromPooled(dx, n);
-                AutodiffBufferPool.release(saved0);
+                FloatAutodiffBufferPool.release(saved0);
             };
             List<RereDiffVector> inputs = new ArrayList<>();
             inputs.add(this.x);
@@ -163,21 +163,21 @@ public class FusedOps {
         }
 
         // --- Multi-op path: SIMD vectorized forward, scalar backward ---
-        double[] result = new double[n];
-        double[][] saved = new double[ops.size()][];
-        for (int j = 0; j < ops.size(); j++) saved[j] = AutodiffBufferPool.acquire(n);
+        float[] result = new float[n];
+        float[][] saved = new float[ops.size()][];
+        for (int j = 0; j < ops.size(); j++) saved[j] = FloatAutodiffBufferPool.acquire(n);
 
         int binaryCount = 0;
         for (FusedOp op : ops) { if (op.isBinary()) binaryCount++; }
-        double[][] otherGrads = binaryCount > 0 ? new double[ops.size()][] : null;
+        float[][] otherGrads = binaryCount > 0 ? new float[ops.size()][] : null;
         if (binaryCount > 0) {
             for (int j = 0; j < ops.size(); j++) {
-                if (ops.get(j).isBinary()) otherGrads[j] = new double[n];
+                if (ops.get(j).isBinary()) otherGrads[j] = new float[n];
             }
         }
 
         // Prepare binary operand data arrays
-        double[][] otherData = new double[ops.size()][];
+        float[][] otherData = new float[ops.size()][];
         for (int j = 0; j < ops.size(); j++) {
             if (ops.get(j).isBinary()) {
                 otherData[j] = ((RereDiffVector) ops.get(j).other).getValue().getData();
@@ -201,12 +201,12 @@ public class FusedOps {
 
         if (allSimdFriendly && n >= vl) {
             for (; i + vl <= n; i += vl) {
-                DoubleVector v = DoubleVector.fromArray(SPECIES, xData, i);
+                FloatVector v = FloatVector.fromArray(SPECIES, xData, i);
                 for (int j = 0; j < ops.size(); j++) {
                     v.intoArray(saved[j], i);
                     FusedOp op = ops.get(j);
                     if (op.isBinary()) {
-                        DoubleVector ov = DoubleVector.fromArray(SPECIES, otherData[j], i);
+                        FloatVector ov = FloatVector.fromArray(SPECIES, otherData[j], i);
                         v = applySimdBinary(op.type, v, ov);
                     } else {
                         v = applySimdUnary(op, v);
@@ -221,27 +221,27 @@ public class FusedOps {
             double v = xData[i];
             for (int j = 0; j < ops.size(); j++) {
                 FusedOp op = ops.get(j);
-                saved[j][i] = v;
+                saved[j][i] = (float) v;
                 if (op.isBinary()) {
                     v = applyForwardBinary(op, v, otherData[j][i]);
                 } else {
                     v = applyForwardUnary(op, v);
                 }
             }
-            result[i] = v;
+            result[i] = (float) v;
         }
 
-        IDoubleVector resultVal = IDoubleVector.of(result);
+        IFloatVector resultVal = IFloatVector.of(result);
         RereDiffVector self = this.x;
 
         // Capture for backward
-        final double[][] fSaved = saved;
-        final double[][] fOtherGrads = otherGrads;
-        final double[] fResult = result;
+        final float[][] fSaved = saved;
+        final float[][] fOtherGrads = otherGrads;
+        final float[] fResult = result;
 
-        Consumer<IDoubleVector> backwardFn = (gradOut) -> {
-            double[] dx = AutodiffBufferPool.acquire(n);
-            double[] gradData = gradOut.getData();
+        Consumer<IFloatVector> backwardFn = (gradOut) -> {
+            float[] dx = FloatAutodiffBufferPool.acquire(n);
+            float[] gradData = gradOut.getData();
             for (int bi = 0; bi < n; bi++) {
                 double g = gradData[bi];
                 for (int j = ops.size() - 1; j >= 0; j--) {
@@ -250,25 +250,25 @@ public class FusedOps {
                     double outputV = (j == ops.size() - 1) ? fResult[bi] : fSaved[j + 1][bi];
                     if (op.isBinary()) {
                         double otherV = otherData[j][bi];
-                        fOtherGrads[j][bi] = applyGradientOther(op, g, inputV, otherV, outputV);
+                        fOtherGrads[j][bi] = (float) applyGradientOther(op, g, inputV, otherV, outputV);
                         g = applyGradientSelf(op, g, inputV, otherV, outputV);
                     } else {
                         g = applyGradientUnary(op, g, inputV, outputV);
                     }
                 }
-                dx[bi] = g;
+                dx[bi] = (float) g;
             }
             self.accGradFromPooled(dx, n);
 
             for (int j = 0; j < ops.size(); j++) {
                 if (ops.get(j).isBinary()) {
-                    double[] og = fOtherGrads[j];
+                    float[] og = fOtherGrads[j];
                     ((RereDiffVector) ops.get(j).other).accGradDirect(og);
                 }
             }
 
             // Release pooled buffers
-            for (int j = 0; j < ops.size(); j++) AutodiffBufferPool.release(fSaved[j]);
+            for (int j = 0; j < ops.size(); j++) FloatAutodiffBufferPool.release(fSaved[j]);
         };
 
         List<RereDiffVector> inputs = new ArrayList<>();
@@ -309,11 +309,11 @@ public class FusedOps {
             case POW     -> Math.pow(x, op.param);
             case CLAMP   -> x < op.param ? op.param : (x > op.param2 ? op.param2 : x);
             case LEAKY_RELU -> x > 0 ? x : op.param * x;
-            case ELU -> x >= 0 ? x : op.param * (Math.exp(x) - 1.0);
-            case SELU -> { double sa = 1.0507009873554804, al = 1.6732632423543772; yield x >= 0 ? sa * x : sa * al * (Math.exp(x) - 1.0); }
-            case SILU -> x / (1.0 + Math.exp(-x));
-            case MISH -> { double sp = Math.log(1.0 + Math.exp(x)); yield x * Math.tanh(sp); }
-            case SOFTPLUS -> { double bx = op.param * x; yield bx > 100 ? x : (1.0 / op.param) * Math.log(1.0 + Math.exp(bx)); }
+            case ELU -> x >= 0 ? x : op.param * ((float) Math.exp(x) - 1.0f);
+            case SELU -> { float sa = 1.0507009f, al = 1.6732632f; yield x >= 0 ? sa * x : sa * al * ((float) Math.exp(x) - 1.0f); }
+            case SILU -> x / (1.0 + (float) Math.exp(-x));
+            case MISH -> { float sp = (float) Math.log(1.0 + (float) Math.exp(x)); yield x * (float) Math.tanh(sp); }
+            case SOFTPLUS -> { double bx = op.param * x; yield bx > 100 ? x : (1.0 / op.param) * (float) Math.log(1.0 + Math.exp(bx)); }
             case HARDTANH -> x < op.param ? op.param : (x > op.param2 ? op.param2 : x);
             case SIN      -> Math.sin(x);
             case COS      -> Math.cos(x);
@@ -345,7 +345,7 @@ public class FusedOps {
 
     // ---- SIMD forward kernels ----
 
-    static DoubleVector applySimdUnary(FusedOp op, DoubleVector a) {
+    static FloatVector applySimdUnary(FusedOp op, FloatVector a) {
         return switch (op.type) {
             case EXP -> a.lanewise(VectorOperators.EXP);
             case LOG -> a.lanewise(VectorOperators.LOG);
@@ -357,27 +357,27 @@ public class FusedOps {
             case TANH -> a.lanewise(VectorOperators.TANH);
             case ABS -> a.abs();
             case NEG -> a.neg();
-            case RECIPROCAL -> DoubleVector.broadcast(SPECIES, 1.0).div(a);
-            case POW -> a.lanewise(VectorOperators.POW, op.param);
-            case ADD_C -> a.add(op.param);
-            case SUB_C -> a.sub(op.param);
-            case MUL_C -> a.mul(op.param);
-            case DIV_C -> a.div(op.param);
-            case RSUB_C -> DoubleVector.broadcast(SPECIES, op.param).sub(a);
-            case RDIV_C -> DoubleVector.broadcast(SPECIES, op.param).div(a);
-            case RELU -> a.max(0.0);
-            case SIGMOID -> a.mul(0.5).lanewise(VectorOperators.TANH).mul(0.5).add(0.5);
+            case RECIPROCAL -> FloatVector.broadcast(SPECIES, 1.0f).div(a);
+            case POW -> a.lanewise(VectorOperators.POW, (float) op.param);
+            case ADD_C -> a.add((float) op.param);
+            case SUB_C -> a.sub((float) op.param);
+            case MUL_C -> a.mul((float) op.param);
+            case DIV_C -> a.div((float) op.param);
+            case RSUB_C -> FloatVector.broadcast(SPECIES, (float) op.param).sub(a);
+            case RDIV_C -> FloatVector.broadcast(SPECIES, (float) op.param).div(a);
+            case RELU -> a.max(0.0f);
+            case SIGMOID -> a.mul(0.5f).lanewise(VectorOperators.TANH).mul(0.5f).add(0.5f);
             case GELU -> {
-                DoubleVector xCubed = a.mul(a).mul(a);
-                DoubleVector inner = a.add(xCubed.mul(0.044715)).mul(0.7978845608028654);
-                DoubleVector tanhV = inner.lanewise(VectorOperators.TANH);
-                yield a.mul(0.5).mul(tanhV.add(1.0));
+                FloatVector xCubed = a.mul(a).mul(a);
+                FloatVector inner = a.add(xCubed.mul(0.044715f)).mul(0.79788456f);
+                FloatVector tanhV = inner.lanewise(VectorOperators.TANH);
+                yield a.mul(0.5f).mul(tanhV.add(1.0f));
             }
             default -> a; // fallback: pass through (should not reach here if allSimdFriendly)
         };
     }
 
-    static DoubleVector applySimdBinary(OpType type, DoubleVector a, DoubleVector b) {
+    static FloatVector applySimdBinary(OpType type, FloatVector a, FloatVector b) {
         return switch (type) {
             case ADD_V -> a.add(b);
             case SUB_V -> a.sub(b);
@@ -405,10 +405,10 @@ public class FusedOps {
             case POW     -> grad * op.param * Math.pow(inputV, op.param - 1.0);
             case LEAKY_RELU -> grad * (inputV > 0 ? 1.0 : op.param);
             case ELU -> grad * (inputV >= 0 ? 1.0 : op.param * Math.exp(inputV));
-            case SELU -> { double sa = 1.0507009873554804, al = 1.6732632423543772; yield grad * (inputV >= 0 ? sa : sa * al * Math.exp(inputV)); }
-            case SILU -> { double s = 1.0 / (1.0 + Math.exp(-inputV)); yield grad * (s + inputV * s * (1.0 - s)); }
-            case MISH -> { double sp = Math.log(1.0 + Math.exp(inputV)); double th = Math.tanh(sp); double sig = 1.0 / (1.0 + Math.exp(-inputV)); yield grad * (th + inputV * (1.0 - th*th) * sig); }
-            case SOFTPLUS -> { double bx = op.param * inputV; double sig = bx > 100 ? 1.0 : 1.0 / (1.0 + Math.exp(-bx)); yield grad * sig; }
+            case SELU -> { float sa = 1.0507009f, al = 1.6732632f; yield grad * (inputV >= 0 ? sa : sa * al * (float) Math.exp(inputV)); }
+            case SILU -> { float s = (float) (1.0 / (1.0 + Math.exp(-inputV))); yield grad * (s + inputV * s * (1.0f - s)); }
+            case MISH -> { float sp = (float) Math.log(1.0 + Math.exp(inputV)); float th = (float) Math.tanh(sp); float sig = (float) (1.0 / (1.0 + Math.exp(-inputV))); yield grad * (th + inputV * (1.0f - th*th) * sig); }
+            case SOFTPLUS -> { double bx = op.param * inputV; float sig = bx > 100 ? 1.0f : (float) (1.0 / (1.0 + Math.exp(-bx))); yield grad * sig; }
             case HARDTANH -> grad * (inputV > op.param && inputV < op.param2 ? 1.0 : 0.0);
             case CLAMP   -> grad * (inputV >= op.param && inputV <= op.param2 ? 1.0 : 0.0);
             case SIN      -> grad * Math.cos(inputV);

@@ -1,5 +1,6 @@
 package com.yishape.lab.math.ml.dml.ldml;
 
+import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.IMatrix;
 import com.yishape.lab.math.linalg.IVector;
 import com.yishape.lab.math.linalg.Linalg;
@@ -20,6 +21,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import com.yishape.lab.math.ml.dml.ISupervisedDml;
 import com.yishape.lab.math.autodiff.IDiffVector;
 import com.yishape.lab.math.autodiff.IDiffMatrix;
+import com.yishape.lab.math.autodiff.IDiffTensor;
 
 /**
  * 成对 logistic 度量学习（与文献 LDML 类比）：配对标签 {@code s=1} 表同类、{@code s=0} 表异类，
@@ -286,37 +288,38 @@ public final class LdmlPairwiseDml implements ISupervisedDml {
         }
 
         private IDiffVector buildLoss(IDiffVector w) {
-            IDiffMatrix L = w.reshape(r, d);
-            IDiffMatrix U = AD.matrix(uData);
-            IDiffMatrix Lu = U.matmul(L.transpose());
-            IDiffVector dist = Lu.square().matmul(AD.ones(r));
-            IDiffVector z = dist.rsub(bias);
+            IDiffTensor L = w.asTensor(r, d);
+            IDiffTensor U = AD.tensor(flatten(uData, uData.length, d), uData.length, d);
+            IDiffTensor Lu = U.mmul(L.transpose());
+            IDiffTensor dist = Lu.square().mmul(AD.onesTensor(r));
+            IDiffVector distVec = dist.flattenValue();
+            IDiffVector z = distVec.rsub((float) bias);
             IDiffVector sigZ = z.sigmoid();
             IDiffVector labels = AD.vector(labelData);
             IDiffVector logSig = sigZ.log();
-            IDiffVector logOneMinusSig = sigZ.rsub(1.0).log();
+            IDiffVector logOneMinusSig = sigZ.rsub(1.0f).log();
             IDiffVector term1 = logSig.mul(labels);
-            IDiffVector term2 = logOneMinusSig.mul(labels.rsub(1.0));
-            return term1.add(term2).sum().mul(-1.0 / P);
+            IDiffVector term2 = logOneMinusSig.mul(labels.rsub(1.0f));
+            return term1.add(term2).sum().mul((float)(-1.0 / P));
         }
 
         @Override
         public double computeObjective(IVector xv) {
-            IDiffVector var = new RereDiffVector((com.yishape.lab.math.linalg.IDoubleVector) xv);
+            IDiffVector var = new RereDiffVector((IFloatVector) xv);
             return buildLoss(var).getValue().get(0);
         }
 
         @Override
         public IVector computeGradient(IVector xv) {
-            IDiffVector var = new RereDiffVector((com.yishape.lab.math.linalg.IDoubleVector) xv);
+            IDiffVector var = new RereDiffVector((IFloatVector) xv);
             IDiffVector loss = buildLoss(var);
             loss.backward();
-            com.yishape.lab.math.linalg.IDoubleVector g = var.getGradient();
+            IFloatVector g = var.getGradient();
             if (gradClip > 0) {
-                double[] gd = g.getData();
+                float[] gd = g.getData();
                 for (int i = 0; i < gd.length; i++) {
-                    if (gd[i] > gradClip) gd[i] = gradClip;
-                    else if (gd[i] < -gradClip) gd[i] = -gradClip;
+                    if (gd[i] > gradClip) gd[i] = (float) gradClip;
+                    else if (gd[i] < -gradClip) gd[i] = (float) -gradClip;
                 }
             }
             return g;

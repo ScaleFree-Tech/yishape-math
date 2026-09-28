@@ -12,6 +12,8 @@ public enum IdxType {
     PQ,
     LSH,
     PQ_HNSW,
+    /** 倒排文件索引（IVF），适合百万级以上大规模数据。 */
+    IVF,
     /** 根据数据规模自动选择最优类型。 */
     AUTO
 }

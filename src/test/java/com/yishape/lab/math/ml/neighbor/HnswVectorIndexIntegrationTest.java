@@ -21,9 +21,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.yishape.lab.math.vecidx.IDisMetric;
-import com.yishape.lab.math.vecidx.IFloatVecIdx;
-import com.yishape.lab.math.vecidx.IDoubleVecIdx;
-import com.yishape.lab.math.vecidx.IMutableVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
+import com.yishape.lab.math.vecidx.IMutableDoubleVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
 import com.yishape.lab.math.vecidx.IdxType;
 
 /**
@@ -49,9 +49,9 @@ class HnswVectorIndexIntegrationTest {
                 {1.0f, 1.0f, 1.0f}
         };
         String[] ids = {"a", "b", "c", "d"};
-        VecSearchOption opts = new VecSearchOption(IdxType.HNSW, 16, 200, 200, 0);
+        VecSearchOption opts = new VecSearchOption(IdxType.HNSW, 16, 200, 200, 0, 0, 0, 0, 256, false);
 
-        IFloatVecIdx idx = VI.buildFloat(data, ids, EuclideanMetric.FLOAT, opts);
+        IMutableFloatVecIdx idx = VI.build(data, ids, EuclideanMetric.FLOAT, opts);
         assertTrue(idx instanceof RustHnswFloatVecIdx,
                 "当 HPC 可用且 approximate=true 时应返回 HnswFloatVectorIndex");
         assertEquals(3, idx.dimensions());
@@ -72,7 +72,7 @@ class HnswVectorIndexIntegrationTest {
         assertEquals(0.0f, vec.get(1), 1e-4f);
 
         // mutable ops via cast
-        IMutableVecIdx<Float> mut = (IMutableVecIdx<Float>) idx;
+        IMutableFloatVecIdx mut = (IMutableFloatVecIdx) idx;
         mut.add("e", IVector.of(new float[]{0.5f, 0.5f, 0.5f}));
         assertEquals(5, idx.size());
         assertTrue(mut.contains("e"));
@@ -93,9 +93,9 @@ class HnswVectorIndexIntegrationTest {
                 {1.0, 1.0, 1.0}
         };
         String[] ids = {"d0", "d1", "d2", "d3"};
-        VecSearchOption opts = new VecSearchOption(IdxType.HNSW, 16, 200, 200, 0);
+        VecSearchOption opts = new VecSearchOption(IdxType.HNSW, 16, 200, 200, 0, 0, 0, 0, 256, false);
 
-        IDoubleVecIdx idx = new RustHnswDoubleVecIdx(data, ids, EuclideanMetric.DOUBLE, opts);
+        IMutableDoubleVecIdx idx = new RustHnswDoubleVecIdx(data, ids, EuclideanMetric.DOUBLE, opts);
         assertEquals(3, idx.dimensions());
         assertEquals(4, idx.size());
 
@@ -117,10 +117,10 @@ class HnswVectorIndexIntegrationTest {
                 {0.0, 0.0}
         };
         String[] subsetIds = {"0", "2"}; // row 0 and row 2
-        VecSearchOption opts = new VecSearchOption(IdxType.HNSW, 16, 200, 200, 0);
+        VecSearchOption opts = new VecSearchOption(IdxType.HNSW, 16, 200, 200, 0, 0, 0, 0, 256, false);
 
         double[][] subsetData = {full[0].clone(), full[2].clone()};
-        IDoubleVecIdx idx = new RustHnswDoubleVecIdx(subsetData, subsetIds, EuclideanMetric.DOUBLE, opts);
+        IMutableDoubleVecIdx idx = new RustHnswDoubleVecIdx(subsetData, subsetIds, EuclideanMetric.DOUBLE, opts);
         assertEquals(2, idx.size());
 
         double[] query = {1.0, 0.0};
@@ -134,7 +134,7 @@ class HnswVectorIndexIntegrationTest {
     @Test
     void mutableIndexDefaultsToBruteForce() {
         VecSearchOption opts = VecSearchOption.DEFAULT;
-        IMutableVecIdx<Double> idx = VI.newMutableDouble(3, EuclideanMetric.DOUBLE, opts);
+        IMutableDoubleVecIdx idx = VI.newMutableDouble(3, EuclideanMetric.DOUBLE, opts);
         assertTrue(idx instanceof BruteForceDoubleVecIdx);
         idx.add("x", IVector.of(new double[]{1.0, 2.0, 3.0}));
         assertEquals(1, idx.size());
@@ -174,7 +174,7 @@ class HnswVectorIndexIntegrationTest {
             }
         };
 
-        IFloatVecIdx idx = VI.buildFloat(data, ids, manhattan, opts);
+        IMutableFloatVecIdx idx = VI.build(data, ids, manhattan, opts);
         assertTrue(idx instanceof BruteForceFloatVecIdx,
                 "不支持的度量应回落到 BruteForceVectorIndex");
         assertEquals(2, idx.size());

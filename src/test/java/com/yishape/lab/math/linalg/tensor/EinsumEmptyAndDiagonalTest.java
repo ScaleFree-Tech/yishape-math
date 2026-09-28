@@ -42,10 +42,10 @@ public class EinsumEmptyAndDiagonalTest {
         IDiffTensor a = AD.tensor(new double[]{1, 2, 3, 4, 5, 6}, 2, 3);
         IDiffTensor s = a.einsum("ij->");
         assertEquals(1, s.totalSize());
-        assertEquals(21.0, s.toDoubleArray()[0], 1e-12);
+        assertEquals(21.0, s.toFloatArray()[0], 1e-5);
         // gradient of sum w.r.t. every element is 1
         s.backward();
-        assertArrayEquals(new double[]{1, 1, 1, 1, 1, 1}, a.grad().toDoubleArray(), 1e-12);
+        assertArrayEquals(new float[]{1, 1, 1, 1, 1, 1}, a.grad().toFloatArray(), 1e-5f);
     }
 
     // ==================== empty output: 2-input full reduction ====================
@@ -67,13 +67,13 @@ public class EinsumEmptyAndDiagonalTest {
         IDiffTensor b = AD.tensor(new double[]{1, 1, 1, 1}, 2, 2);
         IDiffTensor s = a.einsum("ij,jk->", b);
         // A@B with B all-ones: C[i,j] = Σ_k A[i,k]·1 = row sum of A = [3,3;7,7]; total = 20
-        assertEquals(20.0, s.toDoubleArray()[0], 1e-12);
+        assertEquals(20.0, s.toFloatArray()[0], 1e-5);
         s.backward();
         // d(total)/dA[i,k] = Σ_j B[k,j] = row sum of B = 2 for each (i,k).
-        assertArrayEquals(new double[]{2, 2, 2, 2}, a.grad().toDoubleArray(), 1e-12);
+        assertArrayEquals(new float[]{2, 2, 2, 2}, a.grad().toFloatArray(), 1e-5f);
         // d(total)/dB[j,k] = Σ_i A[i,j] = column sum of A per j: j=0→4, j=1→6.
         // B is [j,k] row-major so dB = [[4,4],[6,6]] = [4,4,6,6].
-        assertArrayEquals(new double[]{4, 4, 6, 6}, b.grad().toDoubleArray(), 1e-12);
+        assertArrayEquals(new float[]{4, 4, 6, 6}, b.grad().toFloatArray(), 1e-5f);
     }
 
     // ==================== diagonal: "ii->i" ====================
@@ -99,10 +99,10 @@ public class EinsumEmptyAndDiagonalTest {
         IDiffTensor a = AD.tensor(new double[]{1, 2, 3, 4, 5, 6, 7, 8, 9}, 3, 3);
         IDiffTensor d = a.einsum("ii->i");
         assertArrayEquals(new int[]{3}, d.shape());
-        assertArrayEquals(new double[]{1, 5, 9}, d.toDoubleArray(), 1e-12);
+        assertArrayEquals(new float[]{1, 5, 9}, d.toFloatArray(), 1e-5f);
         // d.sum().backward() → gradient 1 on each diagonal position, 0 elsewhere
         d.sum().backward();
-        assertArrayEquals(new double[]{1, 0, 0, 0, 1, 0, 0, 0, 1}, a.grad().toDoubleArray(), 1e-12);
+        assertArrayEquals(new float[]{1, 0, 0, 0, 1, 0, 0, 0, 1}, a.grad().toFloatArray(), 1e-5f);
     }
 
     @Test
@@ -113,7 +113,7 @@ public class EinsumEmptyAndDiagonalTest {
         IDiffTensor d = a.einsum("ii->i");
         IDiffTensor loss = d.square().sum();
         loss.backward();
-        double[] analytic = a.grad().toDoubleArray();
+        float[] analytic = a.grad().toFloatArray();
 
         double eps = 1e-6;
         for (int idx = 0; idx < 9; idx++) {
@@ -131,7 +131,7 @@ public class EinsumEmptyAndDiagonalTest {
 
     private static double diagSqSum(double[] data) {
         IDiffTensor a = AD.tensor(data, 3, 3);
-        return a.einsum("ii->i").square().sum().toDoubleArray()[0];
+        return a.einsum("ii->i").square().sum().toFloatArray()[0];
     }
 
     // ==================== trace: "ii->" ====================
@@ -156,9 +156,9 @@ public class EinsumEmptyAndDiagonalTest {
     void testDiffTraceGradient() {
         IDiffTensor a = AD.tensor(new double[]{1, 2, 3, 4, 5, 6, 7, 8, 9}, 3, 3);
         IDiffTensor t = a.einsum("ii->");
-        assertEquals(15.0, t.toDoubleArray()[0], 1e-12);
+        assertEquals(15.0, t.toFloatArray()[0], 1e-5);
         t.backward();
-        assertArrayEquals(new double[]{1, 0, 0, 0, 1, 0, 0, 0, 1}, a.grad().toDoubleArray(), 1e-12);
+        assertArrayEquals(new float[]{1, 0, 0, 0, 1, 0, 0, 0, 1}, a.grad().toFloatArray(), 1e-5f);
     }
 
     // ==================== error cases ====================

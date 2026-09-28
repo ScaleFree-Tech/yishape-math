@@ -33,7 +33,7 @@ public final class LossFunctions {
     // --- Classification losses (in autodiff.loss package) ---
 
     /** Smooth L1 Loss with given beta threshold */
-    public static IDiffTensor smoothL1(IDiffTensor pred, IDiffTensor target, double beta) {
+    public static IDiffTensor smoothL1(IDiffTensor pred, IDiffTensor target, float beta) {
         return pred.smoothL1Loss(target, beta);
     }
 
@@ -48,12 +48,12 @@ public final class LossFunctions {
     }
 
     /** Focal Loss for class-imbalanced classification */
-    public static IDiffTensor focal(IDiffTensor pred, IDiffTensor target, double alpha, double gamma) {
+    public static IDiffTensor focal(IDiffTensor pred, IDiffTensor target, float alpha, float gamma) {
         return pred.focalLoss(target, alpha, gamma);
     }
 
     /** Dice Loss for segmentation tasks */
-    public static IDiffTensor dice(IDiffTensor pred, IDiffTensor target, double smooth) {
+    public static IDiffTensor dice(IDiffTensor pred, IDiffTensor target, float smooth) {
         return pred.diceLoss(target, smooth);
     }
 
@@ -66,6 +66,7 @@ public final class LossFunctions {
 
     /**
      * CTC Loss for sequence labeling (speech recognition, OCR, etc.).
+     * Blank index defaults to 0.
      *
      * @param pred         log-probabilities [T, C]
      * @param targets      padded label sequences [B, L]
@@ -75,5 +76,19 @@ public final class LossFunctions {
     public static IDiffTensor ctc(IDiffTensor pred, IDiffTensor targets,
                                   IDiffTensor inputLengths, IDiffTensor targetLengths) {
         return pred.ctcLoss(targets, inputLengths, targetLengths);
+    }
+
+    /**
+     * CTC Loss for sequence labeling with explicit blank index.
+     *
+     * @param pred         log-probabilities [T, C]
+     * @param targets      padded label sequences [B, L]
+     * @param inputLengths actual sequence lengths [B]
+     * @param targetLengths label lengths [B]
+     * @param blank        index of the blank class (0-based)
+     */
+    public static IDiffTensor ctc(IDiffTensor pred, IDiffTensor targets,
+                                  IDiffTensor inputLengths, IDiffTensor targetLengths, int blank) {
+        return pred.ctcLoss(targets, inputLengths, targetLengths, blank);
     }
 }

@@ -21,8 +21,8 @@ public class SumKeepdimDefenseTest {
     // ——— Rank 2: shape [2, 3], data = [0, 1, 2, 3, 4, 5] ———
     // position (i,j) = i*3 + j = the data value itself
 
-    private RereDoubleTensor rank2Tensor() {
-        return new RereDoubleTensor(new double[]{0, 1, 2, 3, 4, 5}, 2, 3);
+    private RereFloatTensor rank2Tensor() {
+        return new RereFloatTensor(new float[]{0, 1, 2, 3, 4, 5}, 2, 3);
     }
 
     @Test
@@ -32,7 +32,7 @@ public class SumKeepdimDefenseTest {
         IDiffTensor t = IDiffTensor.fromTensor(rank2Tensor(), false);
         IDiffTensor s = t.sum(0, false);
         assertArrayEquals(new int[]{3}, s.shape());
-        assertArrayEquals(new double[]{3, 5, 7}, s.toDoubleArray(), 1e-10);
+        assertArrayEquals(new float[]{3, 5, 7}, s.toFloatArray(), 1e-5f);
     }
 
     @Test
@@ -43,7 +43,7 @@ public class SumKeepdimDefenseTest {
         IDiffTensor t = IDiffTensor.fromTensor(rank2Tensor(), false);
         IDiffTensor s = t.sum(1, false);
         assertArrayEquals(new int[]{2}, s.shape());
-        assertArrayEquals(new double[]{3, 12}, s.toDoubleArray(), 1e-10);
+        assertArrayEquals(new float[]{3, 12}, s.toFloatArray(), 1e-5f);
     }
 
     @Test
@@ -51,7 +51,7 @@ public class SumKeepdimDefenseTest {
         IDiffTensor t = IDiffTensor.fromTensor(rank2Tensor(), false);
         IDiffTensor s = t.sum(0, true);
         assertArrayEquals(new int[]{1, 3}, s.shape());
-        assertArrayEquals(new double[]{3, 5, 7}, s.toDoubleArray(), 1e-10);
+        assertArrayEquals(new float[]{3, 5, 7}, s.toFloatArray(), 1e-5f);
     }
 
     @Test
@@ -59,7 +59,7 @@ public class SumKeepdimDefenseTest {
         IDiffTensor t = IDiffTensor.fromTensor(rank2Tensor(), false);
         IDiffTensor s = t.sum(1, true);
         assertArrayEquals(new int[]{2, 1}, s.shape());
-        assertArrayEquals(new double[]{3, 12}, s.toDoubleArray(), 1e-10);
+        assertArrayEquals(new float[]{3, 12}, s.toFloatArray(), 1e-5f);
     }
 
     @Test
@@ -69,7 +69,7 @@ public class SumKeepdimDefenseTest {
         IDiffTensor m = t.mean(1, false);
         assertArrayEquals(new int[]{2}, m.shape());
         // row 0: 3/3=1, row 1: 12/3=4
-        assertArrayEquals(new double[]{1, 4}, m.toDoubleArray(), 1e-10);
+        assertArrayEquals(new float[]{1, 4}, m.toFloatArray(), 1e-5f);
     }
 
     @Test
@@ -86,19 +86,19 @@ public class SumKeepdimDefenseTest {
         // col 0: [0, 3], mean=1.5, Bessel var=((0-1.5)²+(3-1.5)²)/(2-1)=4.5
         // col 1: [1, 4], mean=2.5, var=((1-2.5)²+(4-2.5)²)/1=4.5
         // col 2: [2, 5], mean=3.5, var=((2-3.5)²+(5-3.5)²)/1=4.5
-        double[] vd = v.toDoubleArray();
-        assertEquals(4.5, vd[0], 1e-10);
-        assertEquals(4.5, vd[1], 1e-10);
-        assertEquals(4.5, vd[2], 1e-10);
+        float[] vd = v.toFloatArray();
+        assertEquals(4.5, vd[0], 1e-5);
+        assertEquals(4.5, vd[1], 1e-5);
+        assertEquals(4.5, vd[2], 1e-5);
     }
 
     // ——— Rank 3: shape [2, 2, 3], data = [0..11] ———
     // position (i,j,k) = i*6 + j*3 + k
 
-    private RereDoubleTensor rank3Tensor() {
-        double[] data = new double[12];
+    private RereFloatTensor rank3Tensor() {
+        float[] data = new float[12];
         for (int i = 0; i < 12; i++) data[i] = i;
-        return new RereDoubleTensor(data, 2, 2, 3);
+        return new RereFloatTensor(data, 2, 2, 3);
     }
 
     @Test
@@ -107,11 +107,11 @@ public class SumKeepdimDefenseTest {
         IDiffTensor s = t.sum(0, false);
         assertArrayEquals(new int[]{2, 3}, s.shape());
         // result(j,k) = data[0,j,k] + data[1,j,k] = j*3+k + (6 + j*3+k) = 2j*3 + 2k + 6
-        double[] out = s.toDoubleArray();
+        float[] out = s.toFloatArray();
         for (int j = 0; j < 2; j++) {
             for (int k = 0; k < 3; k++) {
-                double expected = 2 * j * 3 + 2 * k + 6;
-                assertEquals(expected, out[j * 3 + k], 1e-10,
+                float expected = 2 * j * 3 + 2 * k + 6;
+                assertEquals(expected, out[j * 3 + k], 1e-5,
                     "at (" + j + "," + k + ")");
             }
         }
@@ -125,11 +125,11 @@ public class SumKeepdimDefenseTest {
         // result(i,k) = data[i,0,k] + data[i,1,k]
         // = (i*6 + 0*3 + k) + (i*6 + 1*3 + k) = 2*i*6 + 3 + 2*k
         // i=0: 0+3+2k=3+2k; i=1: 12+3+2k=15+2k
-        double[] out = s.toDoubleArray();
+        float[] out = s.toFloatArray();
         for (int i = 0; i < 2; i++) {
             for (int k = 0; k < 3; k++) {
-                double expected = 2 * i * 6 + 3 + 2 * k;
-                assertEquals(expected, out[i * 3 + k], 1e-10,
+                float expected = 2 * i * 6 + 3 + 2 * k;
+                assertEquals(expected, out[i * 3 + k], 1e-5,
                     "at (" + i + "," + k + ")");
             }
         }
@@ -143,11 +143,11 @@ public class SumKeepdimDefenseTest {
         assertArrayEquals(new int[]{2, 2}, s.shape());
         // result(i,j) = data[i,j,0]+data[i,j,1]+data[i,j,2]
         // = (i*6+j*3+0)+(i*6+j*3+1)+(i*6+j*3+2) = 3*i*6 + 3*j*3 + 3
-        double[] out = s.toDoubleArray();
+        float[] out = s.toFloatArray();
         for (int i = 0; i < 2; i++) {
             for (int j = 0; j < 2; j++) {
-                double expected = 3 * i * 6 + 3 * j * 3 + 3;
-                assertEquals(expected, out[i * 2 + j], 1e-10,
+                float expected = 3 * i * 6 + 3 * j * 3 + 3;
+                assertEquals(expected, out[i * 2 + j], 1e-5,
                     "at (" + i + "," + j + ")");
             }
         }
@@ -158,11 +158,11 @@ public class SumKeepdimDefenseTest {
         IDiffTensor t = IDiffTensor.fromTensor(rank3Tensor(), false);
         IDiffTensor s = t.sum(2, true);
         assertArrayEquals(new int[]{2, 2, 1}, s.shape());
-        double[] out = s.toDoubleArray();
+        float[] out = s.toFloatArray();
         for (int i = 0; i < 2; i++) {
             for (int j = 0; j < 2; j++) {
-                double expected = 3 * i * 6 + 3 * j * 3 + 3;
-                assertEquals(expected, out[(i * 2 + j) * 1], 1e-10,
+                float expected = 3 * i * 6 + 3 * j * 3 + 3;
+                assertEquals(expected, out[(i * 2 + j) * 1], 1e-5,
                     "at (" + i + "," + j + ",0)");
             }
         }
@@ -171,10 +171,10 @@ public class SumKeepdimDefenseTest {
     // ——— Rank 4: shape [2, 2, 2, 3], data = [0..23] ———
     // position (i,j,k,l) = i*12 + j*6 + k*3 + l
 
-    private RereDoubleTensor rank4Tensor() {
-        double[] data = new double[24];
+    private RereFloatTensor rank4Tensor() {
+        float[] data = new float[24];
         for (int i = 0; i < 24; i++) data[i] = i;
-        return new RereDoubleTensor(data, 2, 2, 2, 3);
+        return new RereFloatTensor(data, 2, 2, 2, 3);
     }
 
     @Test
@@ -184,12 +184,12 @@ public class SumKeepdimDefenseTest {
         IDiffTensor s = t.sum(3, false);
         assertArrayEquals(new int[]{2, 2, 2}, s.shape());
         // result(i,j,k) = sum_l (i*12+j*6+k*3+l) = 3*(i*12+j*6+k*3) + (0+1+2) = 36i+18j+9k+3
-        double[] out = s.toDoubleArray();
+        float[] out = s.toFloatArray();
         for (int i = 0; i < 2; i++) {
             for (int j = 0; j < 2; j++) {
                 for (int k = 0; k < 2; k++) {
-                    double expected = 36 * i + 18 * j + 9 * k + 3;
-                    assertEquals(expected, out[i * 4 + j * 2 + k], 1e-10,
+                    float expected = 36 * i + 18 * j + 9 * k + 3;
+                    assertEquals(expected, out[i * 4 + j * 2 + k], 1e-5,
                         "at (" + i + "," + j + "," + k + ")");
                 }
             }
@@ -204,12 +204,12 @@ public class SumKeepdimDefenseTest {
         assertArrayEquals(new int[]{2, 2, 3}, s.shape());
         // result(i,j,l) = sum_k (i*12+j*6+k*3+l) for k=0,1
         // = 2*(i*12+j*6+l) + (0+3) = 24i+12j+2l+3
-        double[] out = s.toDoubleArray();
+        float[] out = s.toFloatArray();
         for (int i = 0; i < 2; i++) {
             for (int j = 0; j < 2; j++) {
                 for (int l = 0; l < 3; l++) {
-                    double expected = 24 * i + 12 * j + 2 * l + 3;
-                    assertEquals(expected, out[i * 6 + j * 3 + l], 1e-10,
+                    float expected = 24 * i + 12 * j + 2 * l + 3;
+                    assertEquals(expected, out[i * 6 + j * 3 + l], 1e-5,
                         "at (" + i + "," + j + "," + l + ")");
                 }
             }
@@ -226,7 +226,7 @@ public class SumKeepdimDefenseTest {
         IDiffTensor s3 = s2.sum(1, false); // [2]
         IDiffTensor s4 = s3.sum(0, true);  // [1] — keepdim to avoid empty shape
         // Sum of 0..23 = 23*24/2 = 276
-        assertEquals(276.0, s4.toDoubleArray()[0], 1e-10);
+        assertEquals(276.0, s4.toFloatArray()[0], 1e-5);
     }
 
     @Test
@@ -234,22 +234,22 @@ public class SumKeepdimDefenseTest {
         // Non-uniform shape: [2, 5, 7] — rank 3, each dim different
         int D0 = 2, D1 = 5, D2 = 7;
         int total = D0 * D1 * D2;
-        double[] data = new double[total];
+        float[] data = new float[total];
         for (int i = 0; i < total; i++) data[i] = i + 1; // 1-based to avoid zero-coincidence
-        RereDoubleTensor raw = new RereDoubleTensor(data, D0, D1, D2);
+        RereFloatTensor raw = new RereFloatTensor(data, D0, D1, D2);
         IDiffTensor t = IDiffTensor.fromTensor(raw, false);
 
         // sum over last dim (dim=2, keepdim=false) — REGRESSION CASE
         IDiffTensor s = t.sum(2, false);
         assertArrayEquals(new int[]{D0, D1}, s.shape());
-        double[] out = s.toDoubleArray();
+        float[] out = s.toFloatArray();
         for (int i = 0; i < D0; i++) {
             for (int j = 0; j < D1; j++) {
-                double expected = 0;
+                float expected = 0;
                 for (int k = 0; k < D2; k++) {
                     expected += raw.get(i, j, k);
                 }
-                assertEquals(expected, out[i * D1 + j], 1e-10,
+                assertEquals(expected, out[i * D1 + j], 1e-5,
                     "at (" + i + "," + j + ")");
             }
         }

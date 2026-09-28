@@ -12,6 +12,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -44,6 +46,7 @@ public class CopyOnExecuteTest {
     @BeforeAll
     static void detect() {
         System.setProperty("yishape.gpu.minElements", "0");
+        System.setProperty("yishape.gpu.minAvgNodeElems", "0");
         gpuPresent = GpuOptionalRuntime.isGpuAvailable();
         hpcPresent = HpcOptionalRuntime.isNativeRuntimeAvailable();
         GpuGraphExecutor.resetCooldown();
@@ -91,8 +94,8 @@ public class CopyOnExecuteTest {
         assertNull(((RereDiffVector) x).tensor.gradData(), "pure run must not write x.grad");
         // No detach: backward() on the untouched graph must still work.
         loss.backward();
-        assertArrayEquals(new double[]{3, 4, 5}, ((RereDiffVector) w).tensor.gradData(), 1e-9);
-        assertArrayEquals(new double[]{2, 2, 2}, ((RereDiffVector) x).tensor.gradData(), 1e-9);
+        assertArrayEquals(new float[]{3, 4, 5}, ((RereDiffVector) w).tensor.gradData(), 1e-9f);
+        assertArrayEquals(new float[]{2, 2, 2}, ((RereDiffVector) x).tensor.gradData(), 1e-9f);
     }
 
     /**
@@ -118,13 +121,13 @@ public class CopyOnExecuteTest {
 
         // No detach: backward() on the SAME intact graph works and matches native grads.
         loss.backward();
-        double[] cpuGradW = wT.gradData();
+        float[] cpuGradW = wT.gradData();
         assertNotNull(cpuGradW);
         // Find w's native grad (aligned 1:1 with r.leaves()) and compare to CPU backward.
-        double[] nativeGradW = gradForLeaf(r, wT);
-        assertArrayEquals(nativeGradW, cpuGradW, 1e-4,
+        float[] nativeGradW = gradForLeaf(r, wT);
+        assertArrayEquals(nativeGradW, cpuGradW, 1e-4f,
             "native grads must match CPU backward (intact-graph invariant)");
-        assertArrayEquals(new double[]{3, 4, 5}, cpuGradW, 1e-4);
+        assertArrayEquals(new float[]{3, 4, 5}, cpuGradW, 1e-4f);
     }
 
     /** HPC mirror of {@link #pureDoesNotWriteOrDetachOnSuccess}. */
@@ -141,8 +144,8 @@ public class CopyOnExecuteTest {
         assertEquals(24.0, r.loss(), 1e-4);
         assertNull(wT.gradData(), "tryExecutePure must not accGrad onto leaves");
         loss.backward();
-        double[] nativeGradW = gradForLeaf(r, wT);
-        assertArrayEquals(nativeGradW, wT.gradData(), 1e-4);
+        float[] nativeGradW = gradForLeaf(r, wT);
+        assertArrayEquals(nativeGradW, wT.gradData(), 1e-4f);
     }
 
     // ==================== C2 regression: reuse the same graph for N steps ====================
@@ -166,8 +169,8 @@ public class CopyOnExecuteTest {
         NativeGraphResult r1 = GpuGraphExecutor.tryExecutePure(loss);
         assertNotNull(r1, "step 1 native run should succeed");
         RereDiffTensor.applyNativeGrads(r1.leaves(), r1.grads());
-        double[] gradAfterStep1 = wT.gradData().clone();
-        assertArrayEquals(new double[]{3, 4, 5}, gradAfterStep1, 1e-4);
+        float[] gradAfterStep1 = wT.gradData().clone();
+        assertArrayEquals(new float[]{3, 4, 5}, gradAfterStep1, 1e-4f);
 
         // Simulate optimizer step: zero the leaf grad (leaf value unchanged here).
         wT.setGradData(null);
@@ -177,7 +180,7 @@ public class CopyOnExecuteTest {
         assertNotNull(r2, "step 2 native run must succeed — graph was not detached by step 1");
         assertEquals(r1.loss(), r2.loss(), 1e-9, "same graph + same data → same loss");
         RereDiffTensor.applyNativeGrads(r2.leaves(), r2.grads());
-        assertArrayEquals(gradAfterStep1, wT.gradData(), 1e-9,
+        assertArrayEquals(gradAfterStep1, wT.gradData(), 1e-9f,
             "step 2 grads must equal step 1 (no detach-induced truncation)");
     }
 
@@ -197,13 +200,13 @@ public class CopyOnExecuteTest {
         NativeGraphResult r1 = GpuGraphExecutor.tryExecutePure(lossOf(w, x1));
         assertNotNull(r1);
         RereDiffTensor.applyNativeGrads(r1.leaves(), r1.grads());
-        assertArrayEquals(new double[]{3, 4, 5}, wT.gradData(), 1e-4);
+        assertArrayEquals(new float[]{3, 4, 5}, wT.gradData(), 1e-4f);
 
         NativeGraphResult r2 = GpuGraphExecutor.tryExecutePure(lossOf(w, x2));
         assertNotNull(r2);
         // applyNativeGrads ADDs in place → shared leaf accumulates both graphs' grads.
         RereDiffTensor.applyNativeGrads(r2.leaves(), r2.grads());
-        assertArrayEquals(new double[]{4, 5, 6}, wT.gradData(), 1e-4);
+        assertArrayEquals(new float[]{4, 5, 6}, wT.gradData(), 1e-4f);
     }
 
     // ==================== Validation mode (native-vs-CPU backward guard) ====================
@@ -242,10 +245,25 @@ public class CopyOnExecuteTest {
 
     // ==================== helpers ====================
 
-    private static double[] gradForLeaf(NativeGraphResult r, RereDiffTensor leaf) {
+    private static float[] gradForLeaf(NativeGraphResult r, RereDiffTensor leaf) {
         for (int i = 0; i < r.leaves().size(); i++) {
-            if (r.leaves().get(i) == leaf) return r.grads().get(i);
+            if (r.leaves().get(i) == leaf) {
+                float[] d = r.grads().get(i);
+                float[] f = new float[d.length];
+                for (int j = 0; j < d.length; j++) f[j] = (float) d[j];
+                return f;
+            }
         }
         throw new AssertionError("leaf not found in native result");
+    }
+
+    private static java.util.List<float[]> toFloatGrads(java.util.List<double[]> grads) {
+        var result = new java.util.ArrayList<float[]>(grads.size());
+        for (double[] d : grads) {
+            float[] f = new float[d.length];
+            for (int j = 0; j < d.length; j++) f[j] = (float) d[j];
+            result.add(f);
+        }
+        return result;
     }
 }

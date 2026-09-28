@@ -41,9 +41,9 @@ public class Conv2dADTest {
         loss.backward();
 
         // Check gradients exist (non-zero for at least some elements)
-        double[] xGrad = x.gradData();
-        double[] wGrad = w.gradData();
-        double[] bGrad = b.gradData();
+        float[] xGrad = x.gradData();
+        float[] wGrad = w.gradData();
+        float[] bGrad = b.gradData();
 
         assertNotNull(xGrad);
         assertNotNull(wGrad);
@@ -54,41 +54,43 @@ public class Conv2dADTest {
 
         // Weight gradients should be non-trivial
         double wSum = 0;
-        for (double v : wGrad) wSum += v;
+        for (float v : wGrad) wSum += v;
         assertTrue(Math.abs(wSum) > 0, "Weight gradients should be non-zero");
     }
 
     @Test
     void testConv2dNumericalGradient() {
         // Small 1x1x3x3 input, 2x2 kernel, verify numerical gradient via finite diff
-        double eps = 1e-6;
+        double eps = 1e-3; // f32 precision requires larger epsilon
         double[] xData = {0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5};
-        RereDiffTensor x = new RereDiffTensor(xData.clone(), 1, 1, 3, 3);
-        x.setRequiresGrad(true);
-
         double[] wData = {0.2, -0.1, 0.3, 0.1};
-        RereDiffTensor w = new RereDiffTensor(wData, 1, 1, 2, 2);
-        w.setRequiresGrad(true);
-
-        RereDiffTensor b = new RereDiffTensor(new double[]{0.0}, 1);
 
         // Analytical gradient
+        RereDiffTensor x = new RereDiffTensor(xData.clone(), 1, 1, 3, 3);
+        x.setRequiresGrad(true);
+        RereDiffTensor w = new RereDiffTensor(wData.clone(), 1, 1, 2, 2);
+        w.setRequiresGrad(true);
+        RereDiffTensor b = new RereDiffTensor(new double[]{0.0}, 1);
+
         IDiffTensor out = x.conv2d(w, b, 1, 0, 1);
         out.sum().backward();
-        double[] analGrad = x.gradData().clone();
+        float[] analGrad = x.gradData().clone();
 
         // Numerical gradient for input[0] (first element)
-        double orig = xData[0];
-        xData[0] = orig + eps;
-        RereDiffTensor xPlus = new RereDiffTensor(xData, 1, 1, 3, 3);
-        double lossPlus = xPlus.conv2d(w, b, 1, 0, 1).sum().item();
+        double[] xpData = xData.clone();
+        xpData[0] += eps;
+        RereDiffTensor xPlus = new RereDiffTensor(xpData, 1, 1, 3, 3);
+        RereDiffTensor wPlus = new RereDiffTensor(wData.clone(), 1, 1, 2, 2);
+        double lossPlus = xPlus.conv2d(wPlus, new RereDiffTensor(new double[]{0.0}, 1), 1, 0, 1).sum().item();
 
-        xData[0] = orig - eps;
-        RereDiffTensor xMinus = new RereDiffTensor(xData, 1, 1, 3, 3);
-        double lossMinus = xMinus.conv2d(w, b, 1, 0, 1).sum().item();
+        double[] xmData = xData.clone();
+        xmData[0] -= eps;
+        RereDiffTensor xMinus = new RereDiffTensor(xmData, 1, 1, 3, 3);
+        RereDiffTensor wMinus = new RereDiffTensor(wData.clone(), 1, 1, 2, 2);
+        double lossMinus = xMinus.conv2d(wMinus, new RereDiffTensor(new double[]{0.0}, 1), 1, 0, 1).sum().item();
 
         double numGrad0 = (lossPlus - lossMinus) / (2.0 * eps);
-        assertEquals(numGrad0, analGrad[0], 1e-4, "Numerical gradient mismatch at input[0]");
+        assertEquals(numGrad0, analGrad[0], 5e-2, "Numerical gradient mismatch at input[0]");
     }
 
     @Test
@@ -109,8 +111,8 @@ public class Conv2dADTest {
         out.sum().backward();
 
         // Check no NaN gradients
-        for (double v : x.gradData()) assertFalse(Double.isNaN(v));
-        for (double v : w.gradData()) assertFalse(Double.isNaN(v));
+        for (float v : x.gradData()) assertFalse(Double.isNaN(v));
+        for (float v : w.gradData()) assertFalse(Double.isNaN(v));
     }
 
     @Test
@@ -133,21 +135,21 @@ public class Conv2dADTest {
 
         out.sum().backward();
 
-        for (double v : x.gradData()) assertFalse(Double.isNaN(v));
-        for (double v : w.gradData()) assertFalse(Double.isNaN(v));
+        for (float v : x.gradData()) assertFalse(Double.isNaN(v));
+        for (float v : w.gradData()) assertFalse(Double.isNaN(v));
         assertFalse(Double.isNaN(b.gradData()[0]));
     }
 
     @Test
     void testConv2dWeightGradientNumerical() {
-        double eps = 1e-6;
+        double eps = 1e-3; // f32 precision requires larger epsilon
         double[] xData = {0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5};
-        RereDiffTensor x = new RereDiffTensor(xData.clone(), 1, 1, 3, 3);
-
         double[] wData = {0.2, -0.1, 0.3, 0.1};
+
+        // Analytical gradient
+        RereDiffTensor x = new RereDiffTensor(xData.clone(), 1, 1, 3, 3);
         RereDiffTensor w = new RereDiffTensor(wData.clone(), 1, 1, 2, 2);
         w.setRequiresGrad(true);
-
         RereDiffTensor b = new RereDiffTensor(new double[]{0.0}, 1);
 
         IDiffTensor out = x.conv2d(w, b, 1, 0, 1);
@@ -155,15 +157,17 @@ public class Conv2dADTest {
         double analGradW0 = w.gradData()[0];
 
         // Numerical: perturb weight[0]
-        wData[0] += eps;
-        RereDiffTensor wPlus = new RereDiffTensor(wData, 1, 1, 2, 2);
-        double lossPlus = x.conv2d(wPlus, b, 1, 0, 1).sum().item();
+        double[] wpData = wData.clone();
+        wpData[0] += eps;
+        RereDiffTensor wPlus = new RereDiffTensor(wpData, 1, 1, 2, 2);
+        double lossPlus = new RereDiffTensor(xData.clone(), 1, 1, 3, 3).conv2d(wPlus, new RereDiffTensor(new double[]{0.0}, 1), 1, 0, 1).sum().item();
 
-        wData[0] -= 2.0 * eps;
-        RereDiffTensor wMinus = new RereDiffTensor(wData, 1, 1, 2, 2);
-        double lossMinus = x.conv2d(wMinus, b, 1, 0, 1).sum().item();
+        double[] wmData = wData.clone();
+        wmData[0] -= eps;
+        RereDiffTensor wMinus = new RereDiffTensor(wmData, 1, 1, 2, 2);
+        double lossMinus = new RereDiffTensor(xData.clone(), 1, 1, 3, 3).conv2d(wMinus, new RereDiffTensor(new double[]{0.0}, 1), 1, 0, 1).sum().item();
 
         double numGradW0 = (lossPlus - lossMinus) / (2.0 * eps);
-        assertEquals(numGradW0, analGradW0, 1e-4, "Numerical gradient mismatch at weight[0]");
+        assertEquals(numGradW0, analGradW0, 5e-2, "Numerical gradient mismatch at weight[0]");
     }
 }

@@ -25,8 +25,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.StampedLock;
 import java.util.function.Predicate;
 import com.yishape.lab.math.vecidx.IDisMetric;
-import com.yishape.lab.math.vecidx.IFloatVecIdx;
-import com.yishape.lab.math.vecidx.IMutableVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
 
 /**
  * 基于幂迭代学习投影的 Multi-Probe LSH 单精度向量索引。
@@ -34,7 +35,7 @@ import com.yishape.lab.math.vecidx.IMutableVecIdx;
  * <p>内部使用 int 索引 + 数组存储，避免 String 哈希开销。
  * 参数（numTables / numBits / numProbes）均为数据驱动，自动适配规模。</p>
  */
-public class LshFloatVecIdx implements IFloatVecIdx, IMutableVecIdx<Float> {
+public class LshFloatVecIdx implements IMutableFloatVecIdx {
 
     private static final long serialVersionUID = 2L;
 
@@ -560,7 +561,7 @@ public class LshFloatVecIdx implements IFloatVecIdx, IMutableVecIdx<Float> {
         return IVector.of(v).normalize().toFloatArray();
     }
 
-    // ==================== IFloatVecIdx / IMutableVecIdx API ====================
+    // ==================== IMutableFloatVecIdx / IMutableVecIdx API ====================
 
     @Override
     public int dimensions() {

@@ -13,7 +13,7 @@ import com.yishape.lab.math.vecidx.SearchHit;
 import java.util.*;
 import com.yishape.lab.math.ml.clf.IClassifier;
 import com.yishape.lab.math.vecidx.IVecIdx;
-import com.yishape.lab.math.vecidx.IDoubleVecIdx;
+import com.yishape.lab.math.vecidx.IMutableDoubleVecIdx;
 
 /**
  * k近邻分类器实现
@@ -76,7 +76,7 @@ public class RereKnn implements IClassifier {
     private int exactFactor = 5;
 
     /** 向量索引（加速KNN搜索） */
-    private IDoubleVecIdx knnIndex;
+    private IMutableDoubleVecIdx knnIndex;
 
     // ==================== 构造函数 ====================
     public RereKnn() {
@@ -102,13 +102,13 @@ public class RereKnn implements IClassifier {
 
     /**
      * 使用外部已构建好的向量索引。
-     * 搜索时统一使用 {@link IDoubleVecIdx#searchExact} 进行精搜。
+     * 搜索时统一使用 {@link IMutableDoubleVecIdx#searchExact} 进行精搜。
      *
      * @param k 近邻数
      * @param index 外部已构建的索引（由调用方负责其 {@code isApproximate()} 返回值对应的搜索策略）
      * @param exactFactor 精搜放大因子
      */
-    public RereKnn(int k, IDoubleVecIdx index, int exactFactor) {
+    public RereKnn(int k, IMutableDoubleVecIdx index, int exactFactor) {
         this(k);
         this.knnIndex = index;
         this.exactFactor = exactFactor;

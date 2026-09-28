@@ -1,6 +1,6 @@
 package com.yishape.lab.math.autodiff.loss;
 
-import com.yishape.lab.math.compute.DoubleVectorComputer;
+import com.yishape.lab.math.compute.FloatVectorComputer;
 import com.yishape.lab.math.compute.ops.BinaryOperation;
 import com.yishape.lab.math.compute.ops.ReduceOperation;
 import com.yishape.lab.math.compute.ops.UniversalOperation;
@@ -8,7 +8,7 @@ import com.yishape.lab.math.compute.gpu.GpuActivation;
 import com.yishape.lab.math.autodiff.IDiffTensor;
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 import com.yishape.lab.math.autodiff.impl.ConstantDiffTensor;
-import com.yishape.lab.math.linalg.tensor.RereDoubleTensor;
+import com.yishape.lab.math.linalg.tensor.RereFloatTensor;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -19,9 +19,9 @@ import java.util.function.Consumer;
  *
  * <p>Acceleration strategy:
  * <ul>
- *   <li>Clamp uses hand-written loop &mdash; DoubleVectorComputer has no MIN/MAX</li>
- *   <li>All other element-wise ops use DoubleVectorComputer (GPU&rarr;SIMD&rarr;SISD)</li>
- *   <li>Forward reduce via DoubleVectorComputer.reduceOperate(SUM)</li>
+ *   <li>Clamp uses hand-written loop &mdash; FloatVectorComputer has no MIN/MAX</li>
+ *   <li>All other element-wise ops use FloatVectorComputer (GPU&rarr;SIMD&rarr;SISD)</li>
+ *   <li>Forward reduce via FloatVectorComputer.reduceOperate(SUM)</li>
  *   <li>Backward fully vectorized (same as original DiffTensorLoss)</li>
  * </ul>
  */
@@ -30,64 +30,64 @@ public final class BceLoss {
 
     public static IDiffTensor apply(RereDiffTensor tensor, IDiffTensor target) {
         RereDiffTensor tgt = (RereDiffTensor) target;
-        double[] xd = tensor.value.toDoubleArray();
-        double[] td = tgt.value.toDoubleArray();
+        float[] xd = tensor.value.toFloatArray();
+        float[] td = tgt.value.toFloatArray();
         long n = tensor.value.totalSize();
         int ni = Math.toIntExact(n);
-        double[] loss = new double[1];
-        final double eps = 1e-7;
+        float[] loss = new float[1];
+        final float eps = 1e-7f;
 
-        DoubleVectorComputer vc = new DoubleVectorComputer();
+        FloatVectorComputer vc = new FloatVectorComputer();
 
         // clamp(x, eps, 1-eps) — hand-written: BinaryOperation has no MIN/MAX
-        double[] clamped = new double[ni];
+        float[] clamped = new float[ni];
         for (int i = 0; i < ni; i++) {
-            clamped[i] = Math.max(eps, Math.min(1.0 - eps, xd[i]));
+            clamped[i] = Math.max(eps, Math.min(1.0f - eps, xd[i]));
         }
 
         // Vectorized forward: lossPerElem = -y*log(p) - (1-y)*log(1-p)
-        final double[] logP;
-        double[] logPTemp = GpuActivation.tryLog(clamped);
+        final float[] logP;
+        float[] logPTemp = GpuActivation.tryFloatLog(clamped);
         if (logPTemp == null) logPTemp = vc.universalOperate(clamped, UniversalOperation.LOG, 0);
         logP = logPTemp;
 
-        double[] pMinus1 = vc.binaryOperate(clamped, 1.0, BinaryOperation.SUBTRACT);
-        double[] oneMinusP = vc.binaryOperate(pMinus1, -1.0, BinaryOperation.MULTIPLY);
-        final double[] logOneMinusP;
-        double[] logOneMinusPTemp = GpuActivation.tryLog(oneMinusP);
+        float[] pMinus1 = vc.binaryOperate(clamped, 1.0f, BinaryOperation.SUBTRACT);
+        float[] oneMinusP = vc.binaryOperate(pMinus1, -1.0f, BinaryOperation.MULTIPLY);
+        final float[] logOneMinusP;
+        float[] logOneMinusPTemp = GpuActivation.tryFloatLog(oneMinusP);
         if (logOneMinusPTemp == null) logOneMinusPTemp = vc.universalOperate(oneMinusP, UniversalOperation.LOG, 0);
         logOneMinusP = logOneMinusPTemp;
 
-        double[] yTimesLogP = vc.binaryOperate(td, logP, BinaryOperation.MULTIPLY);
-        double[] negTerm1 = vc.binaryOperate(yTimesLogP, -1.0, BinaryOperation.MULTIPLY);
+        float[] yTimesLogP = vc.binaryOperate(td, logP, BinaryOperation.MULTIPLY);
+        float[] negTerm1 = vc.binaryOperate(yTimesLogP, -1.0f, BinaryOperation.MULTIPLY);
 
-        double[] yMinus1 = vc.binaryOperate(td, 1.0, BinaryOperation.SUBTRACT);
-        double[] oneMinusY = vc.binaryOperate(yMinus1, -1.0, BinaryOperation.MULTIPLY);
-        double[] oneMinusYTimesLogOneMinusP = vc.binaryOperate(oneMinusY, logOneMinusP, BinaryOperation.MULTIPLY);
+        float[] yMinus1 = vc.binaryOperate(td, 1.0f, BinaryOperation.SUBTRACT);
+        float[] oneMinusY = vc.binaryOperate(yMinus1, -1.0f, BinaryOperation.MULTIPLY);
+        float[] oneMinusYTimesLogOneMinusP = vc.binaryOperate(oneMinusY, logOneMinusP, BinaryOperation.MULTIPLY);
 
-        double[] lossPerElem = vc.binaryOperate(negTerm1, oneMinusYTimesLogOneMinusP, BinaryOperation.SUBTRACT);
+        float[] lossPerElem = vc.binaryOperate(negTerm1, oneMinusYTimesLogOneMinusP, BinaryOperation.SUBTRACT);
         loss[0] = vc.reduceOperate(lossPerElem, ReduceOperation.SUM) / n;
 
         if (!tensor.requiresGrad && !tgt.requiresGrad) {
-            return new ConstantDiffTensor(new RereDoubleTensor(loss, new int[]{1}));
+            return new ConstantDiffTensor(new RereFloatTensor(loss, new int[]{1}));
         }
 
         Consumer<RereDiffTensor> bw = self -> {
             RereDiffTensor inpX = self.inputs.get(0);
             RereDiffTensor inpT = self.inputs.get(1);
-            double[] g = self.grad;
-            double scale = g[0] / n;
+            float[] g = self.grad;
+            float scale = g[0] / n;
 
             // dx = scale * (p - y) / (p * (1 - p))
-            double[] p2 = vc.binaryOperate(clamped, clamped, BinaryOperation.MULTIPLY);
-            double[] denom = vc.binaryOperate(clamped, p2, BinaryOperation.SUBTRACT);
-            double[] diff = vc.binaryOperate(clamped, td, BinaryOperation.SUBTRACT);
-            double[] ratio = vc.binaryOperate(diff, denom, BinaryOperation.DIVIDE);
-            double[] dx = vc.binaryOperate(ratio, scale, BinaryOperation.MULTIPLY);
+            float[] p2 = vc.binaryOperate(clamped, clamped, BinaryOperation.MULTIPLY);
+            float[] denom = vc.binaryOperate(clamped, p2, BinaryOperation.SUBTRACT);
+            float[] diff = vc.binaryOperate(clamped, td, BinaryOperation.SUBTRACT);
+            float[] ratio = vc.binaryOperate(diff, denom, BinaryOperation.DIVIDE);
+            float[] dx = vc.binaryOperate(ratio, scale, BinaryOperation.MULTIPLY);
 
             // dt = scale * (log(1-p) - log(p))
-            double[] logDiff = vc.binaryOperate(logOneMinusP, logP, BinaryOperation.SUBTRACT);
-            double[] dt = vc.binaryOperate(logDiff, scale, BinaryOperation.MULTIPLY);
+            float[] logDiff = vc.binaryOperate(logOneMinusP, logP, BinaryOperation.SUBTRACT);
+            float[] dt = vc.binaryOperate(logDiff, scale, BinaryOperation.MULTIPLY);
 
             inpX.accGrad(dx);
             inpT.accGrad(dt);

@@ -753,7 +753,9 @@ public static final class FusedTagRegistry {
 
     // ---- GPU ----
 
-    /** {unary}{Reduce} tags with GPU WGSL implementations. */
+    /** {unary}{Reduce} tags with GPU WGSL implementations.
+     *  Only ops actually implemented in Rust (yishape_math_gpu/src/ops/graph.rs) belong here.
+     *  Mismatched entries cause "unsupported forward op" errors at runtime. */
     public static final Set<String> GPU_PATTERN = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "mulSum",
             "mulMean",
@@ -773,26 +775,26 @@ public static final class FusedTagRegistry {
             "sigmoidMean",
             "tanhSum",
             "tanhMean",
-            "geluSum",
-            "geluMean",
             "siluSum",
             "siluMean",
             "mishSum",
             "mishMean",
-            "leakyReluSum",
-            "leakyReluMean",
-            "eluSum",
-            "eluMean",
-            "seluSum",
-            "seluMean",
-            "softplusSum",
-            "softplusMean",
-            "hardtanhSum",
-            "hardtanhMean",
+            "geluSum",
+            "geluMean",
             "sinSum",
             "sinMean",
             "cosSum",
-            "cosMean"
+            "cosMean",
+            "leakyReluSum",
+            "leakyReluMean",
+            "seluSum",
+            "seluMean",
+            "eluSum",
+            "eluMean",
+            "hardtanhSum",
+            "hardtanhMean",
+            "softplusSum",
+            "softplusMean"
         )));
 
         /** Compound specials with GPU implementations. */
@@ -902,8 +904,6 @@ public static final class FusedTagRegistry {
             "gather",
             "gelu",
             "gridSample",
-            "gruStep",
-            "gruBatch",
             "groupNorm",
             "hardtanh",
             "instanceNorm",
@@ -1008,8 +1008,6 @@ public static final class FusedTagRegistry {
             "gather",
             "gelu",
             "gridSample",
-            "gruStep",
-            "gruBatch",
             "groupNorm",
             "hardtanh",
             "instanceNorm",

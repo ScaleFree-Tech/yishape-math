@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
-import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.autodiff.IDiffVector;
 
 /**
@@ -33,7 +33,7 @@ public class CheckpointVariable extends RereDiffVector {
     private final Function<IDiffVector, IDiffVector> forwardFn;
     private final RereDiffVector originalInput;
 
-    public CheckpointVariable(IDoubleVector value, Function<IDiffVector, IDiffVector> forwardFn,
+    public CheckpointVariable(IFloatVector value, Function<IDiffVector, IDiffVector> forwardFn,
             RereDiffVector originalInput) {
         super(value);
         this.forwardFn = forwardFn;
@@ -43,7 +43,7 @@ public class CheckpointVariable extends RereDiffVector {
         // Re-run forward from saved input, then backward through recomputed subgraph
         // 从保存的输入重算前向，再对重算子图做反向
         this.tensor.setBackwardFn((self) -> {
-            double[] g = self.gradData();
+            float[] g = self.gradData();
             IDiffVector recomputed = forwardFn.apply(originalInput);
             if (!(recomputed instanceof RereDiffVector out)) {
                 throw new IllegalStateException(

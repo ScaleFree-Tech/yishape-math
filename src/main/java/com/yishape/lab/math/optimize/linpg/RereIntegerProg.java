@@ -1895,14 +1895,16 @@ public class RereIntegerProg implements IIntegerProg {
                 if (leftRes != null) {
                     leftBound = leftRes.getOptimalValue();
                 }
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                log.warn("LP relaxation failed for left branch: {}", e.getMessage());
             }
             try {
                 OptResult rightRes = solveLPRelaxation(c, A_eq, b_eq, right, initX);
                 if (rightRes != null) {
                     rightBound = rightRes.getOptimalValue();
                 }
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                log.warn("LP relaxation failed for right branch: {}", e.getMessage());
             }
             // 强分支评分：取两分支下界的较大者（最小化问题），较小的该值更优先
             double worstChild = Math.max(leftBound, rightBound);

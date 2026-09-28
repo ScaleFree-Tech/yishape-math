@@ -34,7 +34,7 @@ public class HpcGraphExecutorTest {
     @Test
     void testGraphValidationFailureReturnsNaN() {
         IDiffVector x = AD.vector(new double[]{1.0});
-        RereDiffVector loss = (RereDiffVector) x.mul(1.0).sum();
+        RereDiffVector loss = (RereDiffVector) x.mul(1.0f).sum();
         double result = HpcGraphExecutor.tryExecute(loss);
     }
 

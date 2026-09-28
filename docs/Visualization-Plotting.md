@@ -22,6 +22,45 @@ The data visualization package provides powerful charting capabilities, supporti
 
 ## 快速上手 / Quick Start
 
+### 依赖配置 / Dependency Configuration
+
+**yishape-math** 核心库包含 SVG 后端（零外部依赖）。若需要 **ECharts** 或 **JavaFX** 后端，需额外添加 `yishape-plot-ext` 依赖：
+
+```xml
+<!-- Maven -->
+<dependency>
+    <groupId>com.yishape.lab</groupId>
+    <artifactId>yishape-plot-ext</artifactId>
+    <version>0.5.0</version>
+</dependency>
+```
+
+#### SPI 自动发现机制 / SPI Auto-Discovery
+
+`yishape-plot-ext` 使用 Java SPI（Service Provider Interface）自动注册绘图后端，**零配置即用**：
+
+1. `yishape-plot-ext.jar` 中包含 `META-INF/services/com.yishape.lab.math.plot.IPlotProvider` 文件
+2. 当 classpath 上存在该 JAR 时，`PlotFactory` 通过 `ServiceLoader` 自动发现并注册 `EchartsPlot` 和 `JavaFxPlot`
+3. 调用 `Plots.ofEcharts()` 或 `Plots.ofJavaFx()` 时直接使用已注册的后端
+
+```java
+// 前提：classpath 上有 yishape-plot-ext.jar
+// 无需手动注册，SPI 自动完成
+
+// 直接使用 Echarts 后端
+IPlot plot = Plots.ofEcharts(800, 600);
+
+// 或设置全局默认
+Plots.setProvider(PlotProvider.Echarts);
+IPlot plot = Plots.of(800, 600);
+```
+
+> **注意**：如果没有 `yishape-plot-ext` 依赖，调用 `Plots.ofEcharts()` 或 `Plots.ofJavaFx()` 会抛出 `PlotException`。
+
+---
+
+### 基础示例 / Basic Examples
+
 ```java
 // 创建画布（宽800 × 高600）
 IPlot plot = Plots.of(800, 600);
@@ -128,13 +167,21 @@ The following showcases various chart types supported by YiShape-Math. Click on 
 
 本库**二维**绘图支持三种后端，彼此独立选用（后两者通过全局 Provider 切换；SVG 为专用工厂，不经 Provider）：
 
-| 后端 | 入口 / 类型 | 适合的场景 |
-|------|----------------|------------|
-| **JavaFX** | `Plots.of(...)` 在 `PlotProvider.JavaFx` 下（默认），或 `Plots.ofJavaFx(...)` | 桌面应用、`show()` 弹窗预览、与 JavaFX / Swing 画布集成；默认能力最全。导出 `saveAsSvg` 时常见为**画布快照封装**（与纯矢量 SVG 后端不同）。 |
-| **ECharts** | `Plots.setProvider(PlotProvider.Echarts)` 后 `Plots.of(...)`或 `Plots.ofEcharts(...)` | 浏览器内**交互**（缩放、tooltip、图例联动）、`saveAsHtml` / `toJson` 直接对接前端或内嵌报表；适合 Web 形态交付。 |
-| **SVG** | `Plots.setProvider(PlotProvider.Svg)` 后 `Plots.of(...)`或 `Plots.ofSvg(...)` | **无 JavaFX 图形环境**（如部分 CI、纯批处理）、需要**真矢量** `.svg`（放大不糊、可编辑）、文档/论文插图、对依赖与启动成本敏感的服务端出图。图表子集与 JavaFX 语义对齐，复杂交互弱于 JavaFX / ECharts。 |
+| 后端 | 入口 / 类型 | 依赖 | 适合的场景 |
+|------|----------------|------|------------|
+| **SVG** | `Plots.ofSvg(...)` 或 `Plots.setProvider(PlotProvider.Svg)` 后 `Plots.of(...)` | yishape-math（内置） | **无 JavaFX 图形环境**（如部分 CI、纯批处理）、需要**真矢量** `.svg`（放大不糊、可编辑）、文档/论文插图、对依赖与启动成本敏感的服务端出图。 |
+| **JavaFX** | `Plots.ofJavaFx(...)` 或 `Plots.setProvider(PlotProvider.JavaFx)` 后 `Plots.of(...)` | yishape-plot-ext | 桌面应用、`show()` 弹窗预览、与 JavaFX / Swing 画布集成；默认能力最全。导出 `saveAsSvg` 时常见为**画anvas快照封装**（与纯矢量 SVG 后端不同）。 |
+| **ECharts** | `Plots.ofEcharts(...)` 或 `Plots.setProvider(PlotProvider.Echarts)` 后 `Plots.of(...)` | yishape-plot-ext | 浏览器内**交互**（缩放、tooltip、图例联动）、`saveAsHtml` / `toJson` 直接对接前端或内嵌报表；适合 Web 形态交付。 |
 
-English: For **2D**, three backends are available: **JavaFX** (default `Plots.of`, desktop & richest features), **ECharts** (`Plots.ofEcharts)`, web-oriented HTML/JSON and interaction), and **vector SVG** (`Plots.ofSvg`, headless-friendly true SVG output). Pick by deployment target (desktop vs browser vs vector export) and whether you need full interactivity.
+English: For **2D**, three backends are available: **SVG** (built-in, zero dependencies), **JavaFX** (`Plots.ofJavaFx`, desktop & richest features), and **ECharts** (`Plots.ofEcharts`, web-oriented HTML/JSON and interaction). JavaFX and ECharts require `yishape-plot-ext` on classpath.
+
+#### 后端加载机制 / Backend Loading Mechanism
+
+- **SVG**：直接由 `PlotFactory` 创建，无需额外依赖
+- **JavaFX / ECharts**：通过 **Java SPI（Service Provider Interface）** 自动发现
+  - `yishape-plot-ext.jar` 包含 `META-INF/services/com.yishape.lab.math.plot.IPlotProvider`
+  - `PlotFactory.loadProviders()` 使用 `ServiceLoader` 扫描并注册提供者
+  - 首次调用 `Plots.ofEcharts()` 或 `Plots.ofJavaFx()` 时自动触发加载
 
 - **二维**：`Plots.setProvider(PlotProvider.JavaFx | Echarts)`，默认 JavaFx；**矢量 SVG** 使用 `Plots.ofSvg` / `Plots.svg`，不修改全局 Provider。
 - **三维**：`Plots.setProvider3d(PlotProvider3d.JavaFx | EchartsGL)`，默认 EChartsGL（交互 WebGL）；JavaFx 为桌面 3D。（三维暂无独立「纯 SVG 几何」后端，仍以 JavaFX / ECharts GL 为主。）

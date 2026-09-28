@@ -45,15 +45,15 @@ public class RereOnlineAdam implements IOnlineOptimizer {
     private static final YishapeLogger log = YishapeLogger.getLogger(RereOnlineAdam.class);
 
 
-    private double learningRate = 0.001;     // 学习率 (α) / Learning rate (α)
-    private double beta1 = 0.9;              // 一阶矩估计的指数衰减率 / Exponential decay rate for first moment estimate
-    private double beta2 = 0.999;            // 二阶矩估计的指数衰减率 / Exponential decay rate for second moment estimate
-    private double epsilon = 1e-8;           // 数值稳定性常数 / Numerical stability constant
-    private double weightDecay = 0.0;        // 权重衰减 / Weight decay
+    private float learningRate = 0.001f;     // 学习率 (α) / Learning rate (α)
+    private float beta1 = 0.9f;              // 一阶矩估计的指数衰减率 / Exponential decay rate for first moment estimate
+    private float beta2 = 0.999f;            // 二阶矩估计的指数衰减率 / Exponential decay rate for second moment estimate
+    private float epsilon = 1e-8f;           // 数值稳定性常数 / Numerical stability constant
+    private float weightDecay = 0.0f;        // 权重衰减 / Weight decay
     private boolean verbose = false;         // 是否输出详细信息 / Whether to output detailed information
     private boolean amsgrad = false;         // 是否使用AMSGrad变体 / Whether to use AMSGrad variant
     private boolean skipGradientValidation = false; // 是否跳过梯度有效性检查 / Whether to skip gradient validation
-    private double lrDecayRate = 0.0;        // 学习率衰减率 / Learning rate decay rate
+    private float lrDecayRate = 0.0f;        // 学习率衰减率 / Learning rate decay rate
     private int lrDecayStep = 0;             // 学习率衰减步长 / Learning rate decay step
 
     // Adam状态变量 / Adam state variables
@@ -81,8 +81,8 @@ public class RereOnlineAdam implements IOnlineOptimizer {
      * @param learningRate 学习率，必须大于0 / Learning rate, must be greater than 0
      * @throws IllegalArgumentException 如果学习率无效 / If learning rate is invalid
      */
-    public RereOnlineAdam(double learningRate) {
-        this.setLearningRate(learningRate);
+    public RereOnlineAdam(float learningRate) {
+        this.setLearningRate((float)learningRate);
     }
 
     /**
@@ -94,8 +94,8 @@ public class RereOnlineAdam implements IOnlineOptimizer {
      * @param beta2 二阶矩衰减率，必须在[0, 1)范围内 / Second moment decay rate, must be in [0, 1)
      * @throws IllegalArgumentException 如果任何参数无效 / If any parameter is invalid
      */
-    public RereOnlineAdam(double learningRate, double beta1, double beta2) {
-        this.setLearningRate(learningRate);
+    public RereOnlineAdam(float learningRate, float beta1, float beta2) {
+        this.setLearningRate((float)learningRate);
         this.setBeta1(beta1);
         this.setBeta2(beta2);
     }
@@ -111,9 +111,9 @@ public class RereOnlineAdam implements IOnlineOptimizer {
      * @param weightDecay 权重衰减 / Weight decay
      * @throws IllegalArgumentException 如果任何参数无效 / If any parameter is invalid
      */
-    public RereOnlineAdam(double learningRate, double beta1, double beta2,
-                          double epsilon, double weightDecay) {
-        this.setLearningRate(learningRate);
+    public RereOnlineAdam(float learningRate, float beta1, float beta2,
+                          float epsilon, float weightDecay) {
+        this.setLearningRate((float)learningRate);
         this.setBeta1(beta1);
         this.setBeta2(beta2);
         this.setEpsilon(epsilon);
@@ -174,8 +174,8 @@ public class RereOnlineAdam implements IOnlineOptimizer {
         // 检查梯度是否包含无效值（可跳过以提升性能）
         if (!skipGradientValidation) {
             for (int i = 0; i < gradient.size(); i++) {
-                double val = gradient.get(i);
-                if (Double.isNaN(val) || Double.isInfinite(val)) {
+                float val = (float)gradient.get(i);
+                if (Float.isNaN(val) || Float.isInfinite(val)) {
                     throw new IllegalArgumentException("梯度包含无效值 (NaN 或 Infinity) / Gradient contains invalid values (NaN or Infinity)");
                 }
             }
@@ -187,46 +187,46 @@ public class RereOnlineAdam implements IOnlineOptimizer {
         updateLearningRate();
 
         // 获取原始数组，一次性完成所有逐元素计算
-        double[] p = ((com.yishape.lab.math.linalg.IDoubleVector) currentParams).getData();
-        double[] mArr = ((com.yishape.lab.math.linalg.IDoubleVector) m).getData();
-        double[] vArr = ((com.yishape.lab.math.linalg.IDoubleVector) v).getData();
-        double[] g = ((com.yishape.lab.math.linalg.IDoubleVector) gradient).getData();
+        float[] p = ((com.yishape.lab.math.linalg.IFloatVector) currentParams).getData();
+        float[] mArr = ((com.yishape.lab.math.linalg.IFloatVector) m).getData();
+        float[] vArr = ((com.yishape.lab.math.linalg.IFloatVector) v).getData();
+        float[] g = ((com.yishape.lab.math.linalg.IFloatVector) gradient).getData();
         int n = p.length;
 
-        double[] newM = new double[n];
-        double[] newV = new double[n];
-        double[] newP = new double[n];
-        double[] newVMax = amsgrad ? new double[n] : null;
-        double[] vMaxArr = (amsgrad && vMax != null) ? ((com.yishape.lab.math.linalg.IDoubleVector) vMax).getData() : null;
+        float[] newM = new float[n];
+        float[] newV = new float[n];
+        float[] newP = new float[n];
+        float[] newVMax = amsgrad ? new float[n] : null;
+        float[] vMaxArr = (amsgrad && vMax != null) ? ((com.yishape.lab.math.linalg.IFloatVector) vMax).getData() : null;
 
-        double beta1Correction = Math.max(1.0 - Math.pow(beta1, currentStep), 1e-8);
-        double beta2Correction = Math.max(1.0 - Math.pow(beta2, currentStep), 1e-8);
-        double invBeta1Corr = 1.0 / beta1Correction;
-        double invBeta2Corr = 1.0 / beta2Correction;
-        double oneMinusBeta1 = 1.0 - beta1;
-        double oneMinusBeta2 = 1.0 - beta2;
-        double wd = weightDecay;
+        float beta1Correction = (float)Math.max(1.0 - Math.pow(beta1, currentStep), 1e-8);
+        float beta2Correction = (float)Math.max(1.0 - Math.pow(beta2, currentStep), 1e-8);
+        float invBeta1Corr = 1.0f / beta1Correction;
+        float invBeta2Corr = 1.0f / beta2Correction;
+        float oneMinusBeta1 = 1.0f - beta1;
+        float oneMinusBeta2 = 1.0f - beta2;
+        float wd = weightDecay;
 
         for (int i = 0; i < n; i++) {
-            double gi = g[i] + wd * p[i];
-            double mi = beta1 * mArr[i] + oneMinusBeta1 * gi;
+            float gi = g[i] + wd * p[i];
+            float mi = beta1 * mArr[i] + oneMinusBeta1 * gi;
             newM[i] = mi;
-            double vi = beta2 * vArr[i] + oneMinusBeta2 * gi * gi;
+            float vi = beta2 * vArr[i] + oneMinusBeta2 * gi * gi;
             newV[i] = vi;
-            double vForUpdateI = vi * invBeta2Corr;
+            float vForUpdateI = vi * invBeta2Corr;
             if (amsgrad) {
-                double vMaxI = (vMaxArr != null) ? Math.max(vMaxArr[i], vForUpdateI) : vForUpdateI;
+                float vMaxI = (vMaxArr != null) ? Math.max(vMaxArr[i], vForUpdateI) : vForUpdateI;
                 newVMax[i] = vMaxI;
                 vForUpdateI = vMaxI;
             }
-            newP[i] = p[i] - learningRate * (mi * invBeta1Corr) / (Math.sqrt(vForUpdateI) + epsilon);
+            newP[i] = (float)(p[i] - learningRate * (mi * invBeta1Corr) / (Math.sqrt(vForUpdateI) + epsilon));
         }
 
-        currentParams = com.yishape.lab.math.linalg.IDoubleVector.of(newP);
-        m = com.yishape.lab.math.linalg.IDoubleVector.of(newM);
-        v = com.yishape.lab.math.linalg.IDoubleVector.of(newV);
+        currentParams = com.yishape.lab.math.linalg.IFloatVector.of(newP);
+        m = com.yishape.lab.math.linalg.IFloatVector.of(newM);
+        v = com.yishape.lab.math.linalg.IFloatVector.of(newV);
         if (amsgrad) {
-            vMax = com.yishape.lab.math.linalg.IDoubleVector.of(newVMax);
+            vMax = com.yishape.lab.math.linalg.IFloatVector.of(newVMax);
         }
 
         if (verbose && currentStep % 1000 == 0) {
@@ -247,7 +247,7 @@ public class RereOnlineAdam implements IOnlineOptimizer {
      * @throws IllegalArgumentException 如果梯度为 null / If gradient is null
      */
     @Override
-    public IVector step(IVector gradient, double loss) {
+    public IVector step(IVector gradient, float loss) {
         IVector result = step(gradient);
 
         if (verbose && currentStep % 1000 == 0) {
@@ -313,7 +313,7 @@ public class RereOnlineAdam implements IOnlineOptimizer {
      * @return 当前学习率 / Current learning rate
      */
     @Override
-    public double getCurrentLearningRate() {
+    public float getCurrentLearningRate() {
         return learningRate;
     }
 
@@ -325,8 +325,8 @@ public class RereOnlineAdam implements IOnlineOptimizer {
      * @throws IllegalArgumentException 如果学习率无效 / If learning rate is invalid
      */
     @Override
-    public void setLearningRate(double learningRate) {
-        if (learningRate <= 0.0 || Double.isNaN(learningRate) || Double.isInfinite(learningRate)) {
+    public void setLearningRate(float learningRate) {
+        if (learningRate <= 0.0 || Float.isNaN(learningRate) || Float.isInfinite(learningRate)) {
             throw new IllegalArgumentException("学习率必须大于0且为有效数值 / Learning rate must be greater than 0 and a valid number");
         }
         this.learningRate = learningRate;
@@ -410,7 +410,7 @@ public class RereOnlineAdam implements IOnlineOptimizer {
      *
      * @return 一阶矩衰减率 / First moment decay rate
      */
-    public double getBeta1() {
+    public float getBeta1() {
         return beta1;
     }
 
@@ -422,8 +422,8 @@ public class RereOnlineAdam implements IOnlineOptimizer {
      * @throws IllegalArgumentException 如果 beta1 不在有效范围内 / If beta1 is not in valid range
      * @return this / 返回自身以支持链式调用 / Returns this for method chaining
      */
-    public RereOnlineAdam setBeta1(double beta1) {
-        if (beta1 < 0.0 || beta1 >= 1.0 || Double.isNaN(beta1) || Double.isInfinite(beta1)) {
+    public RereOnlineAdam setBeta1(float beta1) {
+        if (beta1 < 0.0 || beta1 >= 1.0 || Float.isNaN(beta1) || Float.isInfinite(beta1)) {
             throw new IllegalArgumentException("beta1必须在[0, 1)范围内且为有效数值 / beta1 must be in [0, 1) and be a valid number");
         }
         this.beta1 = beta1;
@@ -436,7 +436,7 @@ public class RereOnlineAdam implements IOnlineOptimizer {
      *
      * @return 二阶矩衰减率 / Second moment decay rate
      */
-    public double getBeta2() {
+    public float getBeta2() {
         return beta2;
     }
 
@@ -448,8 +448,8 @@ public class RereOnlineAdam implements IOnlineOptimizer {
      * @throws IllegalArgumentException 如果 beta2 不在有效范围内 / If beta2 is not in valid range
      * @return this / 返回自身以支持链式调用 / Returns this for method chaining
      */
-    public RereOnlineAdam setBeta2(double beta2) {
-        if (beta2 < 0.0 || beta2 >= 1.0 || Double.isNaN(beta2) || Double.isInfinite(beta2)) {
+    public RereOnlineAdam setBeta2(float beta2) {
+        if (beta2 < 0.0 || beta2 >= 1.0 || Float.isNaN(beta2) || Float.isInfinite(beta2)) {
             throw new IllegalArgumentException("beta2必须在[0, 1)范围内且为有效数值 / beta2 must be in [0, 1) and be a valid number");
         }
         this.beta2 = beta2;
@@ -462,7 +462,7 @@ public class RereOnlineAdam implements IOnlineOptimizer {
      *
      * @return 数值稳定性常数 / Numerical stability constant
      */
-    public double getEpsilon() {
+    public float getEpsilon() {
         return epsilon;
     }
 
@@ -474,8 +474,8 @@ public class RereOnlineAdam implements IOnlineOptimizer {
      * @throws IllegalArgumentException 如果 epsilon 无效 / If epsilon is invalid
      * @return this / 返回自身以支持链式调用 / Returns this for method chaining
      */
-    public RereOnlineAdam setEpsilon(double epsilon) {
-        if (epsilon <= 0.0 || Double.isNaN(epsilon) || Double.isInfinite(epsilon)) {
+    public RereOnlineAdam setEpsilon(float epsilon) {
+        if (epsilon <= 0.0 || Float.isNaN(epsilon) || Float.isInfinite(epsilon)) {
             throw new IllegalArgumentException("epsilon必须大于0且为有效数值 / epsilon must be greater than 0 and a valid number");
         }
         this.epsilon = epsilon;
@@ -488,7 +488,7 @@ public class RereOnlineAdam implements IOnlineOptimizer {
      *
      * @return 权重衰减系数 / Weight decay coefficient
      */
-    public double getWeightDecay() {
+    public float getWeightDecay() {
         return weightDecay;
     }
 
@@ -500,8 +500,8 @@ public class RereOnlineAdam implements IOnlineOptimizer {
      * @throws IllegalArgumentException 如果 weightDecay 无效 / If weightDecay is invalid
      * @return this / 返回自身以支持链式调用 / Returns this for method chaining
      */
-    public RereOnlineAdam setWeightDecay(double weightDecay) {
-        if (weightDecay < 0.0 || Double.isNaN(weightDecay) || Double.isInfinite(weightDecay)) {
+    public RereOnlineAdam setWeightDecay(float weightDecay) {
+        if (weightDecay < 0.0 || Float.isNaN(weightDecay) || Float.isInfinite(weightDecay)) {
             throw new IllegalArgumentException("权重衰减必须大于等于0且为有效数值 / Weight decay must be greater than or equal to 0 and a valid number");
         }
         this.weightDecay = weightDecay;
@@ -596,7 +596,7 @@ public class RereOnlineAdam implements IOnlineOptimizer {
      *
      * @return 学习率衰减率 / Learning rate decay rate
      */
-    public double getLrDecayRate() {
+    public float getLrDecayRate() {
         return lrDecayRate;
     }
 
@@ -608,8 +608,8 @@ public class RereOnlineAdam implements IOnlineOptimizer {
      * @throws IllegalArgumentException 如果衰减率无效 / If decay rate is invalid
      * @return this / 返回自身以支持链式调用 / Returns this for method chaining
      */
-    public RereOnlineAdam setLrDecayRate(double lrDecayRate) {
-        if (lrDecayRate < 0.0 || Double.isNaN(lrDecayRate) || Double.isInfinite(lrDecayRate)) {
+    public RereOnlineAdam setLrDecayRate(float lrDecayRate) {
+        if (lrDecayRate < 0.0 || Float.isNaN(lrDecayRate) || Float.isInfinite(lrDecayRate)) {
             throw new IllegalArgumentException("学习率衰减率必须大于等于0且为有效数值 / Learning rate decay rate must be greater than or equal to 0 and a valid number");
         }
         this.lrDecayRate = lrDecayRate;
@@ -655,17 +655,17 @@ public class RereOnlineAdam implements IOnlineOptimizer {
             learningRate *= (1.0 - lrDecayRate);
             // 确保学习率不会过小
             if (RerePrecision.compareTo(learningRate, 1e-10, 1e-12) < 0) {
-                learningRate = 1e-10;
+                learningRate = 1e-10f;
             }
         }
     }
 
     @Override
-    public Map<String, double[]> optimizerStateDict() {
-        Map<String, double[]> state = new LinkedHashMap<>();
+    public Map<String, float[]> optimizerStateDict() {
+        Map<String, float[]> state = new LinkedHashMap<>();
         state.put("m", toPrimitiveArray(m));
         state.put("v", toPrimitiveArray(v));
-        state.put("step", new double[]{currentStep});
+        state.put("step", new float[]{currentStep});
         if (amsgrad && vMax != null) {
             state.put("v_max", toPrimitiveArray(vMax));
         }
@@ -673,11 +673,11 @@ public class RereOnlineAdam implements IOnlineOptimizer {
     }
 
     @Override
-    public void loadOptimizerStateDict(Map<String, double[]> stateDict) {
-        double[] mData = stateDict.get("m");
-        double[] vData = stateDict.get("v");
-        double[] stepData = stateDict.get("step");
-        double[] vMaxData = stateDict.get("v_max");
+    public void loadOptimizerStateDict(Map<String, float[]> stateDict) {
+        float[] mData = stateDict.get("m");
+        float[] vData = stateDict.get("v");
+        float[] stepData = stateDict.get("step");
+        float[] vMaxData = stateDict.get("v_max");
         if (mData != null && m == null) m = currentParams.copy().multiplyByScalar(0.0);
         if (mData != null) setVectorData(m, mData);
         if (vData != null) setVectorData(v, vData);
@@ -688,14 +688,14 @@ public class RereOnlineAdam implements IOnlineOptimizer {
         }
     }
 
-    private static double[] toPrimitiveArray(IVector vec) {
-        if (vec == null) return new double[0];
-        double[] arr = new double[vec.size()];
-        for (int i = 0; i < vec.size(); i++) arr[i] = vec.get(i);
+    private static float[] toPrimitiveArray(IVector vec) {
+        if (vec == null) return new float[0];
+        float[] arr = new float[vec.size()];
+        for (int i = 0; i < vec.size(); i++) arr[i] = (float)vec.get(i);
         return arr;
     }
 
-    private static void setVectorData(IVector vec, double[] data) {
+    private static void setVectorData(IVector vec, float[] data) {
         if (vec == null || data == null) return;
         int n = Math.min(vec.size(), data.length);
         for (int i = 0; i < n; i++) vec.set(i, data[i]);

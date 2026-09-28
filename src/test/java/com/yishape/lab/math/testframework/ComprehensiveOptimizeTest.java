@@ -21,8 +21,8 @@ import static org.junit.jupiter.api.Assertions.*;
 @TestMethodOrder(MethodOrderer.DisplayName.class)
 public class ComprehensiveOptimizeTest {
 
-    private static final double EPS = 1e-3;
-    private static final double LOOSE_EPS = 1e-2;
+    private static final float EPS = 1e-3f;
+    private static final float LOOSE_EPS = 1e-2f;
     private static final int MAX_ITERATIONS_ONLINE = 5000;
     private static TestResult.Recorder recorder;
 
@@ -49,21 +49,21 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testLBFGS_Quadratic1D() {
         IObjectiveFunction obj = x -> {
-            double v = x.get(0);
+            float v = (float)x.get(0);
             return v * v;
         };
         IGradientFunction grad = x -> {
-            double v = x.get(0);
-            return Linalg.vector(new double[]{2.0 * v});
+            float v = (float)x.get(0);
+            return Linalg.vector(new float[]{2.0f * v});
         };
 
         IOptimizer optimizer = Opts.lbfgs();
-        IVector initX = Linalg.vector(new double[]{5.0});
+        IVector initX = Linalg.vector(new float[]{5.0f});
 
         OptResult result = optimizer.optimize(initX, obj, grad);
 
         TestResult r = recorder.record("lbfgs", "quadratic_1d");
-        validateBatchResult(r, result, 0.0, new double[]{0.0}, initX, 100);
+        validateBatchResult(r, result, 0.0f, new float[]{0.0f}, initX, 100);
     }
 
     @Test
@@ -71,21 +71,21 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testCG_Quadratic1D() {
         IObjectiveFunction obj = x -> {
-            double v = x.get(0);
+            float v = (float)x.get(0);
             return v * v;
         };
         IGradientFunction grad = x -> {
-            double v = x.get(0);
-            return Linalg.vector(new double[]{2.0 * v});
+            float v = (float)x.get(0);
+            return Linalg.vector(new float[]{2.0f * v});
         };
 
         IOptimizer optimizer = Opts.conjugateGradient();
-        IVector initX = Linalg.vector(new double[]{5.0});
+        IVector initX = Linalg.vector(new float[]{5.0f});
 
         OptResult result = optimizer.optimize(initX, obj, grad);
 
         TestResult r = recorder.record("cg", "quadratic_1d");
-        validateBatchResult(r, result, 0.0, new double[]{0.0}, initX, 200);
+        validateBatchResult(r, result, 0.0f, new float[]{0.0f}, initX, 200);
     }
 
     @Test
@@ -93,22 +93,22 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testOnlineSGD_Quadratic1D() {
         IObjectiveFunction obj = x -> {
-            double v = x.get(0);
+            float v = (float)x.get(0);
             return v * v;
         };
         IGradientFunction grad = x -> {
-            double v = x.get(0);
-            return Linalg.vector(new double[]{2.0 * v});
+            float v = (float)x.get(0);
+            return Linalg.vector(new float[]{2.0f * v});
         };
 
         IOnlineOptimizer optimizer = Opts.onlineSGD();
-        IVector initX = Linalg.vector(new double[]{5.0});
+        IVector initX = Linalg.vector(new float[]{5.0f});
         optimizer.initialize(initX);
 
-        OnlineResult or = runOnlineOptimizer(optimizer, obj, grad, MAX_ITERATIONS_ONLINE, 1e-4);
+        OnlineResult or = runOnlineOptimizer(optimizer, obj, grad, MAX_ITERATIONS_ONLINE, 1e-4f);
 
         TestResult r = recorder.record("online_sgd", "quadratic_1d");
-        validateOnlineResult(r, or, 0.0, new double[]{0.0}, initX, MAX_ITERATIONS_ONLINE);
+        validateOnlineResult(r, or, 0.0f, new float[]{0.0f}, initX, MAX_ITERATIONS_ONLINE);
     }
 
     @Test
@@ -116,23 +116,23 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testOnlineAdam_Quadratic1D() {
         IObjectiveFunction obj = x -> {
-            double v = x.get(0);
+            float v = (float)x.get(0);
             return v * v;
         };
         IGradientFunction grad = x -> {
-            double v = x.get(0);
-            return Linalg.vector(new double[]{2.0 * v});
+            float v = (float)x.get(0);
+            return Linalg.vector(new float[]{2.0f * v});
         };
 
         RereOnlineAdam optimizer = (RereOnlineAdam) Opts.onlineAdam();
-        optimizer.setLearningRate(0.1);
-        IVector initX = Linalg.vector(new double[]{5.0});
+        optimizer.setLearningRate(0.1f);
+        IVector initX = Linalg.vector(new float[]{5.0f});
         optimizer.initialize(initX);
 
-        OnlineResult or = runOnlineOptimizer(optimizer, obj, grad, MAX_ITERATIONS_ONLINE, 1e-4);
+        OnlineResult or = runOnlineOptimizer(optimizer, obj, grad, MAX_ITERATIONS_ONLINE, 1e-4f);
 
         TestResult r = recorder.record("online_adam", "quadratic_1d");
-        validateOnlineResult(r, or, 0.0, new double[]{0.0}, initX, MAX_ITERATIONS_ONLINE);
+        validateOnlineResult(r, or, 0.0f, new float[]{0.0f}, initX, MAX_ITERATIONS_ONLINE);
     }
 
     // ========================================================================
@@ -144,23 +144,23 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testLBFGS_Quadratic2D() {
         IObjectiveFunction obj = x -> {
-            double x1 = x.get(0) - 2.0;
-            double x2 = x.get(1) - 3.0;
+            float x1 = (float)x.get(0) - 2.0f;
+            float x2 = (float)x.get(1) - 3.0f;
             return x1 * x1 + x2 * x2;
         };
         IGradientFunction grad = x -> {
-            double x1 = x.get(0);
-            double x2 = x.get(1);
-            return Linalg.vector(new double[]{2.0 * (x1 - 2.0), 2.0 * (x2 - 3.0)});
+            float x1 = (float)x.get(0);
+            float x2 = (float)x.get(1);
+            return Linalg.vector(new float[]{2.0f * (x1 - 2.0f), 2.0f * (x2 - 3.0f)});
         };
 
         IOptimizer optimizer = Opts.lbfgs();
-        IVector initX = Linalg.vector(new double[]{0.0, 0.0});
+        IVector initX = Linalg.vector(new float[]{0.0f, 0.0f});
 
         OptResult result = optimizer.optimize(initX, obj, grad);
 
         TestResult r = recorder.record("lbfgs", "quadratic_2d");
-        validateBatchResult(r, result, 0.0, new double[]{2.0, 3.0}, initX, 100);
+        validateBatchResult(r, result, 0.0f, new float[]{2.0f, 3.0f}, initX, 100);
     }
 
     @Test
@@ -168,23 +168,23 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testCG_Quadratic2D() {
         IObjectiveFunction obj = x -> {
-            double x1 = x.get(0) - 2.0;
-            double x2 = x.get(1) - 3.0;
+            float x1 = (float)x.get(0) - 2.0f;
+            float x2 = (float)x.get(1) - 3.0f;
             return x1 * x1 + x2 * x2;
         };
         IGradientFunction grad = x -> {
-            double x1 = x.get(0);
-            double x2 = x.get(1);
-            return Linalg.vector(new double[]{2.0 * (x1 - 2.0), 2.0 * (x2 - 3.0)});
+            float x1 = (float)x.get(0);
+            float x2 = (float)x.get(1);
+            return Linalg.vector(new float[]{2.0f * (x1 - 2.0f), 2.0f * (x2 - 3.0f)});
         };
 
         IOptimizer optimizer = Opts.conjugateGradient();
-        IVector initX = Linalg.vector(new double[]{0.0, 0.0});
+        IVector initX = Linalg.vector(new float[]{0.0f, 0.0f});
 
         OptResult result = optimizer.optimize(initX, obj, grad);
 
         TestResult r = recorder.record("cg", "quadratic_2d");
-        validateBatchResult(r, result, 0.0, new double[]{2.0, 3.0}, initX, 200);
+        validateBatchResult(r, result, 0.0f, new float[]{2.0f, 3.0f}, initX, 200);
     }
 
     @Test
@@ -192,24 +192,24 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testOnlineSGD_Quadratic2D() {
         IObjectiveFunction obj = x -> {
-            double x1 = x.get(0) - 2.0;
-            double x2 = x.get(1) - 3.0;
+            float x1 = (float)x.get(0) - 2.0f;
+            float x2 = (float)x.get(1) - 3.0f;
             return x1 * x1 + x2 * x2;
         };
         IGradientFunction grad = x -> {
-            double x1 = x.get(0);
-            double x2 = x.get(1);
-            return Linalg.vector(new double[]{2.0 * (x1 - 2.0), 2.0 * (x2 - 3.0)});
+            float x1 = (float)x.get(0);
+            float x2 = (float)x.get(1);
+            return Linalg.vector(new float[]{2.0f * (x1 - 2.0f), 2.0f * (x2 - 3.0f)});
         };
 
         IOnlineOptimizer optimizer = Opts.onlineSGD();
-        IVector initX = Linalg.vector(new double[]{0.0, 0.0});
+        IVector initX = Linalg.vector(new float[]{0.0f, 0.0f});
         optimizer.initialize(initX);
 
-        OnlineResult or = runOnlineOptimizer(optimizer, obj, grad, MAX_ITERATIONS_ONLINE, 1e-4);
+        OnlineResult or = runOnlineOptimizer(optimizer, obj, grad, MAX_ITERATIONS_ONLINE, 1e-4f);
 
         TestResult r = recorder.record("online_sgd", "quadratic_2d");
-        validateOnlineResult(r, or, 0.0, new double[]{2.0, 3.0}, initX, MAX_ITERATIONS_ONLINE);
+        validateOnlineResult(r, or, 0.0f, new float[]{2.0f, 3.0f}, initX, MAX_ITERATIONS_ONLINE);
     }
 
     @Test
@@ -217,25 +217,25 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testOnlineAdam_Quadratic2D() {
         IObjectiveFunction obj = x -> {
-            double x1 = x.get(0) - 2.0;
-            double x2 = x.get(1) - 3.0;
+            float x1 = (float)x.get(0) - 2.0f;
+            float x2 = (float)x.get(1) - 3.0f;
             return x1 * x1 + x2 * x2;
         };
         IGradientFunction grad = x -> {
-            double x1 = x.get(0);
-            double x2 = x.get(1);
-            return Linalg.vector(new double[]{2.0 * (x1 - 2.0), 2.0 * (x2 - 3.0)});
+            float x1 = (float)x.get(0);
+            float x2 = (float)x.get(1);
+            return Linalg.vector(new float[]{2.0f * (x1 - 2.0f), 2.0f * (x2 - 3.0f)});
         };
 
         RereOnlineAdam optimizer = (RereOnlineAdam) Opts.onlineAdam();
-        optimizer.setLearningRate(0.1);
-        IVector initX = Linalg.vector(new double[]{0.0, 0.0});
+        optimizer.setLearningRate(0.1f);
+        IVector initX = Linalg.vector(new float[]{0.0f, 0.0f});
         optimizer.initialize(initX);
 
-        OnlineResult or = runOnlineOptimizer(optimizer, obj, grad, MAX_ITERATIONS_ONLINE, 1e-4);
+        OnlineResult or = runOnlineOptimizer(optimizer, obj, grad, MAX_ITERATIONS_ONLINE, 1e-4f);
 
         TestResult r = recorder.record("online_adam", "quadratic_2d");
-        validateOnlineResult(r, or, 0.0, new double[]{2.0, 3.0}, initX, MAX_ITERATIONS_ONLINE);
+        validateOnlineResult(r, or, 0.0f, new float[]{2.0f, 3.0f}, initX, MAX_ITERATIONS_ONLINE);
     }
 
     // ========================================================================
@@ -247,32 +247,32 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testLBFGS_Rosenbrock() {
         IObjectiveFunction obj = x -> {
-            double v1 = x.get(0);
-            double v2 = x.get(1);
-            double a = 1.0 - v1;
-            double b = v2 - v1 * v1;
+            float v1 = (float)x.get(0);
+            float v2 = (float)x.get(1);
+            float a = 1.0f - v1;
+            float b = v2 - v1 * v1;
             return a * a + 100.0 * b * b;
         };
         IGradientFunction grad = x -> {
-            double v1 = x.get(0);
-            double v2 = x.get(1);
-            double dx = -2.0 * (1.0 - v1) - 400.0 * v1 * (v2 - v1 * v1);
-            double dy = 200.0 * (v2 - v1 * v1);
-            return Linalg.vector(new double[]{dx, dy});
+            float v1 = (float)x.get(0);
+            float v2 = (float)x.get(1);
+            float dx = -2.0f * (1.0f - v1) - 400.0f * v1 * (v2 - v1 * v1);
+            float dy = 200.0f * (v2 - v1 * v1);
+            return Linalg.vector(new float[]{dx, dy});
         };
 
         // 经典难点初值 (-1.2, 1.0)；强 Wolfe 线搜索 + 修正后的停滞判定应能收敛到 (1,1)
         RereLBFGS optimizer = (RereLBFGS) Opts.lbfgs();
         optimizer.setMaxIterations(500);
         optimizer.setTolerance(1e-6);
-        IVector initX = Linalg.vector(new double[]{-1.2, 1.0});
+        IVector initX = Linalg.vector(new float[]{-1.2f, 1.0f});
 
         OptResult result = optimizer.optimize(initX, obj, grad);
 
         TestResult r = recorder.record("lbfgs", "rosenbrock");
         // Rosenbrock is a difficult function; use relaxed tolerance for point check
-        double valueError = Math.abs(result.getOptimalValue());
-        double pointError = 0.0;
+        float valueError = (float)Math.abs(result.getOptimalValue());
+        float pointError = 0.0f;
         if (result.getOptimalPoint() != null) {
             for (int i = 0; i < 2; i++) {
                 pointError += Math.abs(result.getOptimalPoint().get(i) - 1.0);
@@ -293,27 +293,27 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 20, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testCG_Rosenbrock() {
         IObjectiveFunction obj = x -> {
-            double v1 = x.get(0);
-            double v2 = x.get(1);
-            double a = 1.0 - v1;
-            double b = v2 - v1 * v1;
+            float v1 = (float)x.get(0);
+            float v2 = (float)x.get(1);
+            float a = 1.0f - v1;
+            float b = v2 - v1 * v1;
             return a * a + 100.0 * b * b;
         };
         IGradientFunction grad = x -> {
-            double v1 = x.get(0);
-            double v2 = x.get(1);
-            double dx = -2.0 * (1.0 - v1) - 400.0 * v1 * (v2 - v1 * v1);
-            double dy = 200.0 * (v2 - v1 * v1);
-            return Linalg.vector(new double[]{dx, dy});
+            float v1 = (float)x.get(0);
+            float v2 = (float)x.get(1);
+            float dx = -2.0f * (1.0f - v1) - 400.0f * v1 * (v2 - v1 * v1);
+            float dy = 200.0f * (v2 - v1 * v1);
+            return Linalg.vector(new float[]{dx, dy});
         };
 
         IOptimizer optimizer = Opts.conjugateGradient();
-        IVector initX = Linalg.vector(new double[]{-1.2, 1.0});
+        IVector initX = Linalg.vector(new float[]{-1.2f, 1.0f});
 
         OptResult result = optimizer.optimize(initX, obj, grad);
 
         TestResult r = recorder.record("cg", "rosenbrock");
-        validateBatchResult(r, result, 0.0, new double[]{1.0, 1.0}, initX, 500);
+        validateBatchResult(r, result, 0.0f, new float[]{1.0f, 1.0f}, initX, 500);
     }
 
     @Test
@@ -321,34 +321,34 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testOnlineSGD_Rosenbrock() {
         IObjectiveFunction obj = x -> {
-            double v1 = x.get(0);
-            double v2 = x.get(1);
-            double a = 1.0 - v1;
-            double b = v2 - v1 * v1;
+            float v1 = (float)x.get(0);
+            float v2 = (float)x.get(1);
+            float a = 1.0f - v1;
+            float b = v2 - v1 * v1;
             return a * a + 100.0 * b * b;
         };
         IGradientFunction grad = x -> {
-            double v1 = x.get(0);
-            double v2 = x.get(1);
-            double dx = -2.0 * (1.0 - v1) - 400.0 * v1 * (v2 - v1 * v1);
-            double dy = 200.0 * (v2 - v1 * v1);
-            return Linalg.vector(new double[]{dx, dy});
+            float v1 = (float)x.get(0);
+            float v2 = (float)x.get(1);
+            float dx = -2.0f * (1.0f - v1) - 400.0f * v1 * (v2 - v1 * v1);
+            float dy = 200.0f * (v2 - v1 * v1);
+            return Linalg.vector(new float[]{dx, dy});
         };
 
         // Online SGD on Rosenbrock: use a safer starting point and lower learning rate
         // Rosenbrock is very difficult for first-order methods; relax expectations
         RereOnlineSGD optimizer = (RereOnlineSGD) Opts.onlineSGD();
-        optimizer.setLearningRate(0.001);
-        IVector initX = Linalg.vector(new double[]{0.5, 0.5});
+        optimizer.setLearningRate(0.001f);
+        IVector initX = Linalg.vector(new float[]{0.5f, 0.5f});
         optimizer.initialize(initX);
 
         // Use tighter convergence threshold to get closer to optimum
-        OnlineResult or = runOnlineOptimizer(optimizer, obj, grad, MAX_ITERATIONS_ONLINE, 1e-4);
+        OnlineResult or = runOnlineOptimizer(optimizer, obj, grad, MAX_ITERATIONS_ONLINE, 1e-4f);
 
         TestResult r = recorder.record("online_sgd", "rosenbrock");
         // Rosenbrock is hard for SGD; use relaxed point tolerance
-        double valueError = Math.abs(or.finalLoss);
-        double pointError = 0.0;
+        float valueError = Math.abs(or.finalLoss);
+        float pointError = 0.0f;
         if (or.finalParams != null) {
             for (int i = 0; i < 2; i++) {
                 pointError += Math.abs(or.finalParams.get(i) - 1.0);
@@ -368,33 +368,33 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testOnlineAdam_Rosenbrock() {
         IObjectiveFunction obj = x -> {
-            double v1 = x.get(0);
-            double v2 = x.get(1);
-            double a = 1.0 - v1;
-            double b = v2 - v1 * v1;
+            float v1 = (float)x.get(0);
+            float v2 = (float)x.get(1);
+            float a = 1.0f - v1;
+            float b = v2 - v1 * v1;
             return a * a + 100.0 * b * b;
         };
         IGradientFunction grad = x -> {
-            double v1 = x.get(0);
-            double v2 = x.get(1);
-            double dx = -2.0 * (1.0 - v1) - 400.0 * v1 * (v2 - v1 * v1);
-            double dy = 200.0 * (v2 - v1 * v1);
-            return Linalg.vector(new double[]{dx, dy});
+            float v1 = (float)x.get(0);
+            float v2 = (float)x.get(1);
+            float dx = -2.0f * (1.0f - v1) - 400.0f * v1 * (v2 - v1 * v1);
+            float dy = 200.0f * (v2 - v1 * v1);
+            return Linalg.vector(new float[]{dx, dy});
         };
 
         // Online Adam on Rosenbrock: use a safer starting point
         RereOnlineAdam optimizer = (RereOnlineAdam) Opts.onlineAdam();
-        optimizer.setLearningRate(0.1);
-        IVector initX = Linalg.vector(new double[]{0.5, 0.5});
+        optimizer.setLearningRate(0.1f);
+        IVector initX = Linalg.vector(new float[]{0.5f, 0.5f});
         optimizer.initialize(initX);
 
         // Use tighter convergence threshold
-        OnlineResult or = runOnlineOptimizer(optimizer, obj, grad, MAX_ITERATIONS_ONLINE, 1e-4);
+        OnlineResult or = runOnlineOptimizer(optimizer, obj, grad, MAX_ITERATIONS_ONLINE, 1e-4f);
 
         TestResult r = recorder.record("online_adam", "rosenbrock");
         // Rosenbrock is hard for first-order methods; use relaxed point tolerance
-        double valueError = Math.abs(or.finalLoss);
-        double pointError = 0.0;
+        float valueError = Math.abs(or.finalLoss);
+        float pointError = 0.0f;
         if (or.finalParams != null) {
             for (int i = 0; i < 2; i++) {
                 pointError += Math.abs(or.finalParams.get(i) - 1.0);
@@ -420,30 +420,30 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testLBFGS_Himmelblau() {
         IObjectiveFunction obj = x -> {
-            double v1 = x.get(0);
-            double v2 = x.get(1);
-            double a = v1 * v1 + v2 - 11.0;
-            double b = v1 + v2 * v2 - 7.0;
+            float v1 = (float)x.get(0);
+            float v2 = (float)x.get(1);
+            float a = v1 * v1 + v2 - 11.0f;
+            float b = v1 + v2 * v2 - 7.0f;
             return a * a + b * b;
         };
         IGradientFunction grad = x -> {
-            double v1 = x.get(0);
-            double v2 = x.get(1);
-            double a = v1 * v1 + v2 - 11.0;
-            double b = v1 + v2 * v2 - 7.0;
-            double dx = 4.0 * v1 * a + 2.0 * b;
-            double dy = 2.0 * a + 4.0 * v2 * b;
-            return Linalg.vector(new double[]{dx, dy});
+            float v1 = (float)x.get(0);
+            float v2 = (float)x.get(1);
+            float a = v1 * v1 + v2 - 11.0f;
+            float b = v1 + v2 * v2 - 7.0f;
+            float dx = 4.0f * v1 * a + 2.0f * b;
+            float dy = 2.0f * a + 4.0f * v2 * b;
+            return Linalg.vector(new float[]{dx, dy});
         };
 
         IOptimizer optimizer = Opts.lbfgs();
-        IVector initX = Linalg.vector(new double[]{0.0, 0.0});
+        IVector initX = Linalg.vector(new float[]{0.0f, 0.0f});
 
         OptResult result = optimizer.optimize(initX, obj, grad);
 
         TestResult r = recorder.record("lbfgs", "himmelblau");
         // Himmelblau has multiple minima, all with f=0. Just verify convergence to near-zero.
-        validateBatchResultValueOnly(r, result, 0.0, initX, 200);
+        validateBatchResultValueOnly(r, result, 0.0f, initX, 200);
     }
 
     @Test
@@ -451,29 +451,29 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 20, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testCG_Himmelblau() {
         IObjectiveFunction obj = x -> {
-            double v1 = x.get(0);
-            double v2 = x.get(1);
-            double a = v1 * v1 + v2 - 11.0;
-            double b = v1 + v2 * v2 - 7.0;
+            float v1 = (float)x.get(0);
+            float v2 = (float)x.get(1);
+            float a = v1 * v1 + v2 - 11.0f;
+            float b = v1 + v2 * v2 - 7.0f;
             return a * a + b * b;
         };
         IGradientFunction grad = x -> {
-            double v1 = x.get(0);
-            double v2 = x.get(1);
-            double a = v1 * v1 + v2 - 11.0;
-            double b = v1 + v2 * v2 - 7.0;
-            double dx = 4.0 * v1 * a + 2.0 * b;
-            double dy = 2.0 * a + 4.0 * v2 * b;
-            return Linalg.vector(new double[]{dx, dy});
+            float v1 = (float)x.get(0);
+            float v2 = (float)x.get(1);
+            float a = v1 * v1 + v2 - 11.0f;
+            float b = v1 + v2 * v2 - 7.0f;
+            float dx = 4.0f * v1 * a + 2.0f * b;
+            float dy = 2.0f * a + 4.0f * v2 * b;
+            return Linalg.vector(new float[]{dx, dy});
         };
 
         IOptimizer optimizer = Opts.conjugateGradient();
-        IVector initX = Linalg.vector(new double[]{0.0, 0.0});
+        IVector initX = Linalg.vector(new float[]{0.0f, 0.0f});
 
         OptResult result = optimizer.optimize(initX, obj, grad);
 
         TestResult r = recorder.record("cg", "himmelblau");
-        validateBatchResultValueOnly(r, result, 0.0, initX, 500);
+        validateBatchResultValueOnly(r, result, 0.0f, initX, 500);
     }
 
     // ========================================================================
@@ -485,29 +485,29 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testLBFGS_Quadratic3D() {
         IObjectiveFunction obj = x -> {
-            double v1 = x.get(0) - 1.0;
-            double v2 = x.get(1) + 2.0;
-            double v3 = x.get(2) - 3.0;
+            float v1 = (float)x.get(0) - 1.0f;
+            float v2 = (float)x.get(1) + 2.0f;
+            float v3 = (float)x.get(2) - 3.0f;
             return v1 * v1 + 2.0 * v2 * v2 + 3.0 * v3 * v3;
         };
         IGradientFunction grad = x -> {
-            double v1 = x.get(0);
-            double v2 = x.get(1);
-            double v3 = x.get(2);
-            return Linalg.vector(new double[]{
-                2.0 * (v1 - 1.0),
-                4.0 * (v2 + 2.0),
-                6.0 * (v3 - 3.0)
+            float v1 = (float)x.get(0);
+            float v2 = (float)x.get(1);
+            float v3 = (float)x.get(2);
+            return Linalg.vector(new float[]{
+                2.0f * (v1 - 1.0f),
+                4.0f * (v2 + 2.0f),
+                6.0f * (v3 - 3.0f)
             });
         };
 
         IOptimizer optimizer = Opts.lbfgs();
-        IVector initX = Linalg.vector(new double[]{0.0, 0.0, 0.0});
+        IVector initX = Linalg.vector(new float[]{0.0f, 0.0f, 0.0f});
 
         OptResult result = optimizer.optimize(initX, obj, grad);
 
         TestResult r = recorder.record("lbfgs", "quadratic_3d");
-        validateBatchResult(r, result, 0.0, new double[]{1.0, -2.0, 3.0}, initX, 100);
+        validateBatchResult(r, result, 0.0f, new float[]{1.0f, -2.0f, 3.0f}, initX, 100);
     }
 
     @Test
@@ -515,29 +515,29 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testCG_Quadratic3D() {
         IObjectiveFunction obj = x -> {
-            double v1 = x.get(0) - 1.0;
-            double v2 = x.get(1) + 2.0;
-            double v3 = x.get(2) - 3.0;
+            float v1 = (float)x.get(0) - 1.0f;
+            float v2 = (float)x.get(1) + 2.0f;
+            float v3 = (float)x.get(2) - 3.0f;
             return v1 * v1 + 2.0 * v2 * v2 + 3.0 * v3 * v3;
         };
         IGradientFunction grad = x -> {
-            double v1 = x.get(0);
-            double v2 = x.get(1);
-            double v3 = x.get(2);
-            return Linalg.vector(new double[]{
-                2.0 * (v1 - 1.0),
-                4.0 * (v2 + 2.0),
-                6.0 * (v3 - 3.0)
+            float v1 = (float)x.get(0);
+            float v2 = (float)x.get(1);
+            float v3 = (float)x.get(2);
+            return Linalg.vector(new float[]{
+                2.0f * (v1 - 1.0f),
+                4.0f * (v2 + 2.0f),
+                6.0f * (v3 - 3.0f)
             });
         };
 
         IOptimizer optimizer = Opts.conjugateGradient();
-        IVector initX = Linalg.vector(new double[]{0.0, 0.0, 0.0});
+        IVector initX = Linalg.vector(new float[]{0.0f, 0.0f, 0.0f});
 
         OptResult result = optimizer.optimize(initX, obj, grad);
 
         TestResult r = recorder.record("cg", "quadratic_3d");
-        validateBatchResult(r, result, 0.0, new double[]{1.0, -2.0, 3.0}, initX, 300);
+        validateBatchResult(r, result, 0.0f, new float[]{1.0f, -2.0f, 3.0f}, initX, 300);
     }
 
     @Test
@@ -545,31 +545,31 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testOnlineAdam_Quadratic3D() {
         IObjectiveFunction obj = x -> {
-            double v1 = x.get(0) - 1.0;
-            double v2 = x.get(1) + 2.0;
-            double v3 = x.get(2) - 3.0;
+            float v1 = (float)x.get(0) - 1.0f;
+            float v2 = (float)x.get(1) + 2.0f;
+            float v3 = (float)x.get(2) - 3.0f;
             return v1 * v1 + 2.0 * v2 * v2 + 3.0 * v3 * v3;
         };
         IGradientFunction grad = x -> {
-            double v1 = x.get(0);
-            double v2 = x.get(1);
-            double v3 = x.get(2);
-            return Linalg.vector(new double[]{
-                2.0 * (v1 - 1.0),
-                4.0 * (v2 + 2.0),
-                6.0 * (v3 - 3.0)
+            float v1 = (float)x.get(0);
+            float v2 = (float)x.get(1);
+            float v3 = (float)x.get(2);
+            return Linalg.vector(new float[]{
+                2.0f * (v1 - 1.0f),
+                4.0f * (v2 + 2.0f),
+                6.0f * (v3 - 3.0f)
             });
         };
 
         RereOnlineAdam optimizer = (RereOnlineAdam) Opts.onlineAdam();
-        optimizer.setLearningRate(0.1);
-        IVector initX = Linalg.vector(new double[]{0.0, 0.0, 0.0});
+        optimizer.setLearningRate(0.1f);
+        IVector initX = Linalg.vector(new float[]{0.0f, 0.0f, 0.0f});
         optimizer.initialize(initX);
 
-        OnlineResult or = runOnlineOptimizer(optimizer, obj, grad, MAX_ITERATIONS_ONLINE, 1e-4);
+        OnlineResult or = runOnlineOptimizer(optimizer, obj, grad, MAX_ITERATIONS_ONLINE, 1e-4f);
 
         TestResult r = recorder.record("online_adam", "quadratic_3d");
-        validateOnlineResult(r, or, 0.0, new double[]{1.0, -2.0, 3.0}, initX, MAX_ITERATIONS_ONLINE);
+        validateOnlineResult(r, or, 0.0f, new float[]{1.0f, -2.0f, 3.0f}, initX, MAX_ITERATIONS_ONLINE);
     }
 
     // ========================================================================
@@ -582,31 +582,31 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testLBFGS_Beale() {
         IObjectiveFunction obj = x -> {
-            double v1 = x.get(0);
-            double v2 = x.get(1);
-            double a = 1.5 - v1 + v1 * v2;
-            double b = 2.25 - v1 + v1 * v2 * v2;
-            double c = 2.625 - v1 + v1 * v2 * v2 * v2;
+            float v1 = (float)x.get(0);
+            float v2 = (float)x.get(1);
+            float a = 1.5f - v1 + v1 * v2;
+            float b = 2.25f - v1 + v1 * v2 * v2;
+            float c = 2.625f - v1 + v1 * v2 * v2 * v2;
             return a * a + b * b + c * c;
         };
         IGradientFunction grad = x -> {
-            double v1 = x.get(0);
-            double v2 = x.get(1);
-            double a = 1.5 - v1 + v1 * v2;
-            double b = 2.25 - v1 + v1 * v2 * v2;
-            double c = 2.625 - v1 + v1 * v2 * v2 * v2;
-            double dx = 2.0 * a * (-1.0 + v2) + 2.0 * b * (-1.0 + v2 * v2) + 2.0 * c * (-1.0 + v2 * v2 * v2);
-            double dy = 2.0 * a * v1 + 2.0 * b * (2.0 * v1 * v2) + 2.0 * c * (3.0 * v1 * v2 * v2);
-            return Linalg.vector(new double[]{dx, dy});
+            float v1 = (float)x.get(0);
+            float v2 = (float)x.get(1);
+            float a = 1.5f - v1 + v1 * v2;
+            float b = 2.25f - v1 + v1 * v2 * v2;
+            float c = 2.625f - v1 + v1 * v2 * v2 * v2;
+            float dx = 2.0f * a * (-1.0f + v2) + 2.0f * b * (-1.0f + v2 * v2) + 2.0f * c * (-1.0f + v2 * v2 * v2);
+            float dy = 2.0f * a * v1 + 2.0f * b * (2.0f * v1 * v2) + 2.0f * c * (3.0f * v1 * v2 * v2);
+            return Linalg.vector(new float[]{dx, dy});
         };
 
         IOptimizer optimizer = Opts.lbfgs();
-        IVector initX = Linalg.vector(new double[]{1.0, 1.0});
+        IVector initX = Linalg.vector(new float[]{1.0f, 1.0f});
 
         OptResult result = optimizer.optimize(initX, obj, grad);
 
         TestResult r = recorder.record("lbfgs", "beale");
-        validateBatchResult(r, result, 0.0, new double[]{3.0, 0.5}, initX, 200);
+        validateBatchResult(r, result, 0.0f, new float[]{3.0f, 0.5f}, initX, 200);
     }
 
     @Test
@@ -614,31 +614,31 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 20, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testCG_Beale() {
         IObjectiveFunction obj = x -> {
-            double v1 = x.get(0);
-            double v2 = x.get(1);
-            double a = 1.5 - v1 + v1 * v2;
-            double b = 2.25 - v1 + v1 * v2 * v2;
-            double c = 2.625 - v1 + v1 * v2 * v2 * v2;
+            float v1 = (float)x.get(0);
+            float v2 = (float)x.get(1);
+            float a = 1.5f - v1 + v1 * v2;
+            float b = 2.25f - v1 + v1 * v2 * v2;
+            float c = 2.625f - v1 + v1 * v2 * v2 * v2;
             return a * a + b * b + c * c;
         };
         IGradientFunction grad = x -> {
-            double v1 = x.get(0);
-            double v2 = x.get(1);
-            double a = 1.5 - v1 + v1 * v2;
-            double b = 2.25 - v1 + v1 * v2 * v2;
-            double c = 2.625 - v1 + v1 * v2 * v2 * v2;
-            double dx = 2.0 * a * (-1.0 + v2) + 2.0 * b * (-1.0 + v2 * v2) + 2.0 * c * (-1.0 + v2 * v2 * v2);
-            double dy = 2.0 * a * v1 + 2.0 * b * (2.0 * v1 * v2) + 2.0 * c * (3.0 * v1 * v2 * v2);
-            return Linalg.vector(new double[]{dx, dy});
+            float v1 = (float)x.get(0);
+            float v2 = (float)x.get(1);
+            float a = 1.5f - v1 + v1 * v2;
+            float b = 2.25f - v1 + v1 * v2 * v2;
+            float c = 2.625f - v1 + v1 * v2 * v2 * v2;
+            float dx = 2.0f * a * (-1.0f + v2) + 2.0f * b * (-1.0f + v2 * v2) + 2.0f * c * (-1.0f + v2 * v2 * v2);
+            float dy = 2.0f * a * v1 + 2.0f * b * (2.0f * v1 * v2) + 2.0f * c * (3.0f * v1 * v2 * v2);
+            return Linalg.vector(new float[]{dx, dy});
         };
 
         IOptimizer optimizer = Opts.conjugateGradient();
-        IVector initX = Linalg.vector(new double[]{1.0, 1.0});
+        IVector initX = Linalg.vector(new float[]{1.0f, 1.0f});
 
         OptResult result = optimizer.optimize(initX, obj, grad);
 
         TestResult r = recorder.record("cg", "beale");
-        validateBatchResult(r, result, 0.0, new double[]{3.0, 0.5}, initX, 500);
+        validateBatchResult(r, result, 0.0f, new float[]{3.0f, 0.5f}, initX, 500);
     }
 
     // ========================================================================
@@ -658,7 +658,7 @@ public class ComprehensiveOptimizeTest {
         assertEquals(0, optimizer.getCurrentStep(), "Step should be 0 initially");
 
         // Test initialize
-        IVector init = Linalg.vector(new double[]{1.0, 2.0});
+        IVector init = Linalg.vector(new float[]{1.0f, 2.0f});
         optimizer.initialize(init);
         assertTrue(optimizer.isInitialized(), "Should be initialized after initialize()");
         IVector params = optimizer.getCurrentParams();
@@ -686,7 +686,7 @@ public class ComprehensiveOptimizeTest {
         assertEquals(0, optimizer.getCurrentStep(), "Step should be 0 initially");
 
         // Test initialize
-        IVector init = Linalg.vector(new double[]{1.0, 2.0, 3.0});
+        IVector init = Linalg.vector(new float[]{1.0f, 2.0f, 3.0f});
         optimizer.initialize(init);
         assertTrue(optimizer.isInitialized(), "Should be initialized after initialize()");
         IVector params = optimizer.getCurrentParams();
@@ -704,10 +704,10 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testOnlineSGD_Clone() {
         RereOnlineSGD original = (RereOnlineSGD) Opts.onlineSGD();
-        original.setLearningRate(0.05);
-        original.setMomentum(0.9);
+        original.setLearningRate(0.05f);
+        original.setMomentum(0.9f);
 
-        IVector init = Linalg.vector(new double[]{1.0, 2.0});
+        IVector init = Linalg.vector(new float[]{1.0f, 2.0f});
         original.initialize(init);
 
         IOnlineOptimizer cloned = original.clone();
@@ -729,10 +729,10 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testOnlineAdam_Clone() {
         RereOnlineAdam original = (RereOnlineAdam) Opts.onlineAdam();
-        original.setLearningRate(0.01);
-        original.setBeta1(0.95);
+        original.setLearningRate(0.01f);
+        original.setBeta1(0.95f);
 
-        IVector init = Linalg.vector(new double[]{1.0, 2.0});
+        IVector init = Linalg.vector(new float[]{1.0f, 2.0f});
         original.initialize(init);
 
         IOnlineOptimizer cloned = original.clone();
@@ -753,21 +753,21 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testOnlineSGD_LearningRateDecay() {
         RereOnlineSGD optimizer = (RereOnlineSGD) Opts.onlineSGD();
-        optimizer.setLearningRate(0.1);
-        optimizer.setLrDecayRate(0.1);
+        optimizer.setLearningRate(0.1f);
+        optimizer.setLrDecayRate(0.1f);
         optimizer.setLrDecayStep(10);
 
-        IVector init = Linalg.vector(new double[]{1.0});
+        IVector init = Linalg.vector(new float[]{1.0f});
         optimizer.initialize(init);
 
-        double initialLR = optimizer.getCurrentLearningRate();
+        float initialLR = optimizer.getCurrentLearningRate();
 
         // Run 10 steps
         for (int i = 0; i < 10; i++) {
-            optimizer.step(Linalg.vector(new double[]{0.1}));
+            optimizer.step(Linalg.vector(new float[]{0.1f}));
         }
 
-        double afterDecayLR = optimizer.getCurrentLearningRate();
+        float afterDecayLR = optimizer.getCurrentLearningRate();
 
         TestResult r = recorder.record("online_sgd", "lr_decay");
         assertTrue(afterDecayLR < initialLR, "Learning rate should decay");
@@ -779,20 +779,20 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testOnlineAdam_LearningRateDecay() {
         RereOnlineAdam optimizer = (RereOnlineAdam) Opts.onlineAdam();
-        optimizer.setLearningRate(0.1);
-        optimizer.setLrDecayRate(0.1);
+        optimizer.setLearningRate(0.1f);
+        optimizer.setLrDecayRate(0.1f);
         optimizer.setLrDecayStep(10);
 
-        IVector init = Linalg.vector(new double[]{1.0});
+        IVector init = Linalg.vector(new float[]{1.0f});
         optimizer.initialize(init);
 
-        double initialLR = optimizer.getCurrentLearningRate();
+        float initialLR = optimizer.getCurrentLearningRate();
 
         for (int i = 0; i < 10; i++) {
-            optimizer.step(Linalg.vector(new double[]{0.1}));
+            optimizer.step(Linalg.vector(new float[]{0.1f}));
         }
 
-        double afterDecayLR = optimizer.getCurrentLearningRate();
+        float afterDecayLR = optimizer.getCurrentLearningRate();
 
         TestResult r = recorder.record("online_adam", "lr_decay");
         assertTrue(afterDecayLR < initialLR, "Learning rate should decay");
@@ -811,11 +811,11 @@ public class ComprehensiveOptimizeTest {
         TestResult r = recorder.record("lbfgs", "null_params");
 
         IObjectiveFunction obj = x -> x.get(0) * x.get(0);
-        IGradientFunction grad = x -> Linalg.vector(new double[]{2.0 * x.get(0)});
+        IGradientFunction grad = x -> Linalg.vector(new float[]{2.0f * (float)x.get(0)});
 
         assertThrows(IllegalArgumentException.class, () -> optimizer.optimize(null, obj, grad));
-        assertThrows(IllegalArgumentException.class, () -> optimizer.optimize(Linalg.vector(new double[]{1.0}), null, grad));
-        assertThrows(IllegalArgumentException.class, () -> optimizer.optimize(Linalg.vector(new double[]{1.0}), obj, null));
+        assertThrows(IllegalArgumentException.class, () -> optimizer.optimize(Linalg.vector(new float[]{1.0f}), null, grad));
+        assertThrows(IllegalArgumentException.class, () -> optimizer.optimize(Linalg.vector(new float[]{1.0f}), obj, null));
 
         r.pass("null parameter exceptions thrown correctly");
     }
@@ -829,7 +829,7 @@ public class ComprehensiveOptimizeTest {
 
         assertThrows(IllegalArgumentException.class, () -> optimizer.initialize(null));
 
-        IVector init = Linalg.vector(new double[]{1.0});
+        IVector init = Linalg.vector(new float[]{1.0f});
         optimizer.initialize(init);
 
         assertThrows(IllegalArgumentException.class, () -> optimizer.step(null));
@@ -844,13 +844,13 @@ public class ComprehensiveOptimizeTest {
         IOnlineOptimizer optimizer = Opts.onlineAdam();
         TestResult r = recorder.record("online_adam", "invalid_gradient");
 
-        IVector init = Linalg.vector(new double[]{1.0, 2.0});
+        IVector init = Linalg.vector(new float[]{1.0f, 2.0f});
         optimizer.initialize(init);
 
         assertThrows(IllegalArgumentException.class,
-            () -> optimizer.step(Linalg.vector(new double[]{Double.NaN, 0.0})));
+            () -> optimizer.step(Linalg.vector(new float[]{Float.NaN, 0.0f})));
         assertThrows(IllegalArgumentException.class,
-            () -> optimizer.step(Linalg.vector(new double[]{Double.POSITIVE_INFINITY, 0.0})));
+            () -> optimizer.step(Linalg.vector(new float[]{Float.POSITIVE_INFINITY, 0.0f})));
 
         r.pass("invalid gradient exceptions thrown correctly");
     }
@@ -870,10 +870,10 @@ public class ComprehensiveOptimizeTest {
         // Subject to: x0 + x1 <= 4, x0 >= 0, x1 >= 0
         // Optimal: x0=0, x1=4, value=-8
         try {
-            IVector c = Linalg.vector(new double[]{-1.0, -2.0});
+            IVector c = Linalg.vector(new float[]{-1.0f, -2.0f});
             // A_ub * x <= b_ub  =>  [1, 1] * [x0, x1]^T <= 4
-            var A_ub = com.yishape.lab.math.linalg.IMatrix.of(new double[][]{{1.0, 1.0}});
-            IVector b_ub = Linalg.vector(new double[]{4.0});
+            var A_ub = com.yishape.lab.math.linalg.IMatrix.of(new float[][]{{1.0f, 1.0f}});
+            IVector b_ub = Linalg.vector(new float[]{4.0f});
 
             OptResult result = solver.solve(c, A_ub, b_ub);
 
@@ -882,21 +882,21 @@ public class ComprehensiveOptimizeTest {
                 return;
             }
 
-            double optimalValue = result.getOptimalValue();
+            float optimalValue = (float)result.getOptimalValue();
             IVector optimalPoint = result.getOptimalPoint();
 
             // Verify result is finite
-            if (Double.isNaN(optimalValue) || Double.isInfinite(optimalValue)) {
+            if (Float.isNaN(optimalValue) || Float.isInfinite(optimalValue)) {
                 r.fail("optimal value is NaN or infinite", optimalValue, -8.0);
                 return;
             }
 
             // For simplex, verify the solution is reasonable (close to x0=0, x1=4)
             if (optimalPoint != null && optimalPoint.size() >= 2) {
-                double x0 = optimalPoint.get(0);
-                double x1 = optimalPoint.get(1);
-                double valError = Math.abs(optimalValue - (-8.0));
-                double pointError = Math.abs(x0 - 0.0) + Math.abs(x1 - 4.0);
+                float x0 = (float)optimalPoint.get(0);
+                float x1 = (float)optimalPoint.get(1);
+                float valError = Math.abs(optimalValue - (-8.0f));
+                float pointError = Math.abs(x0 - 0.0f) + Math.abs(x1 - 4.0f);
 
                 if (valError < LOOSE_EPS && pointError < LOOSE_EPS) {
                     r.pass("converged to correct optimum: value=" + optimalValue +
@@ -926,12 +926,12 @@ public class ComprehensiveOptimizeTest {
         // Constraints: x + 2y <= 8, 3x + 2y <= 12, x >= 0, y >= 0
         // Optimal: x=2, y=3, profit=21 => minimized value = -21
         try {
-            IVector c = Linalg.vector(new double[]{-3.0, -5.0});
-            var A_ub = com.yishape.lab.math.linalg.IMatrix.of(new double[][]{
-                {1.0, 2.0},
-                {3.0, 2.0}
+            IVector c = Linalg.vector(new float[]{-3.0f, -5.0f});
+            var A_ub = com.yishape.lab.math.linalg.IMatrix.of(new float[][]{
+                {1.0f, 2.0f},
+                {3.0f, 2.0f}
             });
-            IVector b_ub = Linalg.vector(new double[]{8.0, 12.0});
+            IVector b_ub = Linalg.vector(new float[]{8.0f, 12.0f});
 
             OptResult result = solver.solve(c, A_ub, b_ub);
 
@@ -940,19 +940,19 @@ public class ComprehensiveOptimizeTest {
                 return;
             }
 
-            double optimalValue = result.getOptimalValue();
+            float optimalValue = (float)result.getOptimalValue();
 
-            if (Double.isNaN(optimalValue) || Double.isInfinite(optimalValue)) {
+            if (Float.isNaN(optimalValue) || Float.isInfinite(optimalValue)) {
                 r.fail("optimal value is NaN or infinite", optimalValue, -21.0);
                 return;
             }
 
             IVector optimalPoint = result.getOptimalPoint();
             if (optimalPoint != null && optimalPoint.size() >= 2) {
-                double x = optimalPoint.get(0);
-                double y = optimalPoint.get(1);
-                double valError = Math.abs(optimalValue - (-21.0));
-                double pointError = Math.abs(x - 2.0) + Math.abs(y - 3.0);
+                float x = (float)optimalPoint.get(0);
+                float y = (float)optimalPoint.get(1);
+                float valError = Math.abs(optimalValue - (-21.0f));
+                float pointError = Math.abs(x - 2.0f) + Math.abs(y - 3.0f);
 
                 if (valError < LOOSE_EPS && pointError < LOOSE_EPS) {
                     r.pass("converged to correct optimum");
@@ -977,34 +977,34 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testLBFGS_Quadratic10D() {
         int n = 10;
-        double[] target = new double[n];
+        float[] target = new float[n];
         for (int i = 0; i < n; i++) target[i] = i + 1;
 
         IObjectiveFunction obj = x -> {
-            double sum = 0.0;
+            float sum = 0.0f;
             for (int i = 0; i < n; i++) {
-                double diff = x.get(i) - target[i];
+                float diff = (float)x.get(i) - target[i];
                 sum += diff * diff;
             }
             return sum;
         };
         IGradientFunction grad = x -> {
-            double[] g = new double[n];
+            float[] g = new float[n];
             for (int i = 0; i < n; i++) {
-                g[i] = 2.0 * (x.get(i) - target[i]);
+                g[i] = 2.0f * ((float)x.get(i) - target[i]);
             }
             return Linalg.vector(g);
         };
 
-        double[] initArr = new double[n];
-        for (int i = 0; i < n; i++) initArr[i] = 0.0;
+        float[] initArr = new float[n];
+        for (int i = 0; i < n; i++) initArr[i] = 0.0f;
         IVector initX = Linalg.vector(initArr);
 
         IOptimizer optimizer = Opts.lbfgs();
         OptResult result = optimizer.optimize(initX, obj, grad);
 
         TestResult r = recorder.record("lbfgs", "quadratic_10d");
-        validateBatchResult(r, result, 0.0, target, initX, 200);
+        validateBatchResult(r, result, 0.0f, target, initX, 200);
     }
 
     @Test
@@ -1012,34 +1012,34 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 20, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testCG_Quadratic10D() {
         int n = 10;
-        double[] target = new double[n];
+        float[] target = new float[n];
         for (int i = 0; i < n; i++) target[i] = i + 1;
 
         IObjectiveFunction obj = x -> {
-            double sum = 0.0;
+            float sum = 0.0f;
             for (int i = 0; i < n; i++) {
-                double diff = x.get(i) - target[i];
+                float diff = (float)x.get(i) - target[i];
                 sum += diff * diff;
             }
             return sum;
         };
         IGradientFunction grad = x -> {
-            double[] g = new double[n];
+            float[] g = new float[n];
             for (int i = 0; i < n; i++) {
-                g[i] = 2.0 * (x.get(i) - target[i]);
+                g[i] = 2.0f * ((float)x.get(i) - target[i]);
             }
             return Linalg.vector(g);
         };
 
-        double[] initArr = new double[n];
-        for (int i = 0; i < n; i++) initArr[i] = 0.0;
+        float[] initArr = new float[n];
+        for (int i = 0; i < n; i++) initArr[i] = 0.0f;
         IVector initX = Linalg.vector(initArr);
 
         IOptimizer optimizer = Opts.conjugateGradient();
         OptResult result = optimizer.optimize(initX, obj, grad);
 
         TestResult r = recorder.record("cg", "quadratic_10d");
-        validateBatchResult(r, result, 0.0, target, initX, 500);
+        validateBatchResult(r, result, 0.0f, target, initX, 500);
     }
 
     // ========================================================================
@@ -1051,25 +1051,25 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testLBFGS_Matyas() {
         IObjectiveFunction obj = x -> {
-            double v1 = x.get(0);
-            double v2 = x.get(1);
+            float v1 = (float)x.get(0);
+            float v2 = (float)x.get(1);
             return 0.26 * (v1 * v1 + v2 * v2) - 0.48 * v1 * v2;
         };
         IGradientFunction grad = x -> {
-            double v1 = x.get(0);
-            double v2 = x.get(1);
-            double dx = 0.52 * v1 - 0.48 * v2;
-            double dy = 0.52 * v2 - 0.48 * v1;
-            return Linalg.vector(new double[]{dx, dy});
+            float v1 = (float)x.get(0);
+            float v2 = (float)x.get(1);
+            float dx = 0.52f * v1 - 0.48f * v2;
+            float dy = 0.52f * v2 - 0.48f * v1;
+            return Linalg.vector(new float[]{dx, dy});
         };
 
         IOptimizer optimizer = Opts.lbfgs();
-        IVector initX = Linalg.vector(new double[]{5.0, -5.0});
+        IVector initX = Linalg.vector(new float[]{5.0f, -5.0f});
 
         OptResult result = optimizer.optimize(initX, obj, grad);
 
         TestResult r = recorder.record("lbfgs", "matyas");
-        validateBatchResult(r, result, 0.0, new double[]{0.0, 0.0}, initX, 100);
+        validateBatchResult(r, result, 0.0f, new float[]{0.0f, 0.0f}, initX, 100);
     }
 
     @Test
@@ -1077,27 +1077,27 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testOnlineAdam_Matyas() {
         IObjectiveFunction obj = x -> {
-            double v1 = x.get(0);
-            double v2 = x.get(1);
+            float v1 = (float)x.get(0);
+            float v2 = (float)x.get(1);
             return 0.26 * (v1 * v1 + v2 * v2) - 0.48 * v1 * v2;
         };
         IGradientFunction grad = x -> {
-            double v1 = x.get(0);
-            double v2 = x.get(1);
-            double dx = 0.52 * v1 - 0.48 * v2;
-            double dy = 0.52 * v2 - 0.48 * v1;
-            return Linalg.vector(new double[]{dx, dy});
+            float v1 = (float)x.get(0);
+            float v2 = (float)x.get(1);
+            float dx = 0.52f * v1 - 0.48f * v2;
+            float dy = 0.52f * v2 - 0.48f * v1;
+            return Linalg.vector(new float[]{dx, dy});
         };
 
         RereOnlineAdam optimizer = (RereOnlineAdam) Opts.onlineAdam();
-        optimizer.setLearningRate(0.1);
-        IVector initX = Linalg.vector(new double[]{5.0, -5.0});
+        optimizer.setLearningRate(0.1f);
+        IVector initX = Linalg.vector(new float[]{5.0f, -5.0f});
         optimizer.initialize(initX);
 
-        OnlineResult or = runOnlineOptimizer(optimizer, obj, grad, MAX_ITERATIONS_ONLINE, 1e-4);
+        OnlineResult or = runOnlineOptimizer(optimizer, obj, grad, MAX_ITERATIONS_ONLINE, 1e-4f);
 
         TestResult r = recorder.record("online_adam", "matyas");
-        validateOnlineResult(r, or, 0.0, new double[]{0.0, 0.0}, initX, MAX_ITERATIONS_ONLINE);
+        validateOnlineResult(r, or, 0.0f, new float[]{0.0f, 0.0f}, initX, MAX_ITERATIONS_ONLINE);
     }
 
     // ========================================================================
@@ -1109,25 +1109,25 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testOnlineSGD_WithMomentum() {
         IObjectiveFunction obj = x -> {
-            double v = x.get(0);
+            float v = (float)x.get(0);
             return v * v;
         };
         IGradientFunction grad = x -> {
-            double v = x.get(0);
-            return Linalg.vector(new double[]{2.0 * v});
+            float v = (float)x.get(0);
+            return Linalg.vector(new float[]{2.0f * v});
         };
 
         RereOnlineSGD optimizer = (RereOnlineSGD) Opts.onlineSGD();
-        optimizer.setLearningRate(0.1);
-        optimizer.setMomentum(0.9);
+        optimizer.setLearningRate(0.1f);
+        optimizer.setMomentum(0.9f);
 
-        IVector initX = Linalg.vector(new double[]{5.0});
+        IVector initX = Linalg.vector(new float[]{5.0f});
         optimizer.initialize(initX);
 
-        OnlineResult or = runOnlineOptimizer(optimizer, obj, grad, MAX_ITERATIONS_ONLINE, 1e-6);
+        OnlineResult or = runOnlineOptimizer(optimizer, obj, grad, MAX_ITERATIONS_ONLINE, 1e-6f);
 
         TestResult r = recorder.record("online_sgd_momentum", "quadratic_1d");
-        validateOnlineResult(r, or, 0.0, new double[]{0.0}, initX, MAX_ITERATIONS_ONLINE);
+        validateOnlineResult(r, or, 0.0f, new float[]{0.0f}, initX, MAX_ITERATIONS_ONLINE);
     }
 
     @Test
@@ -1135,25 +1135,25 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testOnlineAdam_AMSGrad() {
         IObjectiveFunction obj = x -> {
-            double v = x.get(0);
+            float v = (float)x.get(0);
             return v * v;
         };
         IGradientFunction grad = x -> {
-            double v = x.get(0);
-            return Linalg.vector(new double[]{2.0 * v});
+            float v = (float)x.get(0);
+            return Linalg.vector(new float[]{2.0f * v});
         };
 
         RereOnlineAdam optimizer = (RereOnlineAdam) Opts.onlineAdam();
         optimizer.setAmsgrad(true);
-        optimizer.setLearningRate(0.1);
+        optimizer.setLearningRate(0.1f);
 
-        IVector initX = Linalg.vector(new double[]{5.0});
+        IVector initX = Linalg.vector(new float[]{5.0f});
         optimizer.initialize(initX);
 
-        OnlineResult or = runOnlineOptimizer(optimizer, obj, grad, MAX_ITERATIONS_ONLINE, 1e-4);
+        OnlineResult or = runOnlineOptimizer(optimizer, obj, grad, MAX_ITERATIONS_ONLINE, 1e-4f);
 
         TestResult r = recorder.record("online_adam_amsgrad", "quadratic_1d");
-        validateOnlineResult(r, or, 0.0, new double[]{0.0}, initX, MAX_ITERATIONS_ONLINE);
+        validateOnlineResult(r, or, 0.0f, new float[]{0.0f}, initX, MAX_ITERATIONS_ONLINE);
     }
 
     // ========================================================================
@@ -1167,14 +1167,14 @@ public class ComprehensiveOptimizeTest {
                                             IObjectiveFunction obj,
                                             IGradientFunction grad,
                                             int maxSteps,
-                                            double convergenceThreshold) {
+                                            float convergenceThreshold) {
         IVector currentParams = optimizer.getCurrentParams();
-        double finalLoss = obj.computeObjective(currentParams);
+        float finalLoss = (float)obj.computeObjective(currentParams);
         int steps = 0;
 
         for (int i = 0; i < maxSteps; i++) {
             IVector gradient = grad.computeGradient(currentParams);
-            double loss = obj.computeObjective(currentParams);
+            float loss = (float)obj.computeObjective(currentParams);
             currentParams = optimizer.step(gradient, loss);
             finalLoss = loss;
             steps = i + 1;
@@ -1191,7 +1191,7 @@ public class ComprehensiveOptimizeTest {
      * Validate a batch optimizer result against expected optimal value and point.
      */
     private void validateBatchResult(TestResult r, OptResult result,
-                                     double expectedValue, double[] expectedPoint,
+                                     float expectedValue, float[] expectedPoint,
                                      IVector initX, int maxReasonableIterations) {
         // Check result is not null
         if (result == null) {
@@ -1199,15 +1199,15 @@ public class ComprehensiveOptimizeTest {
             return;
         }
 
-        double optimalValue = result.getOptimalValue();
+        float optimalValue = (float)result.getOptimalValue();
         IVector optimalPoint = result.getOptimalPoint();
 
         // Check for NaN/Infinity
-        if (Double.isNaN(optimalValue)) {
+        if (Float.isNaN(optimalValue)) {
             r.fail("optimal value is NaN");
             return;
         }
-        if (Double.isInfinite(optimalValue)) {
+        if (Float.isInfinite(optimalValue)) {
             r.fail("optimal value is infinite", optimalValue, expectedValue);
             return;
         }
@@ -1224,16 +1224,16 @@ public class ComprehensiveOptimizeTest {
 
         // Check optimal point for NaN/Infinity
         for (int i = 0; i < optimalPoint.size(); i++) {
-            double v = optimalPoint.get(i);
-            if (Double.isNaN(v) || Double.isInfinite(v)) {
+            float v = (float)optimalPoint.get(i);
+            if (Float.isNaN(v) || Float.isInfinite(v)) {
                 r.fail("optimal point contains NaN or Infinity at index " + i);
                 return;
             }
         }
 
         // Check function value convergence
-        double valueError = Math.abs(optimalValue - expectedValue);
-        double pointError = 0.0;
+        float valueError = Math.abs(optimalValue - expectedValue);
+        float pointError = 0.0f;
         for (int i = 0; i < expectedPoint.length; i++) {
             pointError += Math.abs(optimalPoint.get(i) - expectedPoint[i]);
         }
@@ -1246,7 +1246,7 @@ public class ComprehensiveOptimizeTest {
         }
 
         // Use looser tolerance for difficult functions and online optimizers
-        double tol = (expectedPoint.length > 2 || !result.isConverged()) ? LOOSE_EPS : EPS;
+        float tol = (expectedPoint.length > 2 || !result.isConverged()) ? LOOSE_EPS : EPS;
 
         if (valueError < tol && pointError < tol * expectedPoint.length) {
             String msg = String.format("converged: value=%.6e (err=%.2e), point_err=%.2e, iters=%d, reason=%s",
@@ -1263,20 +1263,20 @@ public class ComprehensiveOptimizeTest {
      * Validate batch result by function value only (for multi-minima functions like Himmelblau).
      */
     private void validateBatchResultValueOnly(TestResult r, OptResult result,
-                                               double expectedValue, IVector initX,
+                                               float expectedValue, IVector initX,
                                                int maxReasonableIterations) {
         if (result == null) {
             r.fail("result is null");
             return;
         }
 
-        double optimalValue = result.getOptimalValue();
+        float optimalValue = (float)result.getOptimalValue();
 
-        if (Double.isNaN(optimalValue)) {
+        if (Float.isNaN(optimalValue)) {
             r.fail("optimal value is NaN");
             return;
         }
-        if (Double.isInfinite(optimalValue)) {
+        if (Float.isInfinite(optimalValue)) {
             r.fail("optimal value is infinite", optimalValue, expectedValue);
             return;
         }
@@ -1288,14 +1288,14 @@ public class ComprehensiveOptimizeTest {
         }
 
         for (int i = 0; i < optimalPoint.size(); i++) {
-            double v = optimalPoint.get(i);
-            if (Double.isNaN(v) || Double.isInfinite(v)) {
+            float v = (float)optimalPoint.get(i);
+            if (Float.isNaN(v) || Float.isInfinite(v)) {
                 r.fail("optimal point contains NaN or Infinity");
                 return;
             }
         }
 
-        double valueError = Math.abs(optimalValue - expectedValue);
+        float valueError = Math.abs(optimalValue - expectedValue);
         int iterations = result.getIterations();
 
         if (valueError < LOOSE_EPS) {
@@ -1312,18 +1312,18 @@ public class ComprehensiveOptimizeTest {
      * Validate an online optimizer result.
      */
     private void validateOnlineResult(TestResult r, OnlineResult or,
-                                      double expectedValue, double[] expectedPoint,
+                                      float expectedValue, float[] expectedPoint,
                                       IVector initX, int maxSteps) {
-        double finalLoss = or.finalLoss;
+        float finalLoss = or.finalLoss;
         IVector finalParams = or.finalParams;
         int steps = or.steps;
 
         // Check for NaN/Infinity
-        if (Double.isNaN(finalLoss)) {
+        if (Float.isNaN(finalLoss)) {
             r.fail("final loss is NaN");
             return;
         }
-        if (Double.isInfinite(finalLoss)) {
+        if (Float.isInfinite(finalLoss)) {
             r.fail("final loss is infinite", finalLoss, expectedValue);
             return;
         }
@@ -1334,21 +1334,21 @@ public class ComprehensiveOptimizeTest {
         }
 
         for (int i = 0; i < finalParams.size(); i++) {
-            double v = finalParams.get(i);
-            if (Double.isNaN(v) || Double.isInfinite(v)) {
+            float v = (float)finalParams.get(i);
+            if (Float.isNaN(v) || Float.isInfinite(v)) {
                 r.fail("final params contains NaN or Infinity");
                 return;
             }
         }
 
-        double valueError = Math.abs(finalLoss - expectedValue);
-        double pointError = 0.0;
+        float valueError = Math.abs(finalLoss - expectedValue);
+        float pointError = 0.0f;
         for (int i = 0; i < expectedPoint.length; i++) {
             pointError += Math.abs(finalParams.get(i) - expectedPoint[i]);
         }
 
         // Online optimizers use looser tolerance
-        double tol = LOOSE_EPS;
+        float tol = LOOSE_EPS;
 
         if (valueError < tol && pointError < tol * expectedPoint.length) {
             String msg = String.format("converged: loss=%.6e (err=%.2e), point_err=%.2e, steps=%d",
@@ -1366,10 +1366,10 @@ public class ComprehensiveOptimizeTest {
      */
     private static class OnlineResult {
         final IVector finalParams;
-        final double finalLoss;
+        final float finalLoss;
         final int steps;
 
-        OnlineResult(IVector finalParams, double finalLoss, int steps) {
+        OnlineResult(IVector finalParams, float finalLoss, int steps) {
             this.finalParams = finalParams;
             this.finalLoss = finalLoss;
             this.steps = steps;

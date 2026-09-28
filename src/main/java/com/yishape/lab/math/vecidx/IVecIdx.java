@@ -4,7 +4,9 @@ import com.yishape.lab.math.linalg.IMatrix;
 import com.yishape.lab.math.linalg.IVector;
 import com.yishape.lab.math.vecidx.distance.EuclideanMetric;
 
+import java.io.IOException;
 import java.io.Serializable;
+import java.nio.file.Path;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
@@ -20,7 +22,7 @@ import java.util.function.Predicate;
  * {@link com.yishape.lab.math.optimize.IOptimizer}：
  * <ul>
  * <li><strong>泛型接口 + 类型特化子接口</strong>：
- * {@link IDoubleVecIdx}、{@link IFloatVecIdx} 在数组路径上做特化， 供连续内存与 FFM /
+ * {@link IMutableDoubleVecIdx}、{@link IMutableFloatVecIdx} 在数组路径上做特化， 供连续内存与 FFM /
  * JNI 桥接使用。</li>
  * <li><strong>默认方法提供便捷重载</strong>，抽象方法聚焦核心契约。</li>
  * <li><strong>构建时绑定距离度量</strong>： 索引通过 {@link #metric()} 暴露自身使用的
@@ -32,16 +34,16 @@ import java.util.function.Predicate;
  * <p>
  * 典型使用流程（工厂模式）：
  * <pre>{@code
- * try (IDoubleVecIdx idx = VI.buildDouble(
+ * try (IMutableDoubleVecIdx idx = VI.build(
     data, ids, EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT)) {
     List<SearchHit> hits = idx.search(query, 10, id -> payload.get(id).category().equals("electronics"));
 }
 }</pre>
  *
  * @param <T> 向量元素类型，{@link Double} 或 {@link Float}
- * @see IDoubleVecIdx
- * @see IFloatVecIdx
- * @see IMutableVecIdx
+ * @see IMutableDoubleVecIdx
+ * @see IMutableFloatVecIdx
+ * @see IMutableFloatVecIdx
  * @see VI
  */
 public interface IVecIdx<T extends Number> extends Serializable, AutoCloseable {
@@ -264,6 +266,24 @@ public interface IVecIdx<T extends Number> extends Serializable, AutoCloseable {
                 .toList();
     }
 
+    // ==================== 持久化 ====================
+
+    /**
+     * 将索引持久化到指定目录。
+     *
+     * <p>目录不存在时自动创建。已有同名文件时覆盖。</p>
+     *
+     * <p>默认实现抛出 {@code UnsupportedOperationException}。
+     * 支持持久化的索引（HNSW、IVF、PQ 等）会覆盖此方法。</p>
+     *
+     * @param directory 目标目录路径
+     * @throws IOException 写入失败
+     * @throws UnsupportedOperationException 索引不支持持久化
+     */
+    default void save(Path directory) throws IOException {
+        throw new UnsupportedOperationException(getClass().getSimpleName() + " does not support persistence");
+    }
+
     // ==================== 资源释放 ====================
     @Override
     default void close() {
@@ -281,7 +301,7 @@ public interface IVecIdx<T extends Number> extends Serializable, AutoCloseable {
      *   <li>{@code 5,000 ≤ N < 50,000} → LSH（高召回）</li>
      * </ul>
      */
-    public static IDoubleVecIdx of(IMatrix<?> feature, IdxType type) {
+    public static IMutableDoubleVecIdx of(IMatrix<?> feature, IdxType type) {
         Objects.requireNonNull(feature, "feature");
         if (feature.getRowNum() == 0 || feature.getColNum() == 0) {
             throw new IllegalArgumentException("特征矩阵不能为空");
@@ -293,7 +313,7 @@ public interface IVecIdx<T extends Number> extends Serializable, AutoCloseable {
         return of(data, ids, type, EuclideanMetric.DOUBLE);
     }
 
-    public static IDoubleVecIdx of(IMatrix<?> feature, IdxType type, IDisMetric<Double> metric) {
+    public static IMutableDoubleVecIdx of(IMatrix<?> feature, IdxType type, IDisMetric<Double> metric) {
         Objects.requireNonNull(feature, "feature");
         Objects.requireNonNull(metric, "metric");
         int n = feature.getRowNum();
@@ -303,7 +323,7 @@ public interface IVecIdx<T extends Number> extends Serializable, AutoCloseable {
         return of(data, ids, type, metric);
     }
 
-    public static IDoubleVecIdx of(double[][] data, String[] ids, IdxType type, IDisMetric<Double> metric) {
+    public static IMutableDoubleVecIdx of(double[][] data, String[] ids, IdxType type, IDisMetric<Double> metric) {
         Objects.requireNonNull(data, "data");
         Objects.requireNonNull(ids, "ids");
         Objects.requireNonNull(type, "type");
@@ -311,11 +331,11 @@ public interface IVecIdx<T extends Number> extends Serializable, AutoCloseable {
         int n = ids.length;
         int dim = data.length > 0 && data[0] != null ? data[0].length : 0;
         if (n == 0 || dim == 0) throw new IllegalArgumentException("数据不能为空");
-        VecSearchOption opts = new VecSearchOption(type, 16, 200, 200, 0);
-        return VI.buildDouble(data, ids, metric, opts);
+        VecSearchOption opts = new VecSearchOption(type, 16, 200, 200, 0, 0, 0, 0, 256, false);
+        return VI.build(data, ids, metric, opts);
     }
 
-    public static IDoubleVecIdx of(IMatrix<?> feature) {
+    public static IMutableDoubleVecIdx of(IMatrix<?> feature) {
         return of(feature, IdxType.AUTO);
     }
 

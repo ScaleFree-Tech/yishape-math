@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
  * Regression for C3: {@link FloatDiffTensor#syncFloatToDouble()} must give each
  * leaf an <b>exclusive</b> FP64 value array.
  *
- * <p>Root cause: {@code RereDoubleTensor(double[], shape)} holds a <i>reference</i>
+ * <p>Root cause: {@code RereFloatTensor(double[], shape)} holds a <i>reference</i>
  * to the passed array (it does not copy). The old {@code syncFloatToDouble} reused
  * a shared {@code ThreadLocal<double[]> SYNC_BUF}; for any two FP32 leaves of the
  * same length the buffer was not reallocated, so both leaves' value tensors backed
@@ -27,20 +27,20 @@ public class FloatDiffTensorAliasTest {
         a.syncFloatToDouble();
         b.syncFloatToDouble();
 
-        double[] av = a.value().toDoubleArray();
-        double[] bv = b.value().toDoubleArray();
+        float[] av = a.value().toFloatArray();
+        float[] bv = b.value().toFloatArray();
 
-        assertArrayEquals(new double[]{1.0, 2.0, 3.0}, av, 1e-12,
+        assertArrayEquals(new float[]{1.0f, 2.0f, 3.0f}, av, 1e-12f,
             "A's value corrupted by B's sync (shared SYNC_BUF alias)");
-        assertArrayEquals(new double[]{10.0, 20.0, 30.0}, bv, 1e-12,
+        assertArrayEquals(new float[]{10.0f, 20.0f, 30.0f}, bv, 1e-12f,
             "B's value wrong after sync");
 
         // Re-syncing A must not disturb B's already-synced value.
         a.setFloatData(new float[]{7.0f, 8.0f, 9.0f});
         a.syncFloatToDouble();
-        assertArrayEquals(new double[]{10.0, 20.0, 30.0}, b.value().toDoubleArray(), 1e-12,
+        assertArrayEquals(new float[]{10.0f, 20.0f, 30.0f}, b.value().toFloatArray(), 1e-12f,
             "B's value disturbed by A's re-sync (alias)");
-        assertArrayEquals(new double[]{7.0, 8.0, 9.0}, a.value().toDoubleArray(), 1e-12,
+        assertArrayEquals(new float[]{7.0f, 8.0f, 9.0f}, a.value().toFloatArray(), 1e-12f,
             "A's re-synced value wrong");
     }
 
@@ -57,8 +57,8 @@ public class FloatDiffTensorAliasTest {
             f.syncFloatToDouble();
         }
         for (int i = 0; i < n; i++) {
-            assertArrayEquals(new double[]{i, i + 0.5, i * 2.0},
-                leaves[i].value().toDoubleArray(), 1e-12,
+            assertArrayEquals(new float[]{i, i + 0.5f, i * 2.0f},
+                leaves[i].value().toFloatArray(), 1e-12f,
                 "leaf " + i + " value aliased with another leaf");
         }
     }

@@ -20,7 +20,7 @@ import com.yishape.lab.math.autodiff.loss.NllLoss;
 public final class DiffTensorLoss {
     private DiffTensorLoss() { /* utility class */ }
 
-    public static IDiffTensor smoothL1Loss(RereDiffTensor tensor, IDiffTensor target, double beta) {
+    public static IDiffTensor smoothL1Loss(RereDiffTensor tensor, IDiffTensor target, float beta) {
         return SmoothL1Loss.apply(tensor, target, beta);
     }
 
@@ -33,11 +33,11 @@ public final class DiffTensorLoss {
     }
 
     public static IDiffTensor focalLoss(RereDiffTensor tensor, IDiffTensor target,
-                                         double alpha, double gamma) {
+                                         float alpha, float gamma) {
         return FocalLoss.apply(tensor, target, alpha, gamma);
     }
 
-    public static IDiffTensor diceLoss(RereDiffTensor tensor, IDiffTensor target, double smooth) {
+    public static IDiffTensor diceLoss(RereDiffTensor tensor, IDiffTensor target, float smooth) {
         return DiceLoss.apply(tensor, target, smooth);
     }
 

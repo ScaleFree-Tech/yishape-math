@@ -2,7 +2,7 @@ package com.yishape.lab.math.autodiff;
 
 import com.yishape.lab.math.autodiff.impl.ODEDiffTensor;
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
-import com.yishape.lab.math.linalg.tensor.IDoubleTensor;
+import com.yishape.lab.math.linalg.tensor.IFloatTensor;
 import com.yishape.lab.math.linalg.tensor.ITensor;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
@@ -15,11 +15,11 @@ public class ODEDiffTensorTest {
         // dynamics = dz/dt = -z (simple exponential decay)
         RereDiffTensor z0 = new RereDiffTensor(new double[]{1, 2}, 2);
         IDiffTensor result = new ODEDiffTensor(
-            z -> z.mul(-1.0),  // dz/dt = -z
+            z -> z.mul(-1.0f),  // dz/dt = -z
             z0, 0, 1, 0.1);
 
         assertEquals(2, result.totalSize());
-        double[] val = result.toDoubleArray();
+        float[] val = result.toFloatArray();
         // Should have decayed toward 0
         assertTrue(val[0] > 0 && val[0] < 1, "Expected decay: " + val[0]);
         assertTrue(val[1] > 0 && val[1] < 2, "Expected decay: " + val[1]);
@@ -33,7 +33,7 @@ public class ODEDiffTensorTest {
         z0.setRequiresGrad(true);
 
         IDiffTensor z1 = new ODEDiffTensor(
-            z -> z.mul(1.0),  // dz/dt = z
+            z -> z.mul(1.0f),  // dz/dt = z
             z0, 0, 1.0, 0.2);
 
         IDiffTensor loss = z1.sum();
@@ -51,14 +51,14 @@ public class ODEDiffTensorTest {
         z0.setRequiresGrad(true);
 
         IDiffTensor result = new ODEDiffTensor(
-            z -> z.mul(-2.0),
+            z -> z.mul(-2.0f),
             z0, 0, 0.5, 0.1);
 
         // Forward check
-        double[] val = result.toDoubleArray();
+        float[] val = result.toFloatArray();
         assertEquals(4, val.length);
         // Values should have decayed
-        for (double v : val) {
+        for (float v : val) {
             assertTrue(v > 0 && v <= 4);
         }
 
@@ -67,7 +67,7 @@ public class ODEDiffTensorTest {
         assertNotNull(z0.gradData());
         assertEquals(4, z0.gradData().length);
         // All gradients should be positive (all inputs contribute positively)
-        for (double g : z0.gradData()) {
+        for (float g : z0.gradData()) {
             assertTrue(g > 0);
         }
     }
@@ -81,10 +81,10 @@ public class ODEDiffTensorTest {
         z0.setRequiresGrad(true);
 
         IDiffTensor result = new ODEDiffTensor(
-            z -> z.square().mul(-1.0),
+            z -> z.square().mul(-1.0f),
             z0, 0, 1.0, 0.05);
 
-        double[] val = result.toDoubleArray();
+        float[] val = result.toFloatArray();
         assertEquals(0.667, val[0], 0.05);
 
         // Gradient: d(loss)/dz0 where loss = z(1)
@@ -103,10 +103,10 @@ public class ODEDiffTensorTest {
         z0.setRequiresGrad(true);
 
         IDiffTensor result = new ODEDiffTensor(
-            z -> z.mul(1.0),
+            z -> z.mul(1.0f),
             z0, 0, 0.5, 0.1);
 
-        double[] val = result.toDoubleArray();
+        float[] val = result.toFloatArray();
         assertEquals(4, val.length);
         // All values should have grown
         assertTrue(val[0] > 1);
@@ -118,7 +118,7 @@ public class ODEDiffTensorTest {
         result.sum().backward();
         assertNotNull(z0.gradData());
         assertEquals(4, z0.gradData().length);
-        for (double g : z0.gradData()) {
+        for (float g : z0.gradData()) {
             assertTrue(g > 1);
         }
     }

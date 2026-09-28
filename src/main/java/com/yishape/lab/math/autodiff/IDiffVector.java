@@ -2,8 +2,8 @@ package com.yishape.lab.math.autodiff;
 
 import java.util.function.Function;
 
-import com.yishape.lab.math.linalg.IDoubleMatrix;
-import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatMatrix;
+import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.IMatrix;
 import com.yishape.lab.math.linalg.IVector;
 
@@ -17,21 +17,20 @@ import com.yishape.lab.math.linalg.IVector;
  * <p>通过链式运算构建计算图；对标量或归约结果调用 {@link #backward()} 后，
  * 在叶子节点上通过 {@link #getGradient()} 读取梯度。</p>
  */
-public interface IDiffVector extends IDoubleVector {
+public interface IDiffVector extends IFloatVector {
 
     long serialVersionUID = 4L;
 
     /** Primal (forward) value. / 前向传播值。 */
-    IDoubleVector getValue();
+    IFloatVector getValue();
 
-    /** Element at index {@code i} of the primal value. / 前向值第 {@code i} 个元素。 */
-    @Override
-    default double get(int i) {
-        return this.getValue().get(i);
+    /** Element at index {@code i} of the primal value as float. / 前向值第 {@code i} 个元素。 */
+    default float getFloat(int i) {
+        return (float) this.getValue().get(i);
     }
 
     /** Accumulated gradient after {@link #backward()}; {@code null} if not yet computed. / 反向后的累积梯度。 */
-    IDoubleVector getGradient();
+    IFloatVector getGradient();
 
     /** Whether this node is a leaf (trainable parameter). / 是否为叶子（可训练参数）节点。 */
     boolean isLeaf();
@@ -68,13 +67,13 @@ public interface IDiffVector extends IDoubleVector {
     }
 
     /** Reverse-mode AD with a custom upstream gradient. / 以自定义上游梯度做反向传播。 */
-    void backward(IDoubleVector initialGradient);
+    void backward(IFloatVector initialGradient);
 
     /**
      * Reverse-mode AD with custom gradient and graph retention control.
      * Default throws if retainGraph=true; implementations that support it override this method.
      */
-    default void backward(IDoubleVector initialGradient, boolean retainGraph) {
+    default void backward(IFloatVector initialGradient, boolean retainGraph) {
         if (!retainGraph) { backward(initialGradient); return; }
         throw new UnsupportedOperationException(
             "backward(initialGradient, retainGraph=true) not supported on " + this.getClass().getSimpleName());
@@ -96,22 +95,22 @@ public interface IDiffVector extends IDoubleVector {
     IDiffVector div(IDiffVector other);
 
     // -- arithmetic with scalar --
-    IDiffVector add(double scalar);
+    IDiffVector add(float scalar);
 
-    IDiffVector sub(double scalar);
+    IDiffVector sub(float scalar);
 
-    IDiffVector mul(double scalar);
+    IDiffVector mul(float scalar);
 
-    IDiffVector div(double scalar);
+    IDiffVector div(float scalar);
 
-    IDiffVector rsub(double scalar);
+    IDiffVector rsub(float scalar);
 
-    IDiffVector rdiv(double scalar);
+    IDiffVector rdiv(float scalar);
 
     // -- unary --
     IDiffVector neg();
 
-    IDiffVector pow(double n);
+    IDiffVector pow(float n);
 
     // -- element-wise math --
     IDiffVector exp();
@@ -136,9 +135,9 @@ public interface IDiffVector extends IDoubleVector {
 
     IDiffVector gelu();
 
-    IDiffVector leakyRelu(double alpha);
+    IDiffVector leakyRelu(float alpha);
 
-    IDiffVector elu(double alpha);
+    IDiffVector elu(float alpha);
 
     IDiffVector selu();
 
@@ -146,14 +145,14 @@ public interface IDiffVector extends IDoubleVector {
 
     IDiffVector mish();
 
-    IDiffVector softplus(double beta);
+    IDiffVector softplus(float beta);
 
-    IDiffVector hardtanh(double minVal, double maxVal);
+    IDiffVector hardtanh(float minVal, float maxVal);
 
-    IDiffVector clamp(double min, double max);
+    IDiffVector clamp(float min, float max);
 
     /** Fused Layer Normalization: y = gamma * (x - mean) / sqrt(var + eps) + beta. */
-    IDiffVector layerNorm(IDiffVector gamma, IDiffVector beta, double eps);
+    IDiffVector layerNorm(IDiffVector gamma, IDiffVector beta, float eps);
 
     /**
      * Fused Batch Normalization (training mode).
@@ -165,9 +164,9 @@ public interface IDiffVector extends IDoubleVector {
      * @param eps   small constant for numerical stability
      * @return normalized output
      */
-    IDiffVector batchNorm(IDiffVector gamma, IDiffVector beta, double eps);
+    IDiffVector batchNorm(IDiffVector gamma, IDiffVector beta, float eps);
 
-    IDiffVector dropout(double p);
+    IDiffVector dropout(float p);
 
     IDiffVector abs();
 
@@ -192,7 +191,7 @@ public interface IDiffVector extends IDoubleVector {
      * <p><b>⚠️ Multi-D backing trap:</b> If this vector is backed by a multi-dimensional
      * tensor (see {@link #isFlat()}), the flat {@code start}/{@code end} indices may
      * be misinterpreted as dim-0 indices. Use {@code isFlat()} to verify, or wrap
-     * the vector in {@code AD.vector(v.toDoubleArray())} to force a flat copy
+     * the vector in {@code AD.vector(v.toFloatArray())} to force a flat copy
      * before slicing.</p>
      */
     IDiffVector slice(int start, int end);
@@ -213,31 +212,24 @@ public interface IDiffVector extends IDoubleVector {
         return IDiffTensor.fromDiffVector(this, rows, cols);
     }
 
-    // -- reshape --
-    @Override
-    default IDiffMatrix reshape(int rows, int cols) {
-        throw new UnsupportedOperationException(
-            "reshape not supported on " + this.getClass().getSimpleName());
-    }
-
     // -- in-place operations (leaf variables only) / 原地运算（仅叶子变量） --
 
     /** In-place add; mutates primal value of a leaf. / 原地相加，仅修改叶子节点的前向值。 */
     IDiffVector addInPlace(IDiffVector other);
 
     /** In-place scalar multiply. / 原地标量乘法。 */
-    IDiffVector mulInPlace(double scalar);
+    IDiffVector mulInPlace(float scalar);
 
     // ======================================================================
-    // Covariant overrides from IDoubleVector / IVector
+    // Covariant overrides from IFloatVector / IVector
     // ======================================================================
 
     // --- Basic accessors (delegate to primal value) ---
     @Override
-    default double[] getData() { return getValue().getData(); }
+    default float[] getData() { return getValue().getData(); }
 
     @Override
-    default double[] toDoubleArray() { return getValue().toDoubleArray(); }
+    default float[] toFloatArray() { return getValue().toFloatArray(); }
 
     @Override
     default int size() { return getValue().size(); }
@@ -259,16 +251,16 @@ public interface IDiffVector extends IDoubleVector {
 
     // --- Scalar ops (name aliases for add/sub/mul/div with scalars) ---
     @Override
-    default IDiffVector addScalar(double p) { return this.add(p); }
+    default IDiffVector addScalar(double p) { return this.add((float) p); }
 
     @Override
-    default IDiffVector subScalar(double p) { return this.sub(p); }
+    default IDiffVector subScalar(double p) { return this.sub((float) p); }
 
     @Override
-    default IDiffVector multiplyByScalar(double p) { return this.mul(p); }
+    default IDiffVector multiplyByScalar(double p) { return this.mul((float) p); }
 
     @Override
-    default IDiffVector divideByScalar(double p) { return this.div(p); }
+    default IDiffVector divideByScalar(double p) { return this.div((float) p); }
 
     @Override
     IDiffVector divideInPlace(double alpha);
@@ -283,7 +275,7 @@ public interface IDiffVector extends IDoubleVector {
     // --- clip (alias for clamp) ---
     @Override
     default IDiffVector clip(double lower, double upper) {
-        return this.clamp(lower, upper);
+        return this.clamp((float) lower, (float) upper);
     }
 
     // --- Slice variants ---
@@ -317,36 +309,30 @@ public interface IDiffVector extends IDoubleVector {
             "booleanGet not supported on " + this.getClass().getSimpleName());
     }
 
-    // --- Element-wise ops with IVector<Double> parameter (AD-aware implementations needed) ---
+    // --- Element-wise ops with IVector<Float> parameter (AD-aware implementations needed) ---
     @Override
-    IDiffVector add(IVector<Double> vec);
+    IDiffVector add(IVector<Float> vec);
 
     @Override
-    IDiffVector sub(IVector<Double> vec);
+    IDiffVector sub(IVector<Float> vec);
 
     @Override
-    IDiffVector multiply(IVector<Double> vec);
+    IDiffVector multiply(IVector<Float> vec);
 
     @Override
-    IDiffVector divide(IVector<Double> other);
+    IDiffVector divide(IVector<Float> other);
 
     // --- Matrix operations ---
     @Override
-    default IDiffVector mmul(IMatrix<Double> other) {
+    default IDiffVector mmul(IMatrix<Float> other) {
         throw new UnsupportedOperationException(
             "mmul not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IDiffVector dot(IMatrix<Double> m) {
+    default IDiffVector dot(IMatrix<Float> m) {
         throw new UnsupportedOperationException(
             "dot(IMatrix) not supported on " + this.getClass().getSimpleName());
-    }
-
-    @Override
-    default IDoubleMatrix asColumnVector() {
-        throw new UnsupportedOperationException(
-            "asColumnVector not supported on " + this.getClass().getSimpleName());
     }
 
     // --- Trig/hyperbolic (missing from IDiffVector) ---
@@ -455,20 +441,20 @@ public interface IDiffVector extends IDoubleVector {
     }
 
     @Override
-    default IDiffVector cross(IVector<Double> other) {
+    default IDiffVector cross(IVector<Float> other) {
         throw new UnsupportedOperationException(
             "cross not supported on " + this.getClass().getSimpleName());
     }
 
     // --- Conditional / indexing ---
     @Override
-    default IDiffVector where(boolean[] condition, Double x, Double y) {
+    default IDiffVector where(boolean[] condition, Float x, Float y) {
         throw new UnsupportedOperationException(
             "where not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IDiffVector where(boolean[] condition, IVector<Double> x, IVector<Double> y) {
+    default IDiffVector where(boolean[] condition, IVector<Float> x, IVector<Float> y) {
         if (x instanceof IDiffVector dx && y instanceof IDiffVector dy) {
             return where(condition, dx, dy);
         }
@@ -496,7 +482,7 @@ public interface IDiffVector extends IDoubleVector {
 
     // --- Map / concat / sign ---
     @Override
-    default IDiffVector map(Function<Double, Double> fun) {
+    default IDiffVector map(Function<Float, Float> fun) {
         throw new UnsupportedOperationException(
             "map not supported on " + this.getClass().getSimpleName());
     }
@@ -506,7 +492,7 @@ public interface IDiffVector extends IDoubleVector {
      */
     @Deprecated
     @Override
-    default IDiffVector concat(IVector<Double> other) {
+    default IDiffVector concat(IVector<Float> other) {
         throw new UnsupportedOperationException(
             "concat not supported on " + this.getClass().getSimpleName()
             + ". Use cat() for AD-preserving concatenation.");
@@ -600,76 +586,28 @@ public interface IDiffVector extends IDoubleVector {
     }
 
     @Override
-    IDiffVector innerProduct(IVector<Double> vec);
+    IDiffVector innerProduct(IVector<Float> vec);
 
     @Override
-    IDiffVector dot(IVector<Double> vec);
-
-    // --- Hessian matrix (inherited from IVector) ---
-    @Override
-    default IDoubleMatrix hessianMatrix() {
-        throw new UnsupportedOperationException(
-            "hessianMatrix not supported on " + this.getClass().getSimpleName());
-    }
-
-    // --- DTW distance (inherited from IVector) ---
-    @Override
-    default double dtw(IVector<Double> other) {
-        return getValue().dtw(other);
-    }
-
-    // --- Kurtosis (inherited from IVector) ---
-    @Override
-    default double kurtosis() {
-        return getValue().kurtosis();
-    }
-
-    // --- Skewness (inherited from IVector) ---
-    @Override
-    default double skewness() {
-        return getValue().skewness();
-    }
-
-    // --- Norm inf (inherited from IVector) ---
-    @Override
-    default double normInf() {
-        return getValue().normInf();
-    }
-
-    // --- Median (inherited from IVector) ---
-    @Override
-    default double median() {
-        return getValue().median();
-    }
-
-    // --- Mode (inherited from IVector) ---
-    @Override
-    default double mode() {
-        return getValue().mode();
-    }
+    IDiffVector dot(IVector<Float> vec);
 
     // --- Distance / similarity (inherited from IVector) ---
     @Override
-    default double euclideanDistance(IVector<Double> other) {
+    default double euclideanDistance(IVector<Float> other) {
         return getValue().euclideanDistance(other);
     }
 
     @Override
-    default double manhattanDistance(IVector<Double> other) {
+    default double manhattanDistance(IVector<Float> other) {
         return getValue().manhattanDistance(other);
     }
 
     @Override
-    default double cosineSimilarity(IVector<Double> other) {
+    default double cosineSimilarity(IVector<Float> other) {
         return getValue().cosineSimilarity(other);
     }
 
-    // --- Percentile & norm (inherited from IVector) ---
-    @Override
-    default double percentile(double q) {
-        return getValue().percentile(q);
-    }
-
+    // --- Norm (inherited from IVector) ---
     @Override
     default double norm(double p) {
         return getValue().norm(p);
@@ -677,7 +615,7 @@ public interface IDiffVector extends IDoubleVector {
 
     // --- Logical operations (inherited from IVector) ---
     @Override
-    default boolean[] logicalXor(IVector<Double> other) {
+    default boolean[] logicalXor(IVector<Float> other) {
         return getValue().logicalXor(other);
     }
 
@@ -689,35 +627,18 @@ public interface IDiffVector extends IDoubleVector {
     @Override
     default int[] toIntArray() { return getValue().toIntArray(); }
 
-    @Override
-    default float[] toFloatArray() { return getValue().toFloatArray(); }
-
     // --- Search sorted (inherited from IVector) ---
     @Override
     default int searchSorted(double value) { return getValue().searchSorted(value); }
 
     @Override
-    default boolean[] logicalAnd(IVector<Double> other) {
+    default boolean[] logicalAnd(IVector<Float> other) {
         return getValue().logicalAnd(other);
     }
 
     @Override
-    default boolean[] logicalOr(IVector<Double> other) {
+    default boolean[] logicalOr(IVector<Float> other) {
         return getValue().logicalOr(other);
-    }
-
-    // --- Covariance (inherited from IVector) ---
-    @Override
-    default double cov(IVector<Double> other) {
-        throw new UnsupportedOperationException(
-            "cov not supported on " + this.getClass().getSimpleName());
-    }
-
-    // --- Correlation (inherited from IVector) ---
-    @Override
-    default double corr(IVector<Double> other) {
-        throw new UnsupportedOperationException(
-            "corr not supported on " + this.getClass().getSimpleName());
     }
 
     // --- Arg min/max (inherited from IVector) ---
@@ -729,13 +650,13 @@ public interface IDiffVector extends IDoubleVector {
 
     // --- Outer product (inherited from IVector) ---
     @Override
-    default IMatrix<Double> outer(IVector<Double> other) {
+    default IMatrix<Float> outer(IVector<Float> other) {
         return getValue().outer(other);
     }
 
     // --- Remainder (inherited from IVector) ---
     @Override
-    default IDiffVector remainder(Double value) {
+    default IDiffVector remainder(Float value) {
         throw new UnsupportedOperationException(
             "remainder not supported on " + this.getClass().getSimpleName());
     }
@@ -748,13 +669,13 @@ public interface IDiffVector extends IDoubleVector {
     }
 
     @Override
-    default void setFromTo(int start, int end, int step, Double[] values) {
+    default void setFromTo(int start, int end, int step, Float[] values) {
         throw new UnsupportedOperationException(
             "setFromTo not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default void setFromTo(int start, int end, Double[] values) {
+    default void setFromTo(int start, int end, Float[] values) {
         throw new UnsupportedOperationException(
             "setFromTo not supported on " + this.getClass().getSimpleName());
     }
@@ -766,43 +687,43 @@ public interface IDiffVector extends IDoubleVector {
     }
 
     @Override
-    default void fancySet(int[] positions, Double[] values) {
+    default void fancySet(int[] positions, Float[] values) {
         throw new UnsupportedOperationException(
             "fancySet not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default void fancySetScalar(int[] positions, Double value) {
+    default void fancySetScalar(int[] positions, Float value) {
         throw new UnsupportedOperationException(
             "fancySetScalar not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default void booleanSet(boolean[] booleanIndex, Double[] values) {
+    default void booleanSet(boolean[] booleanIndex, Float[] values) {
         throw new UnsupportedOperationException(
             "booleanSet not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default void booleanSetScalar(boolean[] booleanIndex, Double value) {
+    default void booleanSetScalar(boolean[] booleanIndex, Float value) {
         throw new UnsupportedOperationException(
             "booleanSetScalar not supported on " + this.getClass().getSimpleName());
     }
 
     // --- Comparison operations (inherited from IVector) ---
     @Override
-    default boolean[] eq(IVector<Double> other) { return getValue().eq(other); }
+    default boolean[] eq(IVector<Float> other) { return getValue().eq(other); }
 
     @Override
-    default boolean[] lt(IVector<Double> other) { return getValue().lt(other); }
+    default boolean[] lt(IVector<Float> other) { return getValue().lt(other); }
 
     @Override
-    default boolean[] gt(IVector<Double> other) { return getValue().gt(other); }
+    default boolean[] gt(IVector<Float> other) { return getValue().gt(other); }
 
     @Override
-    default boolean[] ge(IVector<Double> other) { return getValue().ge(other); }
+    default boolean[] ge(IVector<Float> other) { return getValue().ge(other); }
 
     @Override
-    default boolean[] le(IVector<Double> other) { return getValue().le(other); }
+    default boolean[] le(IVector<Float> other) { return getValue().le(other); }
 
 }

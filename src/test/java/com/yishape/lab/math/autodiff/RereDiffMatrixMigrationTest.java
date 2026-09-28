@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
 public class RereDiffMatrixMigrationTest {
 
     private static final double TOL = 1e-9;
+    private static final float TOL_F = 1e-6f;
     private static final double NUM_TOL = 1e-6;
 
     // ── Forward value correctness ─────────────────────────────────────
@@ -30,7 +31,7 @@ public class RereDiffMatrixMigrationTest {
         IDiffMatrix A = AD.matrix(new double[][]{{1, 2}, {3, 4}});
         IDiffMatrix B = AD.matrix(new double[][]{{5, 6}, {7, 8}});
         IDiffMatrix Z = A.matmul(B);
-        double[][] z = Z.getValue().getData();
+        float[][] z = Z.getValue().getData();
         assertEquals(19, z[0][0], TOL); assertEquals(22, z[0][1], TOL);
         assertEquals(43, z[1][0], TOL); assertEquals(50, z[1][1], TOL);
     }
@@ -41,23 +42,23 @@ public class RereDiffMatrixMigrationTest {
         IDiffMatrix A = AD.matrix(new double[][]{{1, 2, 3}, {4, 5, 6}});
         IDiffVector v = AD.vector(new double[]{1, 1, 1});
         IDiffVector y = A.matmul(v);
-        double[] d = y.getValue().getData();
-        assertArrayEquals(new double[]{6, 15}, d, TOL);
+        float[] d = y.getValue().getData();
+        assertArrayEquals(new float[]{6f, 15f}, d, TOL_F);
     }
 
     @Test
     void unaryOps_forwardValues() {
         // All-positive so log/sqrt are finite.
         IDiffMatrix A = AD.matrix(new double[][]{{1.0, Math.E}, {4.0, 9.0}});
-        assertEquals(Math.E, A.exp().getValue().get(0, 0), 1e-9);      // exp(1)=e
-        assertEquals(0.0, A.log().getValue().get(0, 0), TOL);          // ln(1)=0
-        assertEquals(1.0, A.log().getValue().get(0, 1), TOL);          // ln(e)=1
-        double s1 = 1.0 / (1.0 + Math.exp(-1.0));
-        assertEquals(s1, A.sigmoid().getValue().get(0, 0), 1e-6);       // σ(1)
-        assertEquals(4.0, A.relu().getValue().get(1, 0), TOL);
-        assertEquals(81.0, A.square().getValue().get(1, 1), TOL);      // 9^2
-        assertEquals(3.0, A.sqrt().getValue().get(1, 1), TOL);          // √9
-        assertEquals(-1.0, A.neg().getValue().get(0, 0), TOL);
+        assertEquals((float) Math.E, A.exp().getValue().get(0, 0), 1e-6f);  // exp(1)=e (float32 precision)
+        assertEquals(0.0, A.log().getValue().get(0, 0), 1e-6f);       // ln(1)=0 (float32)
+        assertEquals(1.0, A.log().getValue().get(0, 1), 1e-6f);       // ln(e)=1 (float32)
+        float s1 = (float)(1.0 / (1.0 + Math.exp(-1.0)));
+        assertEquals(s1, A.sigmoid().getValue().get(0, 0), 1e-6f);     // σ(1)
+        assertEquals(4.0f, A.relu().getValue().get(1, 0), 1e-6f);
+        assertEquals(81.0f, A.square().getValue().get(1, 1), 1e-4f);   // 9^2
+        assertEquals(3.0f, A.sqrt().getValue().get(1, 1), 1e-6f);      // √9
+        assertEquals(-1.0f, A.neg().getValue().get(0, 0), 1e-6f);
     }
 
     @Test
@@ -65,17 +66,17 @@ public class RereDiffMatrixMigrationTest {
         IDiffMatrix A = AD.matrix(new double[][]{{1, 2}, {3, 4}});
         assertEquals(10.0, A.sum().getValue().get(0, 0), TOL);
         assertEquals(2.5, A.mean().getValue().get(0, 0), TOL);
-        assertArrayEquals(new double[]{3, 7}, A.sum(1).getValue().getData(), TOL); // row sums
+        assertArrayEquals(new float[]{3f, 7f}, A.sum(1).getValue().getData(), TOL_F); // row sums
     }
 
     @Test
     void transposeReshape_forwardValues() {
         IDiffMatrix A = AD.matrix(new double[][]{{1, 2, 3}, {4, 5, 6}});
-        double[][] t = A.transpose().getValue().getData();
+        float[][] t = A.transpose().getValue().getData();
         assertEquals(1, t[0][0], TOL); assertEquals(4, t[0][1], TOL);
         assertEquals(3, t[2][0], TOL); assertEquals(6, t[2][1], TOL);
 
-        double[][] r = A.reshape(3, 2).getValue().getData();
+        float[][] r = A.reshape(3, 2).getValue().getData();
         assertEquals(1, r[0][0], TOL); assertEquals(2, r[0][1], TOL);
         assertEquals(3, r[1][0], TOL); assertEquals(4, r[1][1], TOL);
     }
@@ -89,11 +90,11 @@ public class RereDiffMatrixMigrationTest {
         IDiffMatrix loss = A.matmul(B).sum();
         loss.backward();
         // d(sum(A@B))/dA = ones @ B^T = [[11,15],[11,15]]
-        double[][] gA = A.getGradient().getData();
+        float[][] gA = A.getGradient().getData();
         assertEquals(11, gA[0][0], TOL); assertEquals(15, gA[0][1], TOL);
         assertEquals(11, gA[1][0], TOL); assertEquals(15, gA[1][1], TOL);
         // d(sum(A@B))/dB = A^T @ ones = [[4,4],[6,6]]
-        double[][] gB = B.getGradient().getData();
+        float[][] gB = B.getGradient().getData();
         assertEquals(4, gB[0][0], TOL); assertEquals(6, gB[1][0], TOL);
     }
 
@@ -103,7 +104,7 @@ public class RereDiffMatrixMigrationTest {
         IDiffMatrix B = AD.matrix(new double[][]{{5, 6}, {7, 8}});
         IDiffMatrix loss = A.mul(B).sum();  // d/dA = B
         loss.backward();
-        double[][] gA = A.getGradient().getData();
+        float[][] gA = A.getGradient().getData();
         assertEquals(5, gA[0][0], TOL); assertEquals(8, gA[1][1], TOL);
     }
 
@@ -112,8 +113,8 @@ public class RereDiffMatrixMigrationTest {
         IDiffMatrix A = AD.matrix(new double[][]{{1, 2}, {3, 4}});
         IDiffMatrix loss = A.mul(2.0).sum();  // d/dA = 2
         loss.backward();
-        double[][] g = A.getGradient().getData();
-        for (double[] row : g) for (double v : row) assertEquals(2.0, v, TOL);
+        float[][] g = A.getGradient().getData();
+        for (float[] row : g) for (float v : row) assertEquals(2.0, v, TOL);
     }
 
     @Test
@@ -121,7 +122,7 @@ public class RereDiffMatrixMigrationTest {
         IDiffMatrix A = AD.matrix(new double[][]{{1, 2}, {3, 4}});
         IDiffMatrix loss = A.square().sum();  // d/dA = 2A
         loss.backward();
-        double[][] g = A.getGradient().getData();
+        float[][] g = A.getGradient().getData();
         assertEquals(2, g[0][0], TOL); assertEquals(4, g[0][1], TOL);
         assertEquals(6, g[1][0], TOL); assertEquals(8, g[1][1], TOL);
     }
@@ -131,10 +132,10 @@ public class RereDiffMatrixMigrationTest {
         IDiffMatrix A = AD.matrix(new double[][]{{0, 1}, {2, 0}});
         IDiffMatrix loss = A.exp().sum();  // d/dA = exp(A)
         loss.backward();
-        double[][] g = A.getGradient().getData();
+        float[][] g = A.getGradient().getData();
         assertEquals(1, g[0][0], TOL);
-        assertEquals(Math.E, g[0][1], 1e-8);
-        assertEquals(Math.E * Math.E, g[1][0], 1e-8);
+        assertEquals((float) Math.E, g[0][1], 1e-5f);
+        assertEquals((float)(Math.E * Math.E), g[1][0], 1e-4f);
     }
 
     @Test
@@ -147,12 +148,12 @@ public class RereDiffMatrixMigrationTest {
         IDiffVector loss = A.matmul(v);
         loss.backward();
 
-        double[][] gA = A.getGradient().getData();
+        float[][] gA = A.getGradient().getData();
         assertEquals(7, gA[0][0], TOL); assertEquals(9, gA[0][2], TOL);
         assertEquals(7, gA[1][0], TOL); assertEquals(9, gA[1][2], TOL);
 
-        double[] gv = v.getGradient().getData();
-        assertArrayEquals(new double[]{5, 7, 9}, gv, TOL); // col sums of A
+        float[] gv = v.getGradient().getData();
+        assertArrayEquals(new float[]{5f, 7f, 9f}, gv, TOL_F); // col sums of A
     }
 
     // ── Numerical gradient cross-check (the real migration guard) ─────
@@ -167,7 +168,7 @@ public class RereDiffMatrixMigrationTest {
         loss.backward();
 
         double eps = 1e-6;
-        double[][] gA = A.getGradient().getData();
+        float[][] gA = A.getGradient().getData();
         for (int i = 0; i < 2; i++) {
             for (int j = 0; j < 2; j++) {
                 aData[i][j] += eps;
@@ -204,7 +205,7 @@ public class RereDiffMatrixMigrationTest {
         loss.backward();
 
         double eps = 1e-6;
-        double[][] gA = A.getGradient().getData();
+        float[][] gA = A.getGradient().getData();
         for (int i = 0; i < 2; i++) {
             for (int j = 0; j < 2; j++) {
                 aData[i][j] += eps;

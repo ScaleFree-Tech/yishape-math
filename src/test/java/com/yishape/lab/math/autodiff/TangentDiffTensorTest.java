@@ -2,8 +2,7 @@ package com.yishape.lab.math.autodiff;
 
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 import com.yishape.lab.math.autodiff.impl.TangentDiffTensor;
-import com.yishape.lab.math.linalg.tensor.IDoubleTensor;
-import com.yishape.lab.math.linalg.tensor.ITensor;
+import com.yishape.lab.math.linalg.tensor.IFloatTensor;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -12,9 +11,16 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 public class TangentDiffTensorTest {
 
+    /** Convert double[] to float[] for IFloatTensor factory methods. */
+    private static float[] toF(double[] d) {
+        float[] f = new float[d.length];
+        for (int i = 0; i < d.length; i++) f[i] = (float) d[i];
+        return f;
+    }
+
     private TangentDiffTensor seed(double[] data, double[] tangent) {
         RereDiffTensor primal = new RereDiffTensor(data, data.length);
-        IDoubleTensor tan = ITensor.tensor(tangent, data.length);
+        IFloatTensor tan = IFloatTensor.tensor(toF(tangent), data.length);
         return TangentDiffTensor.seed(primal, tan);
     }
 
@@ -27,7 +33,7 @@ public class TangentDiffTensorTest {
         double[] flatTan = new double[rows * cols];
         for (int i = 0; i < rows; i++)
             System.arraycopy(tangent[i], 0, flatTan, i * cols, cols);
-        IDoubleTensor tan = ITensor.tensor(flatTan, rows, cols);
+        IFloatTensor tan = IFloatTensor.tensor(toF(flatTan), rows, cols);
         return TangentDiffTensor.seed(primal, tan);
     }
 
@@ -36,10 +42,10 @@ public class TangentDiffTensorTest {
         // f(x) = x + 2, x=[1,2,3], tangent=[1,0,0]
         TangentDiffTensor x = seed(new double[]{1, 2, 3}, new double[]{1, 0, 0});
         IDiffTensor y = x.add(2);
-        double[] val = y.toDoubleArray();
-        double[] tan = ((TangentDiffTensor) y).getTangent().toDoubleArray();
-        assertArrayEquals(new double[]{3, 4, 5}, val, 1e-12);
-        assertArrayEquals(new double[]{1, 0, 0}, tan, 1e-12);
+        float[] val = y.toFloatArray();
+        float[] tan = ((TangentDiffTensor) y).getTangent().toFloatArray();
+        assertArrayEquals(new float[]{3f, 4f, 5f}, val, 1e-12f);
+        assertArrayEquals(new float[]{1f, 0f, 0f}, tan, 1e-12f);
     }
 
     @Test
@@ -47,10 +53,10 @@ public class TangentDiffTensorTest {
         TangentDiffTensor x = seed(new double[]{1, 2, 3}, new double[]{1, 0, 0});
         TangentDiffTensor y = seed(new double[]{4, 5, 6}, new double[]{0, 1, 0});
         IDiffTensor z = x.add(y);
-        double[] val = z.toDoubleArray();
-        double[] tan = ((TangentDiffTensor) z).getTangent().toDoubleArray();
-        assertArrayEquals(new double[]{5, 7, 9}, val, 1e-12);
-        assertArrayEquals(new double[]{1, 1, 0}, tan, 1e-12);
+        float[] val = z.toFloatArray();
+        float[] tan = ((TangentDiffTensor) z).getTangent().toFloatArray();
+        assertArrayEquals(new float[]{5f, 7f, 9f}, val, 1e-12f);
+        assertArrayEquals(new float[]{1f, 1f, 0f}, tan, 1e-12f);
     }
 
     @Test
@@ -60,16 +66,16 @@ public class TangentDiffTensorTest {
         TangentDiffTensor x = seed(new double[]{1, 2, 3}, new double[]{1, 0, 0});
         TangentDiffTensor y = seed(new double[]{4, 5, 6}, new double[]{0, 1, 0});
         IDiffTensor z = x.mul(y);
-        double[] tan = ((TangentDiffTensor) z).getTangent().toDoubleArray();
-        assertArrayEquals(new double[]{4, 2, 0}, tan, 1e-12);
+        float[] tan = ((TangentDiffTensor) z).getTangent().toFloatArray();
+        assertArrayEquals(new float[]{4f, 2f, 0f}, tan, 1e-12f);
     }
 
     @Test
     void testNegJVP() {
         TangentDiffTensor x = seed(new double[]{1, -2, 3}, new double[]{1, 0, -1});
         IDiffTensor y = x.neg();
-        double[] tan = ((TangentDiffTensor) y).getTangent().toDoubleArray();
-        assertArrayEquals(new double[]{-1, 0, 1}, tan, 1e-12);
+        float[] tan = ((TangentDiffTensor) y).getTangent().toFloatArray();
+        assertArrayEquals(new float[]{-1f, 0f, 1f}, tan, 1e-12f);
     }
 
     @Test
@@ -77,29 +83,29 @@ public class TangentDiffTensorTest {
         // JVP = exp(x) * tangent
         TangentDiffTensor x = seed(new double[]{0, 1, 2}, new double[]{1, 0, -1});
         IDiffTensor y = x.exp();
-        double[] val = y.toDoubleArray();
-        double[] tan = ((TangentDiffTensor) y).getTangent().toDoubleArray();
-        assertArrayEquals(new double[]{1, Math.E, Math.E*Math.E}, val, 1e-10);
-        assertArrayEquals(new double[]{1, 0, -Math.E*Math.E}, tan, 1e-10);
+        float[] val = y.toFloatArray();
+        float[] tan = ((TangentDiffTensor) y).getTangent().toFloatArray();
+        assertArrayEquals(new float[]{1f, (float) Math.E, (float) (Math.E * Math.E)}, val, 1e-10f);
+        assertArrayEquals(new float[]{1f, 0f, (float) (-Math.E * Math.E)}, tan, 1e-10f);
     }
 
     @Test
     void testReluJVP() {
         TangentDiffTensor x = seed(new double[]{-1, 0, 2, -3}, new double[]{1, 1, 1, 1});
         IDiffTensor y = x.relu();
-        double[] tan = ((TangentDiffTensor) y).getTangent().toDoubleArray();
-        assertArrayEquals(new double[]{0, 0, 1, 0}, tan, 1e-12);
+        float[] tan = ((TangentDiffTensor) y).getTangent().toFloatArray();
+        assertArrayEquals(new float[]{0f, 0f, 1f, 0f}, tan, 1e-12f);
     }
 
     @Test
     void testSigmoidJVP() {
         TangentDiffTensor x = seed(new double[]{0, 1, -1}, new double[]{1, 1, 1});
         IDiffTensor y = x.sigmoid();
-        double[] val = y.toDoubleArray();
-        double[] tan = ((TangentDiffTensor) y).getTangent().toDoubleArray();
+        float[] val = y.toFloatArray();
+        float[] tan = ((TangentDiffTensor) y).getTangent().toFloatArray();
         for (int i = 0; i < 3; i++) {
             double s = val[i];
-            assertEquals(s * (1 - s), tan[i] / 1.0, 1e-10);
+            assertEquals(s * (1 - s), tan[i] / 1.0, 1e-5); // f32 precision
         }
     }
 
@@ -107,25 +113,25 @@ public class TangentDiffTensorTest {
     void testPowJVP() {
         TangentDiffTensor x = seed(new double[]{2, 3, 4}, new double[]{1, 0, -1});
         IDiffTensor y = x.pow(3);
-        double[] val = y.toDoubleArray();
-        double[] tan = ((TangentDiffTensor) y).getTangent().toDoubleArray();
-        assertArrayEquals(new double[]{8, 27, 64}, val, 1e-10);
-        assertArrayEquals(new double[]{3*4, 0, -3*16}, tan, 1e-10); // n*x^(n-1)*tx
+        float[] val = y.toFloatArray();
+        float[] tan = ((TangentDiffTensor) y).getTangent().toFloatArray();
+        assertArrayEquals(new float[]{8f, 27f, 64f}, val, 1e-10f);
+        assertArrayEquals(new float[]{12f, 0f, -48f}, tan, 1e-10f); // n*x^(n-1)*tx
     }
 
     @Test
     void testSinJVP() {
-        TangentDiffTensor x = seed(new double[]{0, Math.PI/2}, new double[]{1, 1});
+        TangentDiffTensor x = seed(new double[]{0, Math.PI / 2}, new double[]{1, 1});
         IDiffTensor y = x.sin();
-        double[] tan = ((TangentDiffTensor) y).getTangent().toDoubleArray();
-        assertArrayEquals(new double[]{1, 0}, tan, 1e-10); // cos(0)=1, cos(pi/2)=0
+        float[] tan = ((TangentDiffTensor) y).getTangent().toFloatArray();
+        assertArrayEquals(new float[]{1f, 0f}, tan, 1e-5f); // f32: cos(pi/2) ≈ 0 with rounding
     }
 
     @Test
     void testSumJVP() {
         TangentDiffTensor x = seed(new double[]{1, 2, 3, 4}, new double[]{1, 0, -1, 0});
         IDiffTensor y = x.sum();
-        double tan = ((TangentDiffTensor) y).getTangent().toDoubleArray()[0];
+        float tan = ((TangentDiffTensor) y).getTangent().toFloatArray()[0];
         assertEquals(0, tan, 1e-12); // sum of tangents = 1 + 0 + (-1) + 0 = 0
     }
 
@@ -133,8 +139,8 @@ public class TangentDiffTensorTest {
     void testReshapeJVP() {
         TangentDiffTensor x = seed(new double[]{1, 2, 3, 4}, new double[]{1, 0, 0, -1});
         IDiffTensor y = x.reshape(2, 2);
-        double[] tan = ((TangentDiffTensor) y).getTangent().toDoubleArray();
-        assertArrayEquals(new double[]{1, 0, 0, -1}, tan, 1e-12);
+        float[] tan = ((TangentDiffTensor) y).getTangent().toFloatArray();
+        assertArrayEquals(new float[]{1f, 0f, 0f, -1f}, tan, 1e-12f);
     }
 
     @Test
@@ -145,10 +151,10 @@ public class TangentDiffTensorTest {
         TangentDiffTensor x = seed2d(data, td);
         // Permute to 3x2
         IDiffTensor y = x.permute(1, 0);
-        double[] tan = ((TangentDiffTensor) y).getTangent().toDoubleArray();
+        float[] tan = ((TangentDiffTensor) y).getTangent().toFloatArray();
         // Permute to 3x2: flat order [0][0]=1, [0][1]=4, [1][0]=2, [1][1]=5, [2][0]=3, [2][1]=6
         // Tangent permuted same way: [1,0,0,-1,0,0]
-        assertArrayEquals(new double[]{1, 0, 0, -1, 0, 0}, tan, 1e-12);
+        assertArrayEquals(new float[]{1f, 0f, 0f, -1f, 0f, 0f}, tan, 1e-12f);
     }
 
     @Test
@@ -160,11 +166,11 @@ public class TangentDiffTensorTest {
         double[][] bData = {{7, 8}, {9, 10}, {11, 12}};
         double[] bFlat = {7, 8, 9, 10, 11, 12};
         RereDiffTensor b = new RereDiffTensor(bFlat, 3, 2);
-        IDoubleTensor bTan = ITensor.zeros(3, 2);
+        IFloatTensor bTan = IFloatTensor.zeros(3, 2);
         TangentDiffTensor bTanWrap = TangentDiffTensor.seed(b, bTan);
 
         IDiffTensor c = a.mmul(bTanWrap);
-        double[] cTan = ((TangentDiffTensor) c).getTangent().toDoubleArray();
+        float[] cTan = ((TangentDiffTensor) c).getTangent().toFloatArray();
         // dA*B = [[1,0,0]*B = [7,8]; [0,0,0]*B = [0,0]]
         assertEquals(7, cTan[0], 1e-10);
         assertEquals(8, cTan[1], 1e-10);
@@ -180,11 +186,11 @@ public class TangentDiffTensorTest {
         //       = (1/3)*(0 - 1/3) = -1/9 for i=1,2
         TangentDiffTensor x = seed(new double[]{0, 0, 0}, new double[]{1, 0, 0});
         IDiffTensor y = x.softmax(0);
-        double[] val = y.toDoubleArray();
-        double[] tan = ((TangentDiffTensor) y).getTangent().toDoubleArray();
-        double s = 1.0 / 3;
-        assertArrayEquals(new double[]{s, s, s}, val, 1e-10);
-        assertArrayEquals(new double[]{s*(1-s), -s*s, -s*s}, tan, 1e-10);
+        float[] val = y.toFloatArray();
+        float[] tan = ((TangentDiffTensor) y).getTangent().toFloatArray();
+        float s = 1.0f / 3;
+        assertArrayEquals(new float[]{s, s, s}, val, 1e-10f);
+        assertArrayEquals(new float[]{s * (1 - s), -s * s, -s * s}, tan, 1e-10f);
     }
 
     @Test
@@ -192,15 +198,15 @@ public class TangentDiffTensorTest {
         TangentDiffTensor x = seed(new double[]{10, 20, 30}, new double[]{1, 0, -1});
         TangentDiffTensor y = seed(new double[]{2, 4, 5}, new double[]{0, 1, 0});
         IDiffTensor z = x.div(y);
-        double[] val = z.toDoubleArray();
-        double[] tan = ((TangentDiffTensor) z).getTangent().toDoubleArray();
+        float[] val = z.toFloatArray();
+        float[] tan = ((TangentDiffTensor) z).getTangent().toFloatArray();
         // val = [5, 5, 6]
-        assertArrayEquals(new double[]{5, 5, 6}, val, 1e-10);
+        assertArrayEquals(new float[]{5f, 5f, 6f}, val, 1e-10f);
         // JVP_i = (tx_i*y_i - x_i*ty_i)/y_i^2
         // i=0: (1*2 - 10*0)/4 = 0.5
         // i=1: (0*4 - 20*1)/16 = -1.25
         // i=2: (-1*5 - 30*0)/25 = -0.2
-        assertArrayEquals(new double[]{0.5, -1.25, -0.2}, tan, 1e-10);
+        assertArrayEquals(new float[]{0.5f, -1.25f, -0.2f}, tan, 1e-10f);
     }
 
     @Test
@@ -209,38 +215,38 @@ public class TangentDiffTensorTest {
         // JVP = t_i - softmax_i * sum(t)
         TangentDiffTensor x = seed(new double[]{0, 0, 0}, new double[]{1, 0, 0});
         IDiffTensor y = x.logSoftmax(0);
-        double[] tan = ((TangentDiffTensor) y).getTangent().toDoubleArray();
-        double s = 1.0 / 3;
+        float[] tan = ((TangentDiffTensor) y).getTangent().toFloatArray();
+        float s = 1.0f / 3;
         // JVP = t_i - s_i * sum(t) = [1 - s, 0 - s, 0 - s] = [2/3, -1/3, -1/3]
-        assertArrayEquals(new double[]{2.0/3, -1.0/3, -1.0/3}, tan, 1e-10);
+        assertArrayEquals(new float[]{(float) (2.0 / 3), (float) (-1.0 / 3), (float) (-1.0 / 3)}, tan, 1e-5f); // f32 precision
     }
 
     @Test
     void testSquareJVP() {
         TangentDiffTensor x = seed(new double[]{1, 2, 3}, new double[]{1, 0, -1});
         IDiffTensor y = x.square();
-        double[] tan = ((TangentDiffTensor) y).getTangent().toDoubleArray();
-        assertArrayEquals(new double[]{2, 0, -6}, tan, 1e-10); // 2*x*tx
+        float[] tan = ((TangentDiffTensor) y).getTangent().toFloatArray();
+        assertArrayEquals(new float[]{2f, 0f, -6f}, tan, 1e-10f); // 2*x*tx
     }
 
     @Test
     void testClampJVP() {
         TangentDiffTensor x = seed(new double[]{-1, 0, 1, 2}, new double[]{1, 1, 1, 1});
         IDiffTensor y = x.clamp(0, 1);
-        double[] tan = ((TangentDiffTensor) y).getTangent().toDoubleArray();
+        float[] tan = ((TangentDiffTensor) y).getTangent().toFloatArray();
         // derivative is 1 for x in [0,1], 0 outside
-        assertArrayEquals(new double[]{0, 1, 1, 0}, tan, 1e-12);
+        assertArrayEquals(new float[]{0f, 1f, 1f, 0f}, tan, 1e-12f);
     }
 
     @Test
     void testGatherJVP() {
         TangentDiffTensor x = seed(new double[]{10, 20, 30, 40}, new double[]{1, 0, 0, -1});
-        IDoubleTensor idx = ITensor.tensor(new double[]{0, 2}, 2);
+        IFloatTensor idx = IFloatTensor.tensor(new float[]{0f, 2f}, 2);
         IDiffTensor y = x.gather(0, idx);
-        double[] val = y.toDoubleArray();
-        double[] tan = ((TangentDiffTensor) y).getTangent().toDoubleArray();
-        assertArrayEquals(new double[]{10, 30}, val, 1e-12);
-        assertArrayEquals(new double[]{1, 0}, tan, 1e-12);
+        float[] val = y.toFloatArray();
+        float[] tan = ((TangentDiffTensor) y).getTangent().toFloatArray();
+        assertArrayEquals(new float[]{10f, 30f}, val, 1e-12f);
+        assertArrayEquals(new float[]{1f, 0f}, tan, 1e-12f);
     }
 
     @Test
@@ -248,9 +254,9 @@ public class TangentDiffTensorTest {
         TangentDiffTensor x = seed(new double[]{1, 2, 3, 4}, new double[]{2, 0, -2, 0});
         x = (TangentDiffTensor) x.reshape(2, 2);
         IDiffTensor y = x.mean(1, false);
-        double[] tan = ((TangentDiffTensor) y).getTangent().toDoubleArray();
+        float[] tan = ((TangentDiffTensor) y).getTangent().toFloatArray();
         // mean of [2,0] = 1, mean of [-2,0] = -1
-        assertArrayEquals(new double[]{1, -1}, tan, 1e-12);
+        assertArrayEquals(new float[]{1f, -1f}, tan, 1e-12f);
     }
 
     @Test
@@ -258,12 +264,12 @@ public class TangentDiffTensorTest {
         TangentDiffTensor x = seed(new double[]{1, 2, 3, 4}, new double[]{1, 0, -1, 0});
         IDiffTensor y = x.reshape(2, 2);
         IDiffTensor z = ((TangentDiffTensor) y).unsqueeze(0);
-        double[] tan = ((TangentDiffTensor) z).getTangent().toDoubleArray();
-        assertArrayEquals(new double[]{1, 0, -1, 0}, tan, 1e-12);
+        float[] tan = ((TangentDiffTensor) z).getTangent().toFloatArray();
+        assertArrayEquals(new float[]{1f, 0f, -1f, 0f}, tan, 1e-12f);
 
         IDiffTensor w = ((TangentDiffTensor) z).squeeze(0);
-        tan = ((TangentDiffTensor) w).getTangent().toDoubleArray();
-        assertArrayEquals(new double[]{1, 0, -1, 0}, tan, 1e-12);
+        tan = ((TangentDiffTensor) w).getTangent().toFloatArray();
+        assertArrayEquals(new float[]{1f, 0f, -1f, 0f}, tan, 1e-12f);
     }
 
     @Test
@@ -271,8 +277,8 @@ public class TangentDiffTensorTest {
         TangentDiffTensor a = seed(new double[]{1, 2}, new double[]{1, 0});
         TangentDiffTensor b = seed(new double[]{3, 4}, new double[]{0, -1});
         IDiffTensor c = a.cat(0, b);
-        double[] tan = ((TangentDiffTensor) c).getTangent().toDoubleArray();
-        assertArrayEquals(new double[]{1, 0, 0, -1}, tan, 1e-12);
+        float[] tan = ((TangentDiffTensor) c).getTangent().toFloatArray();
+        assertArrayEquals(new float[]{1f, 0f, 0f, -1f}, tan, 1e-12f);
     }
 
     @Test
@@ -280,20 +286,20 @@ public class TangentDiffTensorTest {
         TangentDiffTensor a = seed(new double[]{1, 2}, new double[]{1, 0});
         TangentDiffTensor b = seed(new double[]{3, 4}, new double[]{0, -1});
         IDiffTensor c = a.stack(0, b);
-        double[] tan = ((TangentDiffTensor) c).getTangent().toDoubleArray();
+        float[] tan = ((TangentDiffTensor) c).getTangent().toFloatArray();
         // stack makes 2x2, row 0 = a, row 1 = b
-        assertArrayEquals(new double[]{1, 0, 0, -1}, tan, 1e-12);
+        assertArrayEquals(new float[]{1f, 0f, 0f, -1f}, tan, 1e-12f);
     }
 
     @Test
     void testTanhJVP() {
         TangentDiffTensor x = seed(new double[]{0, 1, -1}, new double[]{1, 1, 1});
         IDiffTensor y = x.tanh();
-        double[] val = y.toDoubleArray();
-        double[] tan = ((TangentDiffTensor) y).getTangent().toDoubleArray();
+        float[] val = y.toFloatArray();
+        float[] tan = ((TangentDiffTensor) y).getTangent().toFloatArray();
         for (int i = 0; i < 3; i++) {
             double t = val[i];
-            assertEquals(1 - t * t, tan[i], 1e-10); // sech^2
+            assertEquals(1 - t * t, tan[i], 1e-5); // f32: sech^2 precision
         }
     }
 
@@ -302,8 +308,8 @@ public class TangentDiffTensorTest {
         TangentDiffTensor x = seed(new double[]{5, 10, 15}, new double[]{1, 0, 0});
         TangentDiffTensor y = seed(new double[]{1, 2, 3}, new double[]{0, 1, 0});
         IDiffTensor z = x.sub(y);
-        double[] tan = ((TangentDiffTensor) z).getTangent().toDoubleArray();
-        assertArrayEquals(new double[]{1, -1, 0}, tan, 1e-12);
+        float[] tan = ((TangentDiffTensor) z).getTangent().toFloatArray();
+        assertArrayEquals(new float[]{1f, -1f, 0f}, tan, 1e-12f);
     }
 
     @Test
@@ -314,31 +320,31 @@ public class TangentDiffTensorTest {
         double[][] td = {{1, 0, 0}, {0, 0, -1}};
         TangentDiffTensor x = seed2d(data, td);
         IDiffTensor y = x.max(1, false);
-        double[] val = y.toDoubleArray();
-        double[] tan = ((TangentDiffTensor) y).getTangent().toDoubleArray();
-        assertArrayEquals(new double[]{5, 4}, val, 1e-12);
+        float[] val = y.toFloatArray();
+        float[] tan = ((TangentDiffTensor) y).getTangent().toFloatArray();
+        assertArrayEquals(new float[]{5f, 4f}, val, 1e-12f);
         // tangent should be picked at max positions: 0 (pos of 5), -1 (pos of 4)
-        assertArrayEquals(new double[]{0, -1}, tan, 1e-12);
+        assertArrayEquals(new float[]{0f, -1f}, tan, 1e-12f);
     }
 
     @Test
     void testRsubJVP() {
         TangentDiffTensor x = seed(new double[]{1, 2, 3}, new double[]{1, 0, -1});
         IDiffTensor y = x.rsub(10); // 10 - x
-        double[] tan = ((TangentDiffTensor) y).getTangent().toDoubleArray();
-        assertArrayEquals(new double[]{-1, 0, 1}, tan, 1e-12); // -tx
+        float[] tan = ((TangentDiffTensor) y).getTangent().toFloatArray();
+        assertArrayEquals(new float[]{-1f, 0f, 1f}, tan, 1e-12f); // -tx
     }
 
     @Test
     void testReciprocalJVP() {
         TangentDiffTensor x = seed(new double[]{2, 4, 5}, new double[]{1, 0, -1});
         IDiffTensor y = x.reciprocal();
-        double[] val = y.toDoubleArray();
-        double[] tan = ((TangentDiffTensor) y).getTangent().toDoubleArray();
+        float[] val = y.toFloatArray();
+        float[] tan = ((TangentDiffTensor) y).getTangent().toFloatArray();
         // val = [0.5, 0.25, 0.2], JVP = -tx/x^2
-        assertEquals(-1.0/4, tan[0], 1e-10);
-        assertEquals(0, tan[1], 1e-12);
-        assertEquals(1.0/25, tan[2], 1e-10);
+        assertEquals(-1.0 / 4, tan[0], 1e-5); // f32 precision
+        assertEquals(0, tan[1], 1e-5); // f32 precision
+        assertEquals(1.0 / 25, tan[2], 1e-5); // f32 precision
     }
 
     @Test
@@ -358,10 +364,10 @@ public class TangentDiffTensorTest {
         x = (TangentDiffTensor) x.reshape(2, 2);
         RereDiffTensor gamma = new RereDiffTensor(new double[]{1, 1}, 2);
         RereDiffTensor beta = new RereDiffTensor(new double[]{0, 0}, 2);
-        TangentDiffTensor gTan = TangentDiffTensor.seed(gamma, ITensor.zeros(2));
-        TangentDiffTensor bTan = TangentDiffTensor.seed(beta, ITensor.zeros(2));
+        TangentDiffTensor gTan = TangentDiffTensor.seed(gamma, IFloatTensor.zeros(2));
+        TangentDiffTensor bTan = TangentDiffTensor.seed(beta, IFloatTensor.zeros(2));
 
-        IDiffTensor y = x.layerNorm(gTan, bTan, 1e-5);
+        IDiffTensor y = x.layerNorm(gTan, bTan, 1e-5f);
         assertNotNull(y);
         assertEquals(4, y.totalSize());
     }
@@ -370,20 +376,20 @@ public class TangentDiffTensorTest {
     void testWhereJVP() {
         TangentDiffTensor x = seed(new double[]{1, 2, 3}, new double[]{1, 0, -1});
         TangentDiffTensor y = seed(new double[]{10, 20, 30}, new double[]{0, 1, 0});
-        IDoubleTensor cond = ITensor.tensor(new double[]{1, 0, 1}, 3);
+        IFloatTensor cond = IFloatTensor.tensor(new float[]{1f, 0f, 1f}, 3);
         IDiffTensor z = x.where(cond, y);
-        double[] val = z.toDoubleArray();
-        double[] tan = ((TangentDiffTensor) z).getTangent().toDoubleArray();
-        assertArrayEquals(new double[]{1, 20, 3}, val, 1e-12);
-        assertArrayEquals(new double[]{1, 1, -1}, tan, 1e-12);
+        float[] val = z.toFloatArray();
+        float[] tan = ((TangentDiffTensor) z).getTangent().toFloatArray();
+        assertArrayEquals(new float[]{1f, 20f, 3f}, val, 1e-12f);
+        assertArrayEquals(new float[]{1f, 1f, -1f}, tan, 1e-12f);
     }
 
     @Test
     void testPadJVP() {
         TangentDiffTensor x = seed(new double[]{1, 2, 3}, new double[]{1, 0, -1});
         IDiffTensor y = x.pad(new int[][]{{1, 1}}, "constant", 0);
-        double[] val = y.toDoubleArray();
-        double[] tan = ((TangentDiffTensor) y).getTangent().toDoubleArray();
+        float[] val = y.toFloatArray();
+        float[] tan = ((TangentDiffTensor) y).getTangent().toFloatArray();
         assertEquals(5, val.length);
         assertEquals(0, val[0], 1e-12);
         assertEquals(1, val[1], 1e-12);
@@ -400,7 +406,7 @@ public class TangentDiffTensorTest {
         // gelu derivative: check it runs and matches expected at known values
         TangentDiffTensor x = seed(new double[]{0, 1, -1}, new double[]{1, 0, 0});
         IDiffTensor y = x.gelu();
-        double[] tan = ((TangentDiffTensor) y).getTangent().toDoubleArray();
+        float[] tan = ((TangentDiffTensor) y).getTangent().toFloatArray();
         // at x=0: gelu'(0) ≈ 0.5 * (1+tanh(0)) = 0.5, JVP = 0.5 * 1 = 0.5
         assertTrue(tan[0] >= 0.49 && tan[0] <= 0.51);
         assertEquals(0.0, tan[1], 1e-12); // tangent is 0, so JVP is 0
@@ -412,11 +418,11 @@ public class TangentDiffTensorTest {
         TangentDiffTensor x = seed(new double[]{1, 2, 3}, new double[]{1, 0, -1});
         x = (TangentDiffTensor) x.reshape(1, 3);
         IDiffTensor y = x.broadcastTo(2, 3);
-        double[] val = y.toDoubleArray();
-        double[] tan = ((TangentDiffTensor) y).getTangent().toDoubleArray();
-        assertArrayEquals(new double[]{1, 2, 3, 1, 2, 3}, val, 1e-12);
+        float[] val = y.toFloatArray();
+        float[] tan = ((TangentDiffTensor) y).getTangent().toFloatArray();
+        assertArrayEquals(new float[]{1f, 2f, 3f, 1f, 2f, 3f}, val, 1e-12f);
         // tangent broadcasts same way
-        assertArrayEquals(new double[]{1, 0, -1, 1, 0, -1}, tan, 1e-12);
+        assertArrayEquals(new float[]{1f, 0f, -1f, 1f, 0f, -1f}, tan, 1e-12f);
     }
 
     @Test
@@ -424,21 +430,21 @@ public class TangentDiffTensorTest {
         TangentDiffTensor x = seed(new double[]{1, 2, 3}, new double[]{1, 0, -1});
         TangentDiffTensor y = seed(new double[]{10, 20, 30}, new double[]{0, 1, 0});
         x.add_(y);
-        double[] val = x.toDoubleArray();
-        double[] tan = x.getTangent().toDoubleArray();
-        assertArrayEquals(new double[]{11, 22, 33}, val, 1e-12);
-        assertArrayEquals(new double[]{1, 1, -1}, tan, 1e-12);
+        float[] val = x.toFloatArray();
+        float[] tan = x.getTangent().toFloatArray();
+        assertArrayEquals(new float[]{11f, 22f, 33f}, val, 1e-12f);
+        assertArrayEquals(new float[]{1f, 1f, -1f}, tan, 1e-12f);
     }
 
     @Test
     void testScatterAddJVP() {
         TangentDiffTensor x = seed(new double[]{1, 2, 3, 4}, new double[]{1, 0, 0, -1});
-        IDoubleTensor idx = ITensor.tensor(new double[]{0, 2}, 2);
+        IFloatTensor idx = IFloatTensor.tensor(new float[]{0f, 2f}, 2);
         TangentDiffTensor src = seed(new double[]{10, 20}, new double[]{0, 1});
         IDiffTensor y = x.scatterAdd(0, idx, src);
-        double[] tan = ((TangentDiffTensor) y).getTangent().toDoubleArray();
+        float[] tan = ((TangentDiffTensor) y).getTangent().toFloatArray();
         // scatter-add on tangent: tangent[idx] += srcTan
-        assertArrayEquals(new double[]{1, 0, 1, -1}, tan, 1e-12);
+        assertArrayEquals(new float[]{1f, 0f, 1f, -1f}, tan, 1e-12f);
     }
 
     @Test
@@ -452,10 +458,10 @@ public class TangentDiffTensorTest {
 
                 // f(x) = sum(relu(x).exp())
                 IDiffTensor y = x.relu().exp().sum();
-                double jvp = ((TangentDiffTensor) y).getTangent().toDoubleArray()[0];
+                float jvp = ((TangentDiffTensor) y).getTangent().toFloatArray()[0];
 
                 // finite difference: (f(x+h*v) - f(x-h*v)) / (2h)
-                double h = 1e-6;
+                double h = 1e-2; // f32: large enough to avoid cancellation in finite diff
                 double[] xph = new double[data.length];
                 double[] xmh = new double[data.length];
                 for (int i = 0; i < data.length; i++) {
@@ -466,7 +472,7 @@ public class TangentDiffTensorTest {
                 double bwd = new RereDiffTensor(xmh, data.length).relu().exp().sumAll();
                 double fdJvp = (fwd - bwd) / (2 * h);
 
-                return Math.abs(jvp - fdJvp) < 1e-6;
+                return Math.abs(jvp - fdJvp) < 1e-4; // f32: JVP vs finite-difference tolerance
             };
 
         assertTrue(checkJVP.apply(new double[]{0.5, 1, -1, 2}, new double[]{1, 0, 0, 0}));
@@ -478,8 +484,8 @@ public class TangentDiffTensorTest {
     void testSelectJVP() {
         TangentDiffTensor x = seed(new double[]{10, 20, 30, 40, 50}, new double[]{1, 0, -1, 0, 0});
         IDiffTensor y = x.select(0, 2);
-        double val = y.toDoubleArray()[0];
-        double tan = ((TangentDiffTensor) y).getTangent().toDoubleArray()[0];
+        float val = y.toFloatArray()[0];
+        float tan = ((TangentDiffTensor) y).getTangent().toFloatArray()[0];
         assertEquals(30, val, 1e-12);
         assertEquals(-1, tan, 1e-12);
     }
@@ -502,10 +508,10 @@ public class TangentDiffTensorTest {
         double[] data = new double[]{1, 2, 3, 4, 5, 6, 7, 8};
         double[] tang = new double[]{0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8};
         RereDiffTensor primal = new RereDiffTensor(data, 1, 1, 2, 4);
-        IDoubleTensor tan = ITensor.tensor(tang, 1, 1, 2, 4);
+        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 1, 1, 2, 4);
         TangentDiffTensor x = TangentDiffTensor.seed(primal, tan);
         IDiffTensor y = x.avgPool2d(1, 3, 1, 0);
-        double[] jvp = ((TangentDiffTensor) y).getTangent().toDoubleArray();
+        float[] jvp = ((TangentDiffTensor) y).getTangent().toFloatArray();
         // avgPool2d kernel 1x3 on [1,1,2,4] → [1,1,2,2] output
         assertEquals(4, jvp.length);
         boolean allZero = true;
@@ -518,10 +524,10 @@ public class TangentDiffTensorTest {
         double[] data = new double[]{1, 3, 2, 4, 5, 7, 6, 8};
         double[] tang = new double[]{0.1, 0.3, 0.2, 0.4, 0.5, 0.7, 0.6, 0.8};
         RereDiffTensor primal = new RereDiffTensor(data, 1, 1, 2, 4);
-        IDoubleTensor tan = ITensor.tensor(tang, 1, 1, 2, 4);
+        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 1, 1, 2, 4);
         TangentDiffTensor x = TangentDiffTensor.seed(primal, tan);
         IDiffTensor y = x.maxPool2d(1, 3, 1, 0);
-        double[] jvp = ((TangentDiffTensor) y).getTangent().toDoubleArray();
+        float[] jvp = ((TangentDiffTensor) y).getTangent().toFloatArray();
         assertEquals(4, jvp.length);
         boolean allZero = true;
         for (double v : jvp) { if (v != 0) { allZero = false; break; } }
@@ -536,16 +542,16 @@ public class TangentDiffTensorTest {
         double[] gamma = new double[]{1, 1};
         double[] beta = new double[]{0, 0};
         RereDiffTensor primal = new RereDiffTensor(data, 3, 2);
-        IDoubleTensor tan = ITensor.tensor(tang, 3, 2);
-        IDoubleTensor gTan = ITensor.tensor(new double[]{0, 0}, 2);
-        IDoubleTensor bTan = ITensor.tensor(new double[]{0, 0}, 2);
+        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 3, 2);
+        IFloatTensor gTan = IFloatTensor.tensor(new float[]{0f, 0f}, 2);
+        IFloatTensor bTan = IFloatTensor.tensor(new float[]{0f, 0f}, 2);
         RereDiffTensor gPrimal = new RereDiffTensor(gamma, 2);
         RereDiffTensor bPrimal = new RereDiffTensor(beta, 2);
         TangentDiffTensor x = TangentDiffTensor.seed(primal, tan);
         TangentDiffTensor g = TangentDiffTensor.seed(gPrimal, gTan);
         TangentDiffTensor b = TangentDiffTensor.seed(bPrimal, bTan);
-        IDiffTensor y = x.batchNorm(g, b, 1e-5);
-        double[] jvp = ((TangentDiffTensor) y).getTangent().toDoubleArray();
+        IDiffTensor y = x.batchNorm(g, b, 1e-5f);
+        float[] jvp = ((TangentDiffTensor) y).getTangent().toFloatArray();
         assertEquals(6, jvp.length);
         boolean allZero = true;
         for (double v : jvp) { if (v != 0) { allZero = false; break; } }
@@ -559,13 +565,13 @@ public class TangentDiffTensorTest {
         double[] tang = new double[]{0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8};
         double[] gamma = new double[]{1, 1};
         RereDiffTensor primal = new RereDiffTensor(data, 1, 2, 2, 2);
-        IDoubleTensor tan = ITensor.tensor(tang, 1, 2, 2, 2);
-        IDoubleTensor gTan = ITensor.tensor(new double[]{0, 0}, 2);
+        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 1, 2, 2, 2);
+        IFloatTensor gTan = IFloatTensor.tensor(new float[]{0f, 0f}, 2);
         RereDiffTensor gPrimal = new RereDiffTensor(gamma, 2);
         TangentDiffTensor x = TangentDiffTensor.seed(primal, tan);
         TangentDiffTensor g = TangentDiffTensor.seed(gPrimal, gTan);
-        IDiffTensor y = x.instanceNorm(g, null, 1e-5);
-        double[] jvp = ((TangentDiffTensor) y).getTangent().toDoubleArray();
+        IDiffTensor y = x.instanceNorm(g, null, 1e-5f);
+        float[] jvp = ((TangentDiffTensor) y).getTangent().toFloatArray();
         assertEquals(8, jvp.length);
         boolean allZero = true;
         for (double v : jvp) { if (v != 0) { allZero = false; break; } }
@@ -579,13 +585,13 @@ public class TangentDiffTensorTest {
         double[] tang = new double[]{0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8};
         double[] gamma = new double[]{1, 1, 1, 1};
         RereDiffTensor primal = new RereDiffTensor(data, 1, 4, 2, 1);
-        IDoubleTensor tan = ITensor.tensor(tang, 1, 4, 2, 1);
-        IDoubleTensor gTan = ITensor.tensor(new double[]{0, 0, 0, 0}, 4);
+        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 1, 4, 2, 1);
+        IFloatTensor gTan = IFloatTensor.tensor(new float[]{0f, 0f, 0f, 0f}, 4);
         RereDiffTensor gPrimal = new RereDiffTensor(gamma, 4);
         TangentDiffTensor x = TangentDiffTensor.seed(primal, tan);
         TangentDiffTensor g = TangentDiffTensor.seed(gPrimal, gTan);
-        IDiffTensor y = x.groupNorm(2, g, null, 1e-5);
-        double[] jvp = ((TangentDiffTensor) y).getTangent().toDoubleArray();
+        IDiffTensor y = x.groupNorm(2, g, null, 1e-5f);
+        float[] jvp = ((TangentDiffTensor) y).getTangent().toFloatArray();
         assertEquals(8, jvp.length);
         boolean allZero = true;
         for (double v : jvp) { if (v != 0) { allZero = false; break; } }
@@ -609,20 +615,20 @@ public class TangentDiffTensorTest {
             1.3, 1.4, 1.5, 1.6
         };
         RereDiffTensor primal = new RereDiffTensor(data, 1, 1, 4, 4);
-        IDoubleTensor tan = ITensor.tensor(tang, 1, 1, 4, 4);
+        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 1, 1, 4, 4);
         TangentDiffTensor x = TangentDiffTensor.seed(primal, tan);
-        IDiffTensor y = x.interpolate(0.5, "bilinear");
-        double[] jvp = ((TangentDiffTensor) y).getTangent().toDoubleArray();
+        IDiffTensor y = x.interpolate(0.5f, "bilinear");
+        float[] jvp = ((TangentDiffTensor) y).getTangent().toFloatArray();
         assertEquals(4, jvp.length, "output should be [1,1,2,2] = 4 elements");
         // Each output pixel averages 4 tangent elements with equal weight (0.25 each)
         // JVP[0,0] = 0.25*(0.1+0.2+0.5+0.6) = 0.35
         // JVP[0,1] = 0.25*(0.3+0.4+0.7+0.8) = 0.55
         // JVP[1,0] = 0.25*(0.9+1.0+1.3+1.4) = 1.15
         // JVP[1,1] = 0.25*(1.1+1.2+1.5+1.6) = 1.35
-        assertEquals(0.35, jvp[0], 1e-12);
-        assertEquals(0.55, jvp[1], 1e-12);
-        assertEquals(1.15, jvp[2], 1e-12);
-        assertEquals(1.35, jvp[3], 1e-12);
+        assertEquals(0.35, jvp[0], 1e-5); // f32 precision
+        assertEquals(0.55, jvp[1], 1e-5);
+        assertEquals(1.15, jvp[2], 1e-5);
+        assertEquals(1.35, jvp[3], 1e-5);
     }
 
     @Test
@@ -631,10 +637,10 @@ public class TangentDiffTensorTest {
         double[] data = new double[]{1, 2, 3, 4};
         double[] tang = new double[]{0.1, 0.2, 0.3, 0.4};
         RereDiffTensor primal = new RereDiffTensor(data, 1, 1, 2, 2);
-        IDoubleTensor tan = ITensor.tensor(tang, 1, 1, 2, 2);
+        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 1, 1, 2, 2);
         TangentDiffTensor x = TangentDiffTensor.seed(primal, tan);
-        IDiffTensor y = x.interpolate(2.0, "nearest");
-        double[] jvp = ((TangentDiffTensor) y).getTangent().toDoubleArray();
+        IDiffTensor y = x.interpolate(2.0f, "nearest");
+        float[] jvp = ((TangentDiffTensor) y).getTangent().toFloatArray();
         assertEquals(16, jvp.length, "output should be [1,1,4,4] = 16 elements");
         boolean allZero = true;
         for (double v : jvp) { if (v != 0) { allZero = false; break; } }
@@ -650,12 +656,12 @@ public class TangentDiffTensorTest {
         double[] targetTang = new double[]{0.05, 0.15, 0.25, 0.35};
         RereDiffTensor primal = new RereDiffTensor(data, 4);
         RereDiffTensor targetPrimal = new RereDiffTensor(targetData, 4);
-        IDoubleTensor tan = ITensor.tensor(tang, 4);
-        IDoubleTensor tTan = ITensor.tensor(targetTang, 4);
+        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 4);
+        IFloatTensor tTan = IFloatTensor.tensor(toF(targetTang), 4);
         TangentDiffTensor x = TangentDiffTensor.seed(primal, tan);
         TangentDiffTensor t = TangentDiffTensor.seed(targetPrimal, tTan);
-        IDiffTensor y = x.smoothL1Loss(t, 1.0);
-        double[] jvp = ((TangentDiffTensor) y).getTangent().toDoubleArray();
+        IDiffTensor y = x.smoothL1Loss(t, 1.0f);
+        float[] jvp = ((TangentDiffTensor) y).getTangent().toFloatArray();
         assertEquals(1, jvp.length, "loss output is scalar");
         assertNotEquals(0.0, jvp[0], 1e-15, "smoothL1Loss JVP must not be zero");
     }
@@ -669,12 +675,12 @@ public class TangentDiffTensorTest {
         double[] targetTang = new double[]{0.0, 0.0, 0.0, 0.0};
         RereDiffTensor primal = new RereDiffTensor(data, 4);
         RereDiffTensor targetPrimal = new RereDiffTensor(targetData, 4);
-        IDoubleTensor tan = ITensor.tensor(tang, 4);
-        IDoubleTensor tTan = ITensor.tensor(targetTang, 4);
+        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 4);
+        IFloatTensor tTan = IFloatTensor.tensor(toF(targetTang), 4);
         TangentDiffTensor x = TangentDiffTensor.seed(primal, tan);
         TangentDiffTensor t = TangentDiffTensor.seed(targetPrimal, tTan);
         IDiffTensor y = x.bceLoss(t);
-        double[] jvp = ((TangentDiffTensor) y).getTangent().toDoubleArray();
+        float[] jvp = ((TangentDiffTensor) y).getTangent().toFloatArray();
         assertEquals(1, jvp.length);
         assertNotEquals(0.0, jvp[0], 1e-15, "bceLoss JVP must not be zero");
     }
@@ -695,12 +701,12 @@ public class TangentDiffTensorTest {
         double[] targetTang = new double[]{0.0, 0.0};
         RereDiffTensor primal = new RereDiffTensor(data, 2, 3);
         RereDiffTensor targetPrimal = new RereDiffTensor(targetData, 2);
-        IDoubleTensor tan = ITensor.tensor(tang, 2, 3);
-        IDoubleTensor tTan = ITensor.tensor(targetTang, 2);
+        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 2, 3);
+        IFloatTensor tTan = IFloatTensor.tensor(toF(targetTang), 2);
         TangentDiffTensor x = TangentDiffTensor.seed(primal, tan);
         TangentDiffTensor t = TangentDiffTensor.seed(targetPrimal, tTan);
         IDiffTensor y = x.nllLoss(t, 1);
-        double[] jvp = ((TangentDiffTensor) y).getTangent().toDoubleArray();
+        float[] jvp = ((TangentDiffTensor) y).getTangent().toFloatArray();
         assertEquals(1, jvp.length);
         assertNotEquals(0.0, jvp[0], 1e-15, "nllLoss JVP must not be zero");
     }
@@ -727,12 +733,12 @@ public class TangentDiffTensorTest {
         };
         RereDiffTensor primal = new RereDiffTensor(data, 1, 2, 5);
         RereDiffTensor weightPrimal = new RereDiffTensor(weightData, 2, 3);
-        IDoubleTensor tan = ITensor.tensor(tang, 1, 2, 5);
-        IDoubleTensor wTan = ITensor.tensor(weightTang, 2, 3);
+        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 1, 2, 5);
+        IFloatTensor wTan = IFloatTensor.tensor(toF(weightTang), 2, 3);
         TangentDiffTensor x = TangentDiffTensor.seed(primal, tan);
         TangentDiffTensor w = TangentDiffTensor.seed(weightPrimal, wTan);
         IDiffTensor y = x.depthwiseConv1d(w, 1, 0);
-        double[] jvp = ((TangentDiffTensor) y).getTangent().toDoubleArray();
+        float[] jvp = ((TangentDiffTensor) y).getTangent().toFloatArray();
         assertEquals(6, jvp.length, "output [1,2,3] = 6 elements");
         boolean allZero = true;
         for (double v : jvp) { if (v != 0) { allZero = false; break; } }
@@ -766,10 +772,10 @@ public class TangentDiffTensorTest {
         };
         RereDiffTensor primal = new RereDiffTensor(data, 1, 1, 4, 4);
         RereDiffTensor gridPrimal = new RereDiffTensor(gridData, 1, 2, 2, 2);
-        IDoubleTensor tan = ITensor.tensor(tang, 1, 1, 4, 4);
+        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 1, 1, 4, 4);
         TangentDiffTensor x = TangentDiffTensor.seed(primal, tan);
         IDiffTensor y = x.gridSample(gridPrimal, "bilinear", "zeros");
-        double[] jvp = ((TangentDiffTensor) y).getTangent().toDoubleArray();
+        float[] jvp = ((TangentDiffTensor) y).getTangent().toFloatArray();
         assertEquals(4, jvp.length, "output [1,1,2,2] = 4 elements");
         boolean allZero = true;
         for (double v : jvp) { if (v != 0) { allZero = false; break; } }
@@ -796,14 +802,14 @@ public class TangentDiffTensorTest {
         RereDiffTensor primal = new RereDiffTensor(data, 1, 2, 2, 2);
         RereDiffTensor weightPrimal = new RereDiffTensor(weightData, 2, 2, 1, 1);
         RereDiffTensor biasPrimal = new RereDiffTensor(biasData, 2);
-        IDoubleTensor tan = ITensor.tensor(tang, 1, 2, 2, 2);
-        IDoubleTensor wTan = ITensor.tensor(weightTang, 2, 2, 1, 1);
-        IDoubleTensor bTan = ITensor.tensor(biasTang, 2);
+        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 1, 2, 2, 2);
+        IFloatTensor wTan = IFloatTensor.tensor(toF(weightTang), 2, 2, 1, 1);
+        IFloatTensor bTan = IFloatTensor.tensor(toF(biasTang), 2);
         TangentDiffTensor x = TangentDiffTensor.seed(primal, tan);
         TangentDiffTensor w = TangentDiffTensor.seed(weightPrimal, wTan);
         TangentDiffTensor b = TangentDiffTensor.seed(biasPrimal, bTan);
         IDiffTensor y = x.conv2d(w, b, 1, 0, 1);
-        double[] jvp = ((TangentDiffTensor) y).getTangent().toDoubleArray();
+        float[] jvp = ((TangentDiffTensor) y).getTangent().toFloatArray();
         assertTrue(jvp.length > 0, "output must have elements");
         boolean allZero = true;
         for (double v : jvp) { if (v != 0) { allZero = false; break; } }
@@ -824,14 +830,14 @@ public class TangentDiffTensorTest {
         RereDiffTensor qPrimal = new RereDiffTensor(qData, 1, 2, 2);
         RereDiffTensor kPrimal = new RereDiffTensor(kData, 1, 2, 2);
         RereDiffTensor vPrimal = new RereDiffTensor(vData, 1, 2, 2);
-        IDoubleTensor qTan = ITensor.tensor(qTang, 1, 2, 2);
-        IDoubleTensor kTan = ITensor.tensor(kTang, 1, 2, 2);
-        IDoubleTensor vTan = ITensor.tensor(vTang, 1, 2, 2);
+        IFloatTensor qTan = IFloatTensor.tensor(toF(qTang), 1, 2, 2);
+        IFloatTensor kTan = IFloatTensor.tensor(toF(kTang), 1, 2, 2);
+        IFloatTensor vTan = IFloatTensor.tensor(toF(vTang), 1, 2, 2);
         TangentDiffTensor q = TangentDiffTensor.seed(qPrimal, qTan);
         TangentDiffTensor k = TangentDiffTensor.seed(kPrimal, kTan);
         TangentDiffTensor v = TangentDiffTensor.seed(vPrimal, vTan);
-        IDiffTensor y = q.scaledDotProductAttention(k, v, null, 0.0);
-        double[] jvp = ((TangentDiffTensor) y).getTangent().toDoubleArray();
+        IDiffTensor y = q.scaledDotProductAttention(k, v, null, 0.0f);
+        float[] jvp = ((TangentDiffTensor) y).getTangent().toFloatArray();
         assertTrue(jvp.length > 0, "output must have elements");
         boolean allZero = true;
         for (double vv : jvp) { if (vv != 0) { allZero = false; break; } }
@@ -877,13 +883,13 @@ public class TangentDiffTensorTest {
         RereDiffTensor qPrimal = new RereDiffTensor(qData, 1, 2, 2);
         RereDiffTensor kPrimal = new RereDiffTensor(kData, 1, 2, 2);
         RereDiffTensor vPrimal = new RereDiffTensor(vData, 1, 2, 2);
-        TangentDiffTensor q = TangentDiffTensor.seed(qPrimal, ITensor.tensor(qTang, 1, 2, 2));
-        TangentDiffTensor k = TangentDiffTensor.seed(kPrimal, ITensor.tensor(kTang, 1, 2, 2));
-        TangentDiffTensor v = TangentDiffTensor.seed(vPrimal, ITensor.tensor(vTang, 1, 2, 2));
+        TangentDiffTensor q = TangentDiffTensor.seed(qPrimal, IFloatTensor.tensor(toF(qTang), 1, 2, 2));
+        TangentDiffTensor k = TangentDiffTensor.seed(kPrimal, IFloatTensor.tensor(toF(kTang), 1, 2, 2));
+        TangentDiffTensor v = TangentDiffTensor.seed(vPrimal, IFloatTensor.tensor(toF(vTang), 1, 2, 2));
 
         UnsupportedOperationException ex = assertThrows(
             UnsupportedOperationException.class,
-            () -> q.scaledDotProductAttention(k, v, null, 0.0));
+            () -> q.scaledDotProductAttention(k, v, null, 0.0f));
         assertTrue(ex.getMessage().contains("nonzero V tangent"),
             "guard must explain the unimplemented Q/K softmax JVP (M16): " + ex.getMessage());
     }
@@ -897,11 +903,11 @@ public class TangentDiffTensorTest {
         double[] kTang = new double[]{0, 0.3, 0, 0};  // NON-zero K tangent
         double[] vData = new double[]{1, 2, 3, 4};
         double[] vTang = new double[]{0.1, 0.2, 0.3, 0.4};
-        TangentDiffTensor q = TangentDiffTensor.seed(new RereDiffTensor(qData, 1, 2, 2), ITensor.tensor(qTang, 1, 2, 2));
-        TangentDiffTensor k = TangentDiffTensor.seed(new RereDiffTensor(kData, 1, 2, 2), ITensor.tensor(kTang, 1, 2, 2));
-        TangentDiffTensor v = TangentDiffTensor.seed(new RereDiffTensor(vData, 1, 2, 2), ITensor.tensor(vTang, 1, 2, 2));
+        TangentDiffTensor q = TangentDiffTensor.seed(new RereDiffTensor(qData, 1, 2, 2), IFloatTensor.tensor(toF(qTang), 1, 2, 2));
+        TangentDiffTensor k = TangentDiffTensor.seed(new RereDiffTensor(kData, 1, 2, 2), IFloatTensor.tensor(toF(kTang), 1, 2, 2));
+        TangentDiffTensor v = TangentDiffTensor.seed(new RereDiffTensor(vData, 1, 2, 2), IFloatTensor.tensor(toF(vTang), 1, 2, 2));
 
         assertThrows(UnsupportedOperationException.class,
-            () -> q.scaledDotProductAttention(k, v, null, 0.0));
+            () -> q.scaledDotProductAttention(k, v, null, 0.0f));
     }
 }

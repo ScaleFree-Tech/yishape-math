@@ -51,8 +51,8 @@ public class AutocastContext implements AutoCloseable {
         if (!isActive() || tensor instanceof com.yishape.lab.math.autodiff.impl.FloatDiffTensor)
             return tensor;
         float[] fdata = new float[(int) tensor.totalSize()];
-        double[] ddata = tensor.toDoubleArray();
-        for (int i = 0; i < fdata.length; i++) fdata[i] = (float) ddata[i];
+        float[] sdata = tensor.toFloatArray();
+        System.arraycopy(sdata, 0, fdata, 0, fdata.length);
         return new com.yishape.lab.math.autodiff.impl.FloatDiffTensor(fdata, tensor.shape());
     }
 }

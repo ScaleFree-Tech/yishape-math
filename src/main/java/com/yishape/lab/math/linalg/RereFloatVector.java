@@ -2256,7 +2256,7 @@ to 0
             throw new IllegalArgumentException("行数和列数必须大于0: rows=" + rows + ", cols=" + cols + " / Rows and columns must be greater than 0: rows=" + rows + ", cols=" + cols);
         }
 
-        int totalElements = rows * cols;
+        long totalElements = (long) rows * cols;
         if (totalElements != this.data.length) {
             throw new IllegalArgumentException("重塑后的元素总数必须等于原向量长度: " + totalElements + " != " + this.data.length + " / Reshaped total elements must equal original vector length: " + totalElements + " != " + this.data.length);
         }

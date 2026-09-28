@@ -4,10 +4,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
-import com.yishape.lab.math.linalg.IDoubleMatrix;
+import com.yishape.lab.math.linalg.IFloatMatrix;
 import com.yishape.lab.math.autodiff.IDiffMatrix;
 
-import jdk.incubator.vector.DoubleVector;
+import jdk.incubator.vector.FloatVector;
 import jdk.incubator.vector.VectorSpecies;
 
 /**
@@ -17,7 +17,7 @@ import jdk.incubator.vector.VectorSpecies;
  */
 public class FusedMatrixOps {
 
-    private static final VectorSpecies<Double> SPECIES = DoubleVector.SPECIES_PREFERRED;
+    private static final VectorSpecies<Float> SPECIES = FloatVector.SPECIES_PREFERRED;
 
     private final RereDiffMatrix x;
     private final List<FusedOps.FusedOp> ops = new ArrayList<>();
@@ -69,9 +69,9 @@ public class FusedMatrixOps {
         int cols = x.tensor.shape()[1];
         int n = rows * cols;
         // Use tensor's flat data for SIMD efficiency; wrap as 2D view for backward
-        double[] xFlat = x.tensor.value().toDoubleArray();
+        float[] xFlat = x.tensor.value().toFloatArray();
 
-        double[][] result = new double[rows][cols];
+        float[][] result = new float[rows][cols];
 
         // Check if all ops are SIMD-friendly for forward pass
         boolean allSimdFriendly = true;
@@ -92,35 +92,35 @@ public class FusedMatrixOps {
 
         // Allocate saved arrays (flat per op, pooled)
         int opCount = ops.size();
-        double[][] saved = new double[opCount][];
+        float[][] saved = new float[opCount][];
         for (int k = 0; k < opCount; k++) {
-            saved[k] = AutodiffBufferPool.acquire(n);
+            saved[k] = FloatAutodiffBufferPool.acquire(n);
         }
 
         int binaryCount = 0;
         for (FusedOps.FusedOp op : ops) {
             if (op.isBinary()) binaryCount++;
         }
-        double[][][] otherGrads = binaryCount > 0 ? new double[opCount][rows][cols] : null;
+        float[][][] otherGrads = binaryCount > 0 ? new float[opCount][rows][cols] : null;
 
         // Get 2D data for binary ops (via getValue which creates a copy — acceptable for compute())
-        double[][] xData2D = x.getValue().getData();
+        float[][] xData2D = x.getValue().getData();
 
         if (allSimdFriendly) {
             // SIMD forward pass — row by row, SIMD within each row
             int vl = SPECIES.length();
             for (int i = 0; i < rows; i++) {
-                double[] row = xData2D[i];
+                float[] row = xData2D[i];
                 int rowBase = i * cols;
                 int j = 0;
                 for (; j + vl <= cols; j += vl) {
-                    DoubleVector v = DoubleVector.fromArray(SPECIES, row, j);
+                    FloatVector v = FloatVector.fromArray(SPECIES, row, j);
                     for (int k = 0; k < opCount; k++) {
                         FusedOps.FusedOp op = ops.get(k);
                         v.intoArray(saved[k], rowBase + j);
                         if (op.isBinary()) {
-                            double[] otherRow = ((RereDiffMatrix) op.other).getValue().getData()[i];
-                            DoubleVector ov = DoubleVector.fromArray(SPECIES, otherRow, j);
+                            float[] otherRow = ((RereDiffMatrix) op.other).getValue().getData()[i];
+                            FloatVector ov = FloatVector.fromArray(SPECIES, otherRow, j);
                             v = FusedOps.applySimdBinary(op.type, v, ov);
                         } else {
                             v = FusedOps.applySimdUnary(op, v);
@@ -134,7 +134,7 @@ public class FusedMatrixOps {
                     int idx = rowBase + j;
                     for (int k = 0; k < opCount; k++) {
                         FusedOps.FusedOp op = ops.get(k);
-                        saved[k][idx] = v;
+                        saved[k][idx] = (float) v;
                         if (op.isBinary()) {
                             double otherV = ((RereDiffMatrix) op.other).getValue().getData()[i][j];
                             v = applyForwardBinary(op, v, otherV);
@@ -142,7 +142,7 @@ public class FusedMatrixOps {
                             v = applyForwardUnary(op, v);
                         }
                     }
-                    result[i][j] = v;
+                    result[i][j] = (float) v;
                 }
             }
         } else {
@@ -154,7 +154,7 @@ public class FusedMatrixOps {
                     int idx = rowBase + j;
                     for (int k = 0; k < opCount; k++) {
                         FusedOps.FusedOp op = ops.get(k);
-                        saved[k][idx] = v;
+                        saved[k][idx] = (float) v;
                         if (op.isBinary()) {
                             double otherV = ((RereDiffMatrix) op.other).getValue().getData()[i][j];
                             v = applyForwardBinary(op, v, otherV);
@@ -162,7 +162,7 @@ public class FusedMatrixOps {
                             v = applyForwardUnary(op, v);
                         }
                     }
-                    result[i][j] = v;
+                    result[i][j] = (float) v;
                 }
             }
         }
@@ -170,9 +170,9 @@ public class FusedMatrixOps {
         RereDiffMatrix self = this.x;
 
         // Build the matrix-level backward function (uses 2D arrays for compatibility)
-        Consumer<IDoubleMatrix> matrixBackwardFn = (gradOut) -> {
-            double[][] gradData = gradOut.getData();
-            double[][] dx = new double[rows][cols];
+        Consumer<IFloatMatrix> matrixBackwardFn = (gradOut) -> {
+            float[][] gradData = gradOut.getData();
+            float[][] dx = new float[rows][cols];
             for (int i = 0; i < rows; i++) {
                 int rowBase = i * cols;
                 for (int j = 0; j < cols; j++) {
@@ -184,18 +184,18 @@ public class FusedMatrixOps {
                         double outputV = (k == opCount - 1) ? result[i][j] : saved[k + 1][idx];
                         if (op.isBinary()) {
                             double otherV = ((RereDiffMatrix) op.other).getValue().getData()[i][j];
-                            otherGrads[k][i][j] = applyGradientOther(op, g, inputV, otherV, outputV);
+                            otherGrads[k][i][j] = (float) applyGradientOther(op, g, inputV, otherV, outputV);
                             g = applyGradientSelf(op, g, inputV, otherV, outputV);
                         } else {
                             g = applyGradientUnary(op, g, inputV, outputV);
                         }
                     }
-                    dx[i][j] = g;
+                    dx[i][j] = (float) g;
                 }
             }
             // Release saved buffers
             for (int k = 0; k < opCount; k++) {
-                AutodiffBufferPool.release(saved[k]);
+                FloatAutodiffBufferPool.release(saved[k]);
             }
             self.accGradDirect(dx);
 
@@ -218,18 +218,20 @@ public class FusedMatrixOps {
             }
         }
 
-        // Bridge: Consumer<IDoubleMatrix> → Consumer<RereDiffTensor>
+        // Bridge: Consumer<IFloatMatrix> → Consumer<RereDiffTensor>
         Consumer<RereDiffTensor> tensorBackwardFn = selfTensor -> {
-            double[] flatGrad = selfTensor.gradData();
-            double[][] grad2D = new double[rows][cols];
+            float[] flatGrad = selfTensor.gradData();
+            float[][] grad2D = new float[rows][cols];
             for (int i = 0; i < rows; i++) {
-                System.arraycopy(flatGrad, i * cols, grad2D[i], 0, cols);
+                for (int j = 0; j < cols; j++) {
+                    grad2D[i][j] = flatGrad[i * cols + j];
+                }
             }
-            matrixBackwardFn.accept(IDoubleMatrix.of(grad2D));
+            matrixBackwardFn.accept(IFloatMatrix.of(grad2D));
         };
 
         // Flatten result for tensor node
-        double[] flatResult = new double[rows * cols];
+        float[] flatResult = new float[rows * cols];
         for (int i = 0; i < rows; i++) {
             System.arraycopy(result[i], 0, flatResult, i * cols, cols);
         }

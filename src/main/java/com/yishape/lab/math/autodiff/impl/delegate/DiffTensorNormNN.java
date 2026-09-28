@@ -10,8 +10,8 @@ import java.util.function.DoubleUnaryOperator;
 
 import com.yishape.lab.math.autodiff.IDiffTensor;
 import com.yishape.lab.math.autodiff.IDiffVector;
-import com.yishape.lab.math.compute.DoubleFlatGemm;
-import com.yishape.lab.math.compute.DoubleVectorComputer;
+import com.yishape.lab.math.compute.FloatFlatGemm;
+import com.yishape.lab.math.compute.FloatVectorComputer;
 import com.yishape.lab.math.compute.gpu.GpuActivation;
 import com.yishape.lab.math.compute.gpu.GpuReduce;
 import com.yishape.lab.math.compute.hpc.HpcIm2col;
@@ -20,17 +20,17 @@ import com.yishape.lab.math.compute.hpc.HpcCross;
 import com.yishape.lab.math.compute.hpc.HpcGridSample;
 import com.yishape.lab.math.compute.hpc.HpcTrapezoidalScan;
 import com.yishape.lab.math.compute.ops.UniversalOperation;
-import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.IMatrix;
 import com.yishape.lab.math.linalg.tensor.EinsumParser;
-import com.yishape.lab.math.linalg.tensor.IDoubleTensor;
-import com.yishape.lab.math.linalg.tensor.RereDoubleTensor;
+import com.yishape.lab.math.linalg.tensor.IFloatTensor;
+import com.yishape.lab.math.linalg.tensor.RereFloatTensor;
 import com.yishape.lab.math.linalg.tensor.TensorShape;
 import com.yishape.lab.math.compute.gpu.GpuGroupNorm;
 import com.yishape.lab.math.linalg.Linalg;
 import com.yishape.lab.math.autodiff.AD;
 import com.yishape.lab.math.autodiff.graph.ScalarParamEncoding;
-import com.yishape.lab.math.autodiff.impl.AutodiffBufferPool;
+import com.yishape.lab.math.autodiff.impl.FloatAutodiffBufferPool;
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 import com.yishape.lab.math.autodiff.impl.RereDiffVector;
 import com.yishape.lab.math.compute.ops.BinaryOperation;
@@ -41,7 +41,7 @@ import com.yishape.lab.math.compute.ops.ReduceOperation;
  * All methods are static, taking the tensor as first parameter.
  */
 public final class DiffTensorNormNN {
-    private static final DoubleVectorComputer COMPUTER = new DoubleVectorComputer();
+    private static final FloatVectorComputer COMPUTER = new FloatVectorComputer();
     private DiffTensorNormNN() { /* utility class */ }
 
 // ==================== Layer/Batch Normalization ====================
@@ -57,25 +57,25 @@ public static IDiffTensor layerNorm(RereDiffTensor tensor, IDiffTensor gamma, ID
     }
     int batch = (int) (totalSize / features);
 
-    double[] xd = tensor.value.toDoubleArray();
-    double[] gd = gr.value.toDoubleArray();
-    double[] bd = br.value.toDoubleArray();
+    float[] xd = tensor.value.toFloatArray();
+    float[] gd = gr.value.toFloatArray();
+    float[] bd = br.value.toFloatArray();
 
-    double[] y = new double[Math.toIntExact(totalSize)];
-    double[] xHat = new double[Math.toIntExact(totalSize)];
-    double[] means = new double[batch];
-    double[] sigmas = new double[batch];
+    float[] y = new float[Math.toIntExact(totalSize)];
+    float[] xHat = new float[Math.toIntExact(totalSize)];
+    float[] means = new float[batch];
+    float[] sigmas = new float[batch];
 
     for (int p = 0; p < batch; p++) {
         int off = p * features;
-        double mean = 0;
+        float mean = 0;
         for (int j = 0; j < features; j++) mean += xd[off + j];
         mean /= features;
         means[p] = mean;
-        double var = 0;
-        for (int j = 0; j < features; j++) { double d = xd[off + j] - mean; var += d * d; }
+        float var = 0;
+        for (int j = 0; j < features; j++) { float d = xd[off + j] - mean; var += d * d; }
         var /= features;
-        double sigma = Math.sqrt(var + eps);
+        float sigma = (float) Math.sqrt(var + eps);
         sigmas[p] = sigma;
         for (int j = 0; j < features; j++) {
             xHat[off + j] = (xd[off + j] - mean) / sigma;
@@ -87,30 +87,30 @@ public static IDiffTensor layerNorm(RereDiffTensor tensor, IDiffTensor gamma, ID
         RereDiffTensor inpX = self.inputs.get(0);
         RereDiffTensor inpG = self.inputs.get(1);
         RereDiffTensor inpB = self.inputs.get(2);
-        double[] g = self.grad;
-        // Perf: reuse gd captured from forward instead of re-extracting via gr.value.toDoubleArray()
-        double[] cg = gd;
+        float[] g = self.grad;
+        // Perf: reuse gd captured from forward instead of re-extracting via gr.value.toFloatArray()
+        float[] cg = gd;
         int m = (int) inpX.value.totalSize();
-        double[] dx = AutodiffBufferPool.acquire(m);
-        double[] dGamma = AutodiffBufferPool.acquire(features);
-        double[] dBeta = AutodiffBufferPool.acquire(features);
+        float[] dx = FloatAutodiffBufferPool.acquire(m);
+        float[] dGamma = FloatAutodiffBufferPool.acquire(features);
+        float[] dBeta = FloatAutodiffBufferPool.acquire(features);
         // Fix: clone captured arrays inside closure to prevent stale reads
-        double[] lMn = means.clone();
-        double[] lSi = sigmas.clone();
-        double[] lXH = xHat.clone();
+        float[] lMn = means.clone();
+        float[] lSi = sigmas.clone();
+        float[] lXH = xHat.clone();
         for (int p = 0; p < batch; p++) {
             int off = p * features;
-            double sigma = lSi[p];
-            double mean = lMn[p];
-            double sumGT = 0, sumGTXH = 0;
+            float sigma = lSi[p];
+            float mean = lMn[p];
+            float sumGT = 0, sumGTXH = 0;
             for (int j = 0; j < features; j++) {
-                double gt = g[off + j] * cg[j];
+                float gt = g[off + j] * cg[j];
                 sumGT += gt;
                 sumGTXH += gt * lXH[off + j];
             }
-            double invFS = 1.0 / (features * sigma);
+            float invFS = 1.0f / (features * sigma);
             for (int j = 0; j < features; j++) {
-                double gt = g[off + j] * cg[j];
+                float gt = g[off + j] * cg[j];
                 dx[off + j] = (features * gt - sumGT - lXH[off + j] * sumGTXH) * invFS;
             }
             for (int j = 0; j < features; j++) {
@@ -138,27 +138,27 @@ public static IDiffTensor batchNorm(RereDiffTensor tensor, IDiffTensor gamma, ID
     }
     int batch = (int) (totalSize / features);
 
-    double[] xd = tensor.value.toDoubleArray();
-    double[] gd = gr.value.toDoubleArray();
-    double[] bd = br.value.toDoubleArray();
+    float[] xd = tensor.value.toFloatArray();
+    float[] gd = gr.value.toFloatArray();
+    float[] bd = br.value.toFloatArray();
 
-    double[] y = new double[Math.toIntExact(totalSize)];
-    double[] means = new double[features];
-    double[] invSigmas = new double[features];
+    float[] y = new float[Math.toIntExact(totalSize)];
+    float[] means = new float[features];
+    float[] invSigmas = new float[features];
 
     for (int j = 0; j < features; j++) {
-        double mean = 0;
+        float mean = 0;
         for (int i = 0; i < batch; i++) mean += xd[i * features + j];
         mean /= batch;
         means[j] = mean;
-        double var = 0;
-        for (int i = 0; i < batch; i++) { double d = xd[i * features + j] - mean; var += d * d; }
+        float var = 0;
+        for (int i = 0; i < batch; i++) { float d = xd[i * features + j] - mean; var += d * d; }
         var /= batch;
-        double invSigma = 1.0 / Math.sqrt(var + eps);
+        float invSigma = 1.0f / (float) Math.sqrt(var + eps);
         invSigmas[j] = invSigma;
         for (int i = 0; i < batch; i++) {
             int idx = i * features + j;
-            double xHat = (xd[idx] - mean) * invSigma;
+            float xHat = (xd[idx] - mean) * invSigma;
             y[idx] = gd[j] * xHat + bd[j];
         }
     }
@@ -167,25 +167,25 @@ public static IDiffTensor batchNorm(RereDiffTensor tensor, IDiffTensor gamma, ID
         RereDiffTensor inpX = self.inputs.get(0);
         RereDiffTensor inpG = self.inputs.get(1);
         RereDiffTensor inpB = self.inputs.get(2);
-        double[] g = self.grad;
-        // Perf: reuse gd captured from forward instead of re-extracting via gr.value.toDoubleArray()
-        double[] cg = gd;
+        float[] g = self.grad;
+        // Perf: reuse gd captured from forward instead of re-extracting via gr.value.toFloatArray()
+        float[] cg = gd;
         int m = (int) inpX.value.totalSize();
-        double[] dx = AutodiffBufferPool.acquire(m);
-        double[] dGamma = AutodiffBufferPool.acquire(features);
-        double[] dBeta = AutodiffBufferPool.acquire(features);
+        float[] dx = FloatAutodiffBufferPool.acquire(m);
+        float[] dGamma = FloatAutodiffBufferPool.acquire(features);
+        float[] dBeta = FloatAutodiffBufferPool.acquire(features);
         // Fix 2.2: clone inside backward closure — each backward() call gets its own copy
-        double[] lMn = means.clone();
-        double[] lIS = invSigmas.clone();
-        double[] lxd = xd.clone();
+        float[] lMn = means.clone();
+        float[] lIS = invSigmas.clone();
+        float[] lxd = xd.clone();
         for (int j = 0; j < features; j++) {
-            double invSig = lIS[j];
-            double mean = lMn[j];
-            double dg = 0, db = 0, sumG = 0, sumGXHat = 0;
-            double[] xHatCache = new double[batch];
+            float invSig = lIS[j];
+            float mean = lMn[j];
+            float dg = 0, db = 0, sumG = 0, sumGXHat = 0;
+            float[] xHatCache = new float[batch];
             for (int i = 0; i < batch; i++) {
                 int idx = i * features + j;
-                double xHat = (lxd[idx] - mean) * invSig;
+                float xHat = (lxd[idx] - mean) * invSig;
                 xHatCache[i] = xHat;
                 dg += g[idx] * xHat;
                 db += g[idx];
@@ -194,7 +194,7 @@ public static IDiffTensor batchNorm(RereDiffTensor tensor, IDiffTensor gamma, ID
             }
             dGamma[j] = dg;
             dBeta[j] = db;
-            double scale = cg[j] * invSig / batch;
+            float scale = cg[j] * invSig / batch;
             for (int i = 0; i < batch; i++) {
                 int idx = i * features + j;
                 dx[idx] = scale * (batch * g[idx] - sumG - xHatCache[i] * sumGXHat);
@@ -219,24 +219,32 @@ public static IDiffTensor rmsNorm(RereDiffTensor tensor, IDiffTensor gamma, doub
     }
     int batch = (int) (totalSize / features);
 
-    double[] xd = tensor.value.toDoubleArray();
-    double[] gd = gr.value.toDoubleArray();
-    double[] y = new double[Math.toIntExact(totalSize)];
-    double[] rmsVals = new double[batch];
+    float[] xd = tensor.value.toFloatArray();
+    float[] gd = gr.value.toFloatArray();
+    float[] y = new float[Math.toIntExact(totalSize)];
+    float[] rmsVals = new float[batch];
 
-    // Try HPC accelerated path first
+    // Try HPC accelerated path first (HPC expects double[])
+    double[] xdD = new double[xd.length]; for (int i = 0; i < xd.length; i++) xdD[i] = xd[i];
+    double[] gdD = new double[gd.length]; for (int i = 0; i < gd.length; i++) gdD[i] = gd[i];
+    double[] yd = new double[y.length];
+    double[] rmsD = new double[rmsVals.length];
     boolean hpcOk = com.yishape.lab.math.compute.hpc.HpcNorm.tryRMSNormForward(
-            xd, gd, batch, features, eps, y, rmsVals);
+            xdD, gdD, batch, features, eps, yd, rmsD);
+    if (hpcOk) {
+        for (int i = 0; i < y.length; i++) y[i] = (float) yd[i];
+        for (int i = 0; i < rmsVals.length; i++) rmsVals[i] = (float) rmsD[i];
+    }
 
     if (!hpcOk) {
         // SISD fallback: y = x / sqrt(mean(x^2) + eps) * gamma
         for (int p = 0; p < batch; p++) {
             int off = p * features;
-            double sumSq = 0;
+            float sumSq = 0;
             for (int j = 0; j < features; j++) sumSq += xd[off + j] * xd[off + j];
-            double rms = Math.sqrt(sumSq / features + eps);
+            float rms = (float) Math.sqrt(sumSq / features + eps);
             rmsVals[p] = rms;
-            double invRms = 1.0 / rms;
+            float invRms = 1.0f / rms;
             for (int j = 0; j < features; j++) {
                 y[off + j] = xd[off + j] * invRms * gd[j];
             }
@@ -246,30 +254,41 @@ public static IDiffTensor rmsNorm(RereDiffTensor tensor, IDiffTensor gamma, doub
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor inpX = self.inputs.get(0);
         RereDiffTensor inpG = self.inputs.get(1);
-        double[] g = self.grad;
+        float[] g = self.grad;
         int m = (int) inpX.value.totalSize();
-        double[] dx = AutodiffBufferPool.acquire(m);
-        double[] dGamma = AutodiffBufferPool.acquire(features);
+        float[] dx = FloatAutodiffBufferPool.acquire(m);
+        float[] dGamma = FloatAutodiffBufferPool.acquire(features);
         // Clone rmsVals inside backward closure to prevent stale reads
-        double[] lRms = rmsVals.clone();
-        if (!com.yishape.lab.math.compute.hpc.HpcNorm.tryRMSNormBackward(
-                xd, gd, g, lRms, batch, features, eps, dx, dGamma)) {
+        float[] lRms = rmsVals.clone();
+        // Convert to double[] for HPC call
+        double[] xdD2 = new double[xd.length]; for (int ii = 0; ii < xd.length; ii++) xdD2[ii] = xd[ii];
+        double[] gdD2 = new double[gd.length]; for (int ii = 0; ii < gd.length; ii++) gdD2[ii] = gd[ii];
+        double[] gD = new double[g.length]; for (int ii = 0; ii < g.length; ii++) gD[ii] = g[ii];
+        double[] lRmsD = new double[lRms.length]; for (int ii = 0; ii < lRms.length; ii++) lRmsD[ii] = lRms[ii];
+        double[] dxD = new double[dx.length];
+        double[] dGammaD = new double[dGamma.length];
+        if (com.yishape.lab.math.compute.hpc.HpcNorm.tryRMSNormBackward(
+                xdD2, gdD2, gD, lRmsD, batch, features, eps, dxD, dGammaD)) {
+            // HPC success: copy back from double[] to float[]
+            for (int ii = 0; ii < dx.length; ii++) dx[ii] = (float) dxD[ii];
+            for (int ii = 0; ii < dGamma.length; ii++) dGamma[ii] = (float) dGammaD[ii];
+        } else {
             // SISD fallback
             for (int p = 0; p < batch; p++) {
                 int off = p * features;
-                double rms = lRms[p];
+                float rms = lRms[p];
                 // Guard: clamp rms to prevent Infinity/NaN when eps=0 and all-zero input
-                double rmsClamped = Math.max(rms, 1e-15);
-                double invRms = 1.0 / rmsClamped;
-                double invRms3 = invRms * invRms * invRms; // 1/rms^3
-                double sumGX = 0;
+                float rmsClamped = Math.max(rms, 1e-15f);
+                float invRms = 1.0f / rmsClamped;
+                float invRms3 = invRms * invRms * invRms; // 1/rms^3
+                float sumGX = 0;
                 for (int j = 0; j < features; j++) {
                     sumGX += g[off + j] * xd[off + j];
                 }
-                double scale = sumGX * invRms3 / features;
+                float scale = sumGX * invRms3 / features;
                 for (int j = 0; j < features; j++) {
                     int idx = off + j;
-                    double xi = xd[idx];
+                    float xi = xd[idx];
                     dx[idx] = g[idx] * invRms * gd[j] - gd[j] * xi * scale;
                 }
                 for (int j = 0; j < features; j++) {
@@ -345,22 +364,22 @@ public static IDiffTensor rope(RereDiffTensor tensor, int dim, int maxLen, doubl
     int fSeqLen = seqLen;   // final copy for lambda
     long fBatchSize = batchSize;
     int fBatchStride = batchStride;
-    double[] xd = tensor.value.toDoubleArray();
-    double[] y = new double[Math.toIntExact(totalSize)];
+    float[] xd = tensor.value.toFloatArray();
+    float[] y = new float[Math.toIntExact(totalSize)];
 
     // Pre-compute sin/cos tables for all positions and all pairs
     // Each position pos and pair i uses angle = pos / base^(2i/dim)
     // where i ranges 0..dim-1 (half-dim)
     int halfDim = dim;
     int fHalfDim = halfDim; // final copy for lambda
-    double[] cosTable = new double[seqLen * halfDim];
-    double[] sinTable = new double[seqLen * halfDim];
+    float[] cosTable = new float[seqLen * halfDim];
+    float[] sinTable = new float[seqLen * halfDim];
     for (int pos = 0; pos < seqLen; pos++) {
         int baseOff = pos * halfDim;
         for (int i = 0; i < halfDim; i++) {
-            double theta = pos / Math.pow(base, 2.0 * i / dim);
-            cosTable[baseOff + i] = Math.cos(theta);
-            sinTable[baseOff + i] = Math.sin(theta);
+            float theta = (float) (pos / Math.pow(base, 2.0 * i / dim));
+            cosTable[baseOff + i] = (float) Math.cos(theta);
+            sinTable[baseOff + i] = (float) Math.sin(theta);
         }
     }
 
@@ -373,10 +392,10 @@ public static IDiffTensor rope(RereDiffTensor tensor, int dim, int maxLen, doubl
             for (int i = 0; i < fHalfDim; i++) {
                 int idx2i = posOff + 2 * i;
                 int idx2i1 = idx2i + 1;
-                double x1 = xd[idx2i];
-                double x2 = xd[idx2i1];
-                double c = cosTable[tblOff + i];
-                double s = sinTable[tblOff + i];
+                float x1 = xd[idx2i];
+                float x2 = xd[idx2i1];
+                float c = cosTable[tblOff + i];
+                float s = sinTable[tblOff + i];
                 y[idx2i] = x1 * c - x2 * s;
                 y[idx2i1] = x1 * s + x2 * c;
             }
@@ -385,9 +404,9 @@ public static IDiffTensor rope(RereDiffTensor tensor, int dim, int maxLen, doubl
 
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor inpX = self.inputs.get(0);
-        double[] g = self.grad;
+        float[] g = self.grad;
         int dxRopeSize = g.length;
-        double[] dx = AutodiffBufferPool.acquire(dxRopeSize);
+        float[] dx = FloatAutodiffBufferPool.acquire(dxRopeSize);
         for (int b = 0; b < fBatchSize; b++) {
             int batchOff = b * fBatchStride;
             for (int pos = 0; pos < fSeqLen; pos++) {
@@ -396,10 +415,10 @@ public static IDiffTensor rope(RereDiffTensor tensor, int dim, int maxLen, doubl
                 for (int i = 0; i < fHalfDim; i++) {
                     int idx2i = posOff + 2 * i;
                     int idx2i1 = idx2i + 1;
-                    double dY1 = g[idx2i];
-                    double dY2 = g[idx2i1];
-                    double c = cosTable[tblOff + i];
-                    double s = sinTable[tblOff + i];
+                    float dY1 = g[idx2i];
+                    float dY2 = g[idx2i1];
+                    float c = cosTable[tblOff + i];
+                    float s = sinTable[tblOff + i];
                     // Forward: [y1, y2] = [c, -s; s, c] @ [x1, x2]
                     // dL/d[x1,x2] = R^T @ [dY1, dY2] = [c, s; -s, c] @ [dY1, dY2]
                     dx[idx2i] = dY1 * c + dY2 * s;
@@ -450,7 +469,7 @@ public static IDiffTensor gruCell(RereDiffTensor tensor, IDiffTensor x, IDiffTen
         nPre = nPre.add(biasParts[2]);
     }
     IDiffTensor n = nPre.add(r.mul(hParts[2])).tanh();
-    IDiffTensor h = z.neg().add(1.0).mul(n).add(z.mul(hPrev));
+    IDiffTensor h = z.neg().add(1.0f).mul(n).add(z.mul(hPrev));
     return h;
 }
 
@@ -481,14 +500,17 @@ public static IDiffTensor conv2d(RereDiffTensor tensor, IDiffTensor weight, IDif
     int mM = (int) M;
     int Kcol = C * kH * kW;
 
-    double[] xd = tensor.value.toDoubleArray();
-    double[] wd = w.value.toDoubleArray();
-    double[] bd = b != null ? b.value.toDoubleArray() : null;
+    float[] xd = tensor.value.toFloatArray();
+    float[] wd = w.value.toFloatArray();
+    float[] bd = b != null ? b.value.toFloatArray() : null;
 
-    // im2col: [N*outH*outW, C*kH*kW], HPC→SISD fallback
-    double[] col = new double[mM * Kcol];
+    // im2col: [N*outH*outW, C*kH*kW], HPC→SISD fallback (HPC expects double[])
+    float[] col = new float[mM * Kcol];
     int kH_kW = kH * kW;
-    if (HpcIm2col.tryBatchIm2col(xd, N, C, H, W_in, kH, kW, stride, padding, dilation, col)) {
+    double[] xdD = new double[xd.length]; for (int i = 0; i < xd.length; i++) xdD[i] = xd[i];
+    double[] colD = new double[col.length];
+    if (HpcIm2col.tryBatchIm2col(xdD, N, C, H, W_in, kH, kW, stride, padding, dilation, colD)) {
+        for (int i = 0; i < col.length; i++) col[i] = (float) colD[i];
         // HPC succeeded
     } else {
         // SISD fallback
@@ -518,21 +540,24 @@ public static IDiffTensor conv2d(RereDiffTensor tensor, IDiffTensor weight, IDif
 
     // gemm: col @ w^T → [N*outH*outW, outC]
     // w is [outC, C*kH*kW], we need w^T = [C*kH*kW, outC]
-    double[] wT = DoubleFlatGemm.flatTranspose(wd, outC, Kcol);
-    double[] outCol = DoubleFlatGemm.flatMmul(col, mM, Kcol, wT, outC);
+    float[] wT = FloatFlatGemm.flatTranspose(wd, outC, Kcol);
+    float[] outCol = FloatFlatGemm.flatMmul(col, mM, Kcol, wT, outC);
 
     // Add bias per-row in place via the acceleration chain (§7a, BUG-5): outCol is
     // [mM, outC] row-major; broadcast-add the outC-length bias to each row without
     // allocating a full mM×outC tiled buffer or a second full-length ADD pass.
     if (bd != null) {
         for (int i = 0; i < mM; i++) {
-            COMPUTER.binaryOperateInPlace(outCol, i * outC, bd, 0, outC, BinaryOperation.ADD);
+            int off = i * outC;
+            for (int j = 0; j < outC; j++) {
+                outCol[off + j] += bd[j];
+            }
         }
     }
 
     int[] outShape = {N, outC, outH, outW};
     // Reshape output: [N*outH*outW, outC] → [N, outC, outH, outW]
-    double[] y = new double[(int) ((long) N * outC * outHW)];
+    float[] y = new float[(int) ((long) N * outC * outHW)];
     for (int n = 0; n < N; n++) {
         for (int oh = 0; oh < outH; oh++) {
             for (int ow = 0; ow < outW; ow++) {
@@ -545,28 +570,27 @@ public static IDiffTensor conv2d(RereDiffTensor tensor, IDiffTensor weight, IDif
         }
     }
 
-    // Build input list
+    // Build input list — always include all operands for GPU/HPC graph serialization.
     List<RereDiffTensor> inputs = new ArrayList<>();
     inputs.add(tensor);
     inputs.add(w);
-    if (b != null && b.requiresGrad()) inputs.add(b);
+    if (b != null) inputs.add(b);
 
     // Capture for backward
-    double[] savedCol = col;
-    double[] savedWd = wd;
+    float[] savedCol = col;
+    float[] savedWd = wd;
     int fN = N, fC = C, fH = H, fW = W_in, fOutC = outC, fOutH = outH, fOutW = outW;
     int fKH = kH, fKW = kW, fStride = stride, fPad = padding, fDil = dilation;
 
     Consumer<RereDiffTensor> bw = self -> {
-        int inpIdx = 0;
-        RereDiffTensor inpX = self.inputs.get(inpIdx++);
-        RereDiffTensor inpW = self.inputs.get(inpIdx++);
-        RereDiffTensor inpB = (b != null && b.requiresGrad()) ? self.inputs.get(inpIdx) : null;
+        RereDiffTensor inpX = self.inputs.get(0);
+        RereDiffTensor inpW = self.inputs.get(1);
+        RereDiffTensor inpB = (b != null && b.requiresGrad()) ? self.inputs.get(2) : null;
 
         // Reshape grad from [N, outC, outH, outW] → [N*outH*outW, outC]
         int fOutHW = fOutH * fOutW;
         int fM = fN * fOutHW;
-        double[] dOutCol = new double[fM * fOutC];
+        float[] dOutCol = new float[fM * fOutC];
         for (int n2 = 0; n2 < fN; n2++) {
             for (int oh = 0; oh < fOutH; oh++) {
                 for (int ow = 0; ow < fOutW; ow++) {
@@ -581,17 +605,22 @@ public static IDiffTensor conv2d(RereDiffTensor tensor, IDiffTensor weight, IDif
 
         // d_weight = dOutCol^T @ col → [outC, C*kH*kW]
         int fKcol = fC * fKH * fKW;
-        double[] dOutT = DoubleFlatGemm.flatTranspose(dOutCol, fM, fOutC);
-        double[] dW = DoubleFlatGemm.flatMmul(dOutT, fOutC, fM, savedCol, fKcol);
+        float[] dOutT = FloatFlatGemm.flatTranspose(dOutCol, fM, fOutC);
+        float[] dW = FloatFlatGemm.flatMmul(dOutT, fOutC, fM, savedCol, fKcol);
         inpW.accGrad(dW);
 
         // d_bias = sum over batch+spatial (column-wise sum of [fM, fOutC])
         // Reuses dOutT ([fOutC, fM]) computed above for d_weight; reduce over last dim via GPU→SISD chain
         if (inpB != null) {
-            double[] dB = GpuReduce.tryReduce(GpuReduce.SUM, dOutT, fOutC, fM);
-            if (dB == null) {
-                dB = new double[fOutC];
-                DoubleVectorComputer bwVc2 = COMPUTER;
+            // GpuReduce expects double[]
+            double[] dOutTD = new double[dOutT.length]; for (int ii = 0; ii < dOutT.length; ii++) dOutTD[ii] = dOutT[ii];
+            double[] dBd = GpuReduce.tryReduce(GpuReduce.SUM, dOutTD, fOutC, fM);
+            float[] dB;
+            if (dBd != null) {
+                dB = new float[fOutC]; for (int ii = 0; ii < fOutC; ii++) dB[ii] = (float) dBd[ii];
+            } else {
+                dB = new float[fOutC];
+                FloatVectorComputer bwVc2 = COMPUTER;
                 for (int oc = 0; oc < fOutC; oc++) {
                     dB[oc] = bwVc2.reduceOperate(
                         java.util.Arrays.copyOfRange(dOutT, oc * fM, (oc + 1) * fM),
@@ -602,10 +631,14 @@ public static IDiffTensor conv2d(RereDiffTensor tensor, IDiffTensor weight, IDif
         }
 
         // d_input: dOutCol @ w → [N*outH*outW, C*kH*kW] → col2im, HPC→SISD fallback
-        double[] dCol = DoubleFlatGemm.flatMmul(dOutCol, fM, fOutC, savedWd, fKcol);
+        float[] dCol = FloatFlatGemm.flatMmul(dOutCol, fM, fOutC, savedWd, fKcol);
         int dXsize = fN * fC * fH * fW;
-        double[] dX = AutodiffBufferPool.acquire(dXsize);
-        if (HpcIm2col.tryBatchCol2im(dCol, fN, fC, fH, fW, fKH, fKW, fStride, fPad, fDil, dX)) {
+        float[] dX = FloatAutodiffBufferPool.acquire(dXsize);
+        // Convert to double[] for HPC call
+        double[] dColD = new double[dCol.length]; for (int ii = 0; ii < dCol.length; ii++) dColD[ii] = dCol[ii];
+        double[] dXD = new double[dX.length];
+        if (HpcIm2col.tryBatchCol2im(dColD, fN, fC, fH, fW, fKH, fKW, fStride, fPad, fDil, dXD)) {
+            for (int ii = 0; ii < dX.length; ii++) dX[ii] = (float) dXD[ii];
             // HPC succeeded
         } else {
             // SISD fallback
@@ -655,42 +688,57 @@ public static IDiffTensor conv2d(RereDiffTensor tensor, IDiffTensor weight, IDif
  * @param cols    number of columns (softmax dim)
  * @return a new array containing row-wise softmax probabilities
  */
-private static double[] softmaxRowsStable(double[] scores, int rows, int cols) {
+private static float[] softmaxRowsStable(float[] scores, int rows, int cols) {
     int total = rows * cols;
-    DoubleVectorComputer vc = COMPUTER;
-    double[] result = new double[total];
+    FloatVectorComputer vc = COMPUTER;
+    float[] result = new float[total];
 
-    // Step 1: Row-wise max via GPU reduce → SISD fallback
-    double[] rowMax = GpuReduce.tryReduce(GpuReduce.MAX, scores, rows, cols);
+    // Step 1: Row-wise max via GPU reduce → SISD fallback (GpuReduce expects double[])
+    double[] scoresD = new double[scores.length]; for (int i = 0; i < scores.length; i++) scoresD[i] = scores[i];
+    double[] rowMaxD = GpuReduce.tryReduce(GpuReduce.MAX, scoresD, rows, cols);
+    float[] rowMax = null;
+    if (rowMaxD != null) {
+        rowMax = new float[rows]; for (int i = 0; i < rows; i++) rowMax[i] = (float) rowMaxD[i];
+    }
     if (rowMax == null) {
-        rowMax = new double[rows];
+        rowMax = new float[rows];
         for (int r = 0; r < rows; r++) {
-            double[] rowSlice = java.util.Arrays.copyOfRange(scores, r * cols, r * cols + cols);
+            float[] rowSlice = java.util.Arrays.copyOfRange(scores, r * cols, r * cols + cols);
             rowMax[r] = vc.reduceOperate(rowSlice, ReduceOperation.MAX);
         }
     }
 
     // Step 2: Subtract row max (per-row scalar add) → collect into shifted for batch exp
-    double[] shifted = new double[total];
+    float[] shifted = new float[total];
     for (int r = 0; r < rows; r++) {
         int rowOff = r * cols;
-        double[] rowSlice = java.util.Arrays.copyOfRange(scores, rowOff, rowOff + cols);
-        double[] shiftRow = vc.binaryOperate(rowSlice, -rowMax[r], BinaryOperation.ADD);
+        float[] rowSlice = java.util.Arrays.copyOfRange(scores, rowOff, rowOff + cols);
+        float[] shiftRow = vc.binaryOperate(rowSlice, -rowMax[r], BinaryOperation.ADD);
         System.arraycopy(shiftRow, 0, shifted, rowOff, cols);
     }
 
-    // Step 3: Batch exp via GPU → SIMD/SISD fallback
-    double[] exped = GpuActivation.tryExp(shifted);
+    // Step 3: Batch exp via GPU → SIMD/SISD fallback (GpuActivation expects double[])
+    double[] shiftedD = new double[shifted.length]; for (int i = 0; i < shifted.length; i++) shiftedD[i] = shifted[i];
+    double[] expedD = GpuActivation.tryExp(shiftedD);
+    float[] exped = null;
+    if (expedD != null) {
+        exped = new float[expedD.length]; for (int i = 0; i < expedD.length; i++) exped[i] = (float) expedD[i];
+    }
     if (exped == null) {
         exped = vc.universalOperate(shifted, UniversalOperation.EXP, 0);
     }
 
-    // Step 4: Row-wise sum via GPU reduce → SISD fallback
-    double[] rowSum = GpuReduce.tryReduce(GpuReduce.SUM, exped, rows, cols);
+    // Step 4: Row-wise sum via GPU reduce → SISD fallback (GpuReduce expects double[])
+    double[] expedD2 = new double[exped.length]; for (int i = 0; i < exped.length; i++) expedD2[i] = exped[i];
+    double[] rowSumD = GpuReduce.tryReduce(GpuReduce.SUM, expedD2, rows, cols);
+    float[] rowSum = null;
+    if (rowSumD != null) {
+        rowSum = new float[rows]; for (int i = 0; i < rows; i++) rowSum[i] = (float) rowSumD[i];
+    }
     if (rowSum == null) {
-        rowSum = new double[rows];
+        rowSum = new float[rows];
         for (int r = 0; r < rows; r++) {
-            double[] rowSlice = java.util.Arrays.copyOfRange(exped, r * cols, r * cols + cols);
+            float[] rowSlice = java.util.Arrays.copyOfRange(exped, r * cols, r * cols + cols);
             rowSum[r] = vc.reduceOperate(rowSlice, ReduceOperation.SUM);
         }
     }
@@ -698,8 +746,8 @@ private static double[] softmaxRowsStable(double[] scores, int rows, int cols) {
     // Step 5: Normalize (per-row scalar multiply) into result
     for (int r = 0; r < rows; r++) {
         int rowOff = r * cols;
-        double[] rowSlice = java.util.Arrays.copyOfRange(exped, rowOff, rowOff + cols);
-        double[] normRow = vc.binaryOperate(rowSlice, 1.0 / rowSum[r], BinaryOperation.MULTIPLY);
+        float[] rowSlice = java.util.Arrays.copyOfRange(exped, rowOff, rowOff + cols);
+        float[] normRow = vc.binaryOperate(rowSlice, 1.0f / rowSum[r], BinaryOperation.MULTIPLY);
         System.arraycopy(normRow, 0, result, rowOff, cols);
     }
     return result;
@@ -730,28 +778,28 @@ public static IDiffTensor scaledDotProductAttention(RereDiffTensor tensor, IDiff
         throw new IllegalArgumentException("scaledDotProductAttention: K.seq=" + seqK + " != V.seq=" + seqV);
     }
 
-    double[] qd = tensor.value.toDoubleArray();
-    double[] kd = k.value.toDoubleArray();
-    double[] vd = v.value.toDoubleArray();
-    double[] md = m != null ? m.value.toDoubleArray() : null;
+    float[] qd = tensor.value.toFloatArray();
+    float[] kd = k.value.toFloatArray();
+    float[] vd = v.value.toFloatArray();
+    float[] md = m != null ? m.value.toFloatArray() : null;
 
-    double scale = 1.0 / Math.sqrt(dk);
+    float scale = (float) (1.0 / Math.sqrt(dk));
 
     int qStride = seqQ * dk;
     int kStride = seqK * dk;
     int vStride = seqK * dv;
     int scoresStride = seqQ * seqK;
-    double[] attnWeights = new double[batch * scoresStride];
+    float[] attnWeights = new float[batch * scoresStride];
 
-    DoubleVectorComputer vc = COMPUTER;
+    FloatVectorComputer vc = COMPUTER;
     for (int b = 0; b < batch; b++) {
         // scores = Q @ K^T / sqrt(dk)
-        double[] qSlice = java.util.Arrays.copyOfRange(qd, b * qStride, b * qStride + qStride);
-        double[] kSlice = java.util.Arrays.copyOfRange(kd, b * kStride, b * kStride + kStride);
-        double[] kT = DoubleFlatGemm.flatTranspose(kSlice, seqK, dk);
+        float[] qSlice = java.util.Arrays.copyOfRange(qd, b * qStride, b * qStride + qStride);
+        float[] kSlice = java.util.Arrays.copyOfRange(kd, b * kStride, b * kStride + kStride);
+        float[] kT = FloatFlatGemm.flatTranspose(kSlice, seqK, dk);
         // GEMM + scale via acceleration chain
-        double[] rawScores = DoubleFlatGemm.flatMmul(qSlice, seqQ, dk, kT, seqK);
-        double[] scaledScores = vc.binaryOperate(rawScores, scale, BinaryOperation.MULTIPLY);
+        float[] rawScores = FloatFlatGemm.flatMmul(qSlice, seqQ, dk, kT, seqK);
+        float[] scaledScores = vc.binaryOperate(rawScores, scale, BinaryOperation.MULTIPLY);
 
         // Add mask per-batch via acceleration chain (handles broadcast internally)
         if (md != null) {
@@ -759,7 +807,7 @@ public static IDiffTensor scaledDotProductAttention(RereDiffTensor tensor, IDiff
                 scaledScores = vc.binaryOperate(scaledScores, md, BinaryOperation.ADD);
             } else {
                 // Tile mask to scores shape using data-movement primitives, then accelerate the add
-                double[] maskTiled = new double[scoresStride];
+                float[] maskTiled = new float[scoresStride];
                 if (md.length == 1) {
                     Arrays.fill(maskTiled, md[0]);
                 } else {
@@ -777,31 +825,31 @@ public static IDiffTensor scaledDotProductAttention(RereDiffTensor tensor, IDiff
         }
 
         // Stable softmax via acceleration-eligible helper
-        double[] attnB = softmaxRowsStable(scaledScores, seqQ, seqK);
+        float[] attnB = softmaxRowsStable(scaledScores, seqQ, seqK);
         System.arraycopy(attnB, 0, attnWeights, b * scoresStride, scoresStride);
     }
 
     // Dropout with per-element mask (stored for backward)
-    double[] attnOut = attnWeights;
-    double dropoutScale = 1.0;
-    double[] dropoutMask = null;
+    float[] attnOut = attnWeights;
+    float dropoutScale = 1.0f;
+    float[] dropoutMask = null;
     if (dropout > 0 && dropout < 1) {
-        dropoutScale = 1.0 / (1.0 - dropout);
+        dropoutScale = (float) (1.0 / (1.0 - dropout));
         int totalScores = batch * scoresStride;
-        dropoutMask = new double[totalScores];
+        dropoutMask = new float[totalScores];
         // SISD: dropout mask generation — Random.nextDouble() has no accelerated alternative (§7a exception)
         java.util.Random rng = new java.util.Random(RereDiffVector.DROPOUT_SEED_COUNTER.incrementAndGet());
         for (int i = 0; i < totalScores; i++) {
-            dropoutMask[i] = (rng.nextDouble() > dropout) ? dropoutScale : 0.0;
+            dropoutMask[i] = (rng.nextDouble() > dropout) ? dropoutScale : 0.0f;
         }
         attnOut = vc.binaryOperate(attnWeights, dropoutMask, BinaryOperation.MULTIPLY);
     }
 
     // output = attn @ V → [batch, seqQ, dv]
     int outStride = seqQ * dv;
-    double[] y = new double[batch * outStride];
+    float[] y = new float[batch * outStride];
     for (int b = 0; b < batch; b++) {
-        double[] outB = DoubleFlatGemm.flatMmul(
+        float[] outB = FloatFlatGemm.flatMmul(
             attnOut, b * scoresStride, seqQ, seqK, vd, b * vStride, dv);
         System.arraycopy(outB, 0, y, b * outStride, outStride);
     }
@@ -813,14 +861,14 @@ public static IDiffTensor scaledDotProductAttention(RereDiffTensor tensor, IDiff
     inputs.add(v);
 
     // Capture for backward
-    DoubleVectorComputer fvc = vc;
-    double[] savedAttn = attnWeights;
-    double[] savedAttnOut = attnOut;
-    double[] savedQd = qd;
-    double[] savedKd = kd;
-    double[] savedVd = vd;
-    double fScale = scale;
-    double[] fDropoutMask = dropoutMask;
+    FloatVectorComputer fvc = vc;
+    float[] savedAttn = attnWeights;
+    float[] savedAttnOut = attnOut;
+    float[] savedQd = qd;
+    float[] savedKd = kd;
+    float[] savedVd = vd;
+    float fScale = scale;
+    float[] fDropoutMask = dropoutMask;
     int fBatch = batch, fSeqQ = seqQ, fSeqK = seqK, fDk = dk, fDv = dv;
 
     Consumer<RereDiffTensor> bw = self -> {
@@ -837,36 +885,36 @@ public static IDiffTensor scaledDotProductAttention(RereDiffTensor tensor, IDiff
         int dQsize = fBatch * fQStride;
         int dKsize = fBatch * fKStride;
         int dVsize = fBatch * fVStride;
-        double[] dQ = AutodiffBufferPool.acquire(dQsize);
-        double[] dK = AutodiffBufferPool.acquire(dKsize);
-        double[] dV = AutodiffBufferPool.acquire(dVsize);
+        float[] dQ = FloatAutodiffBufferPool.acquire(dQsize);
+        float[] dK = FloatAutodiffBufferPool.acquire(dKsize);
+        float[] dV = FloatAutodiffBufferPool.acquire(dVsize);
 
         for (int b = 0; b < fBatch; b++) {
             int gOff = b * fOutStride;
             int attnOff = b * fSoStride;
 
             // Extract slices
-            double[] attnSlice = java.util.Arrays.copyOfRange(savedAttn, attnOff, attnOff + fSoStride);
-            double[] attnOutSlice = fDropoutMask != null
+            float[] attnSlice = java.util.Arrays.copyOfRange(savedAttn, attnOff, attnOff + fSoStride);
+            float[] attnOutSlice = fDropoutMask != null
                 ? java.util.Arrays.copyOfRange(savedAttnOut, attnOff, attnOff + fSoStride)
                 : attnSlice;
-            double[] vSlice = java.util.Arrays.copyOfRange(savedVd, b * fVStride, b * fVStride + fVStride);
-            double[] kSlice = java.util.Arrays.copyOfRange(savedKd, b * fKStride, b * fKStride + fKStride);
-            double[] qSlice = java.util.Arrays.copyOfRange(savedQd, b * fQStride, b * fQStride + fQStride);
-            double[] gSlice = java.util.Arrays.copyOfRange(self.grad, gOff, gOff + fOutStride);
+            float[] vSlice = java.util.Arrays.copyOfRange(savedVd, b * fVStride, b * fVStride + fVStride);
+            float[] kSlice = java.util.Arrays.copyOfRange(savedKd, b * fKStride, b * fKStride + fKStride);
+            float[] qSlice = java.util.Arrays.copyOfRange(savedQd, b * fQStride, b * fQStride + fQStride);
+            float[] gSlice = java.util.Arrays.copyOfRange(self.grad, gOff, gOff + fOutStride);
 
             // dV = attn_dropped^T @ d_output → [seqK, dv] (uses post-dropout attention when dropout>0)
-            double[] attnOutT = DoubleFlatGemm.flatTranspose(attnOutSlice, fSeqQ, fSeqK);
-            double[] dVB = DoubleFlatGemm.flatMmul(attnOutT, fSeqK, fSeqQ, gSlice, fDv);
+            float[] attnOutT = FloatFlatGemm.flatTranspose(attnOutSlice, fSeqQ, fSeqK);
+            float[] dVB = FloatFlatGemm.flatMmul(attnOutT, fSeqK, fSeqQ, gSlice, fDv);
             System.arraycopy(dVB, 0, dV, b * fVStride, fVStride);
 
             // d_attn = d_output @ V^T → [seqQ, seqK]
-            double[] vT = DoubleFlatGemm.flatTranspose(vSlice, fSeqK, fDv);
-            double[] dAttnB = DoubleFlatGemm.flatMmul(gSlice, fSeqQ, fDv, vT, fSeqK);
+            float[] vT = FloatFlatGemm.flatTranspose(vSlice, fSeqK, fDv);
+            float[] dAttnB = FloatFlatGemm.flatMmul(gSlice, fSeqQ, fDv, vT, fSeqK);
 
             // Dropout backward: apply per-element mask (not uniform scale)
             if (fDropoutMask != null) {
-                double[] maskSlice = java.util.Arrays.copyOfRange(fDropoutMask, attnOff, attnOff + fSoStride);
+                float[] maskSlice = java.util.Arrays.copyOfRange(fDropoutMask, attnOff, attnOff + fSoStride);
                 dAttnB = fvc.binaryOperate(dAttnB, maskSlice, BinaryOperation.MULTIPLY);
             }
 
@@ -877,25 +925,25 @@ public static IDiffTensor scaledDotProductAttention(RereDiffTensor tensor, IDiff
             // broadcast subtract + multiply, routed through the acceleration chain (§7a)
             // instead of a hand-written per-element loop.
             int fSoLen = fSeqQ * fSeqK;
-            double[] pdot = fvc.binaryOperate(attnSlice, dAttnB, BinaryOperation.MULTIPLY);
-            double[] dotBroadcast = new double[fSoLen];
+            float[] pdot = fvc.binaryOperate(attnSlice, dAttnB, BinaryOperation.MULTIPLY);
+            float[] dotBroadcast = new float[fSoLen];
             for (int q = 0; q < fSeqQ; q++) {
                 int rowOff = q * fSeqK;
-                double dot = fvc.reduceOperate(
+                float dot = fvc.reduceOperate(
                     java.util.Arrays.copyOfRange(pdot, rowOff, rowOff + fSeqK), ReduceOperation.SUM);
                 java.util.Arrays.fill(dotBroadcast, rowOff, rowOff + fSeqK, dot);
             }
-            double[] dScoresB = fvc.binaryOperate(dAttnB, dotBroadcast, BinaryOperation.SUBTRACT);
+            float[] dScoresB = fvc.binaryOperate(dAttnB, dotBroadcast, BinaryOperation.SUBTRACT);
             dScoresB = fvc.binaryOperate(dScoresB, attnSlice, BinaryOperation.MULTIPLY);
             dScoresB = fvc.binaryOperate(dScoresB, fScale, BinaryOperation.MULTIPLY);
 
             // dQ = dScores @ K → [seqQ, dk]
-            double[] dQB = DoubleFlatGemm.flatMmul(dScoresB, seqQ, fSeqK, kSlice, fDk);
+            float[] dQB = FloatFlatGemm.flatMmul(dScoresB, seqQ, fSeqK, kSlice, fDk);
             System.arraycopy(dQB, 0, dQ, b * fQStride, fQStride);
 
             // dK = dScores^T @ Q → [seqK, dk]
-            double[] dScoresT = DoubleFlatGemm.flatTranspose(dScoresB, fSeqQ, fSeqK);
-            double[] dKB = DoubleFlatGemm.flatMmul(dScoresT, fSeqK, fSeqQ, qSlice, fDk);
+            float[] dScoresT = FloatFlatGemm.flatTranspose(dScoresB, fSeqQ, fSeqK);
+            float[] dKB = FloatFlatGemm.flatMmul(dScoresT, fSeqK, fSeqQ, qSlice, fDk);
             System.arraycopy(dKB, 0, dK, b * fKStride, fKStride);
         }
 

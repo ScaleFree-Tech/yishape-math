@@ -20,22 +20,47 @@ import java.util.List;
  * to {@code loss.backward()} on the very same graph, and shared/reused leaves are
  * never polluted by a detach side-effect.
  *
- * @param loss  scalar loss from the native forward pass
+ * <p>When {@code bufIds} is non-null, the GPU has persistent weight buffers.
+ * After the optimizer step updates weight data, call
+ * {@code GpuOptionalRuntime.gpuUpdateLeafBuffers()} with these IDs to
+ * upload only the changed weight buffers, avoiding full graph re-serialization.</p>
+ *
+ * @param loss   scalar loss from the native forward pass
  * @param leaves the leaves the graph was executed for, in topological order
  * @param grads  per-leaf gradients, aligned 1:1 with {@code leaves}
+ * @param bufIds GPU buffer IDs for weight leaves (aligned with {@code leaves}),
+ *               or {@code null} if not available (HPC path or first execution)
  */
 public record NativeGraphResult(
-    double loss,
+    float loss,
     List<RereDiffTensor> leaves,
-    List<double[]> grads
+    List<float[]> grads,
+    long[] bufIds,
+    boolean gpuAdamUsed
 ) {
-    /** True iff every returned gradient is finite (no NaN/Inf). */
+    /** Convenience constructor without buffer IDs (HPC path, JSON path). */
+    public NativeGraphResult(float loss, List<RereDiffTensor> leaves, List<float[]> grads) {
+        this(loss, leaves, grads, null, false);
+    }
+
+    /** Convenience constructor without GPU Adam flag. */
+    public NativeGraphResult(float loss, List<RereDiffTensor> leaves, List<float[]> grads, long[] bufIds) {
+        this(loss, leaves, grads, bufIds, false);
+    }
+
+    /** True iff every returned gradient is finite (no NaN/Inf). Always true for GPU-Adam path. */
     public boolean gradsFinite() {
-        for (double[] g : grads) {
+        if (gpuAdamUsed) return true; // Adam ran on GPU, no gradients to check
+        for (float[] g : grads) {
             for (double v : g) {
                 if (!Double.isFinite(v)) return false;
             }
         }
         return true;
+    }
+
+    /** True if the GPU returned persistent weight buffer IDs. */
+    public boolean hasBufIds() {
+        return bufIds != null && bufIds.length > 0;
     }
 }

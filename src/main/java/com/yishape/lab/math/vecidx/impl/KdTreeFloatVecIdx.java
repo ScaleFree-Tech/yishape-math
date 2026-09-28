@@ -18,8 +18,9 @@ import java.util.Set;
 import java.util.concurrent.locks.StampedLock;
 import java.util.function.Predicate;
 import com.yishape.lab.math.vecidx.IDisMetric;
-import com.yishape.lab.math.vecidx.IFloatVecIdx;
-import com.yishape.lab.math.vecidx.IMutableVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
 
 /**
  * 纯 Java 实现的 KD-Tree 单精度向量索引。
@@ -45,7 +46,7 @@ import com.yishape.lab.math.vecidx.IMutableVecIdx;
  * <p>线程安全：{@link StampedLock} 实现多读单写。搜索可并发，
  * 增删/重建/清空互斥。</p>
  */
-public class KdTreeFloatVecIdx implements IFloatVecIdx, IMutableVecIdx<Float> {
+public class KdTreeFloatVecIdx implements IMutableFloatVecIdx {
 
     private static final long serialVersionUID = 1L;
 

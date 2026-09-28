@@ -3,9 +3,10 @@ package com.yishape.lab.math.autodiff;
 import java.util.ArrayList;
 import java.util.List;
 
-import com.yishape.lab.math.linalg.IDoubleVector;
-import com.yishape.lab.math.linalg.IMatrix;
+import com.yishape.lab.math.linalg.IFloatVector;
+import com.yishape.lab.math.linalg.IFloatMatrix;
 import com.yishape.lab.math.linalg.tensor.IDoubleTensor;
+import com.yishape.lab.math.linalg.tensor.IFloatTensor;
 
 /**
  * Batch-aware differentiable tensor for single-graph vmap execution over
@@ -66,21 +67,18 @@ public final class BatchedDiffTensor implements IDiffTensor {
     }
 
     /**
-     * Wrap an IDoubleTensor as a non-differentiable IDiffTensor, avoiding
+     * Wrap an IFloatTensor as a non-differentiable IDiffTensor, avoiding
      * unnecessary copies. When {@code other} is already an IDiffTensor without
      * gradient requirement, it is returned directly (zero-copy). When it is a
-     * {@link RereDoubleTensor}, it's wrapped via {@link ConstantDiffTensor}
+     * {@link RereFloatTensor}, it's wrapped via {@link ConstantDiffTensor}
      * (zero-copy). Only falls back to {@link IDiffTensor#constantTensor} copy
      * for other implementations.
      */
-    private static IDiffTensor asConstant(IDoubleTensor other) {
+    private static IDiffTensor asConstant(IFloatTensor other) {
         if (other instanceof IDiffTensor dt && !dt.requiresGrad()) {
             return dt;
         }
-        if (other instanceof com.yishape.lab.math.linalg.tensor.RereDoubleTensor rt) {
-            return new com.yishape.lab.math.autodiff.impl.ConstantDiffTensor(rt);
-        }
-        return IDiffTensor.constantTensor(other.toDoubleArray(), other.shape());
+        return IDiffTensor.constantTensor(other.toFloatArray(), other.shape());
     }
 
     private IDiffTensor wrap(IDiffTensor result) {
@@ -98,13 +96,13 @@ public final class BatchedDiffTensor implements IDiffTensor {
     }
 
     /** Re-wrap every element of an unstack result (parent-typed list) preserving batch context. */
-    private List<IDoubleTensor> wrapAllList(List<IDoubleTensor> list) {
-        List<IDoubleTensor> out = new java.util.ArrayList<>(list.size());
-        for (IDoubleTensor t : list) {
+    private List<IFloatTensor> wrapAllList(List<IFloatTensor> list) {
+        List<IFloatTensor> out = new java.util.ArrayList<>(list.size());
+        for (IFloatTensor t : list) {
             if (t instanceof IDiffTensor dt) {
                 out.add(wrap(dt));
             } else {
-                // Non-diff view (e.g. RereDoubleTensor from the parent unstack): wrap as a
+                // Non-diff view (e.g. RereFloatTensor from the parent unstack): wrap as a
                 // batched constant so batch context (shape + dim-shift) is preserved.
                 out.add(new BatchedDiffTensor(asConstant(t), nestingDepth));
             }
@@ -188,7 +186,7 @@ public final class BatchedDiffTensor implements IDiffTensor {
     }
 
     /** Detach if IDiffTensor, return as-is otherwise. */
-    private static IDoubleTensor detachOther(IDoubleTensor t) {
+    private static IFloatTensor detachOther(IFloatTensor t) {
         return (t instanceof IDiffTensor dt) ? dt.detach() : t;
     }
 
@@ -278,14 +276,14 @@ public final class BatchedDiffTensor implements IDiffTensor {
 
     // ==================== element-wise arithmetic ====================
 
-    @Override public IDiffTensor add(IDoubleTensor other) { return wrap(data.add(other)); }
-    @Override public IDiffTensor sub(IDoubleTensor other) { return wrap(data.sub(other)); }
-    @Override public IDiffTensor mul(IDoubleTensor other) { return wrap(data.mul(other)); }
-    @Override public IDiffTensor div(IDoubleTensor other) { return wrap(data.div(other)); }
-    @Override public IDiffTensor add(double scalar) { return wrap(data.add(scalar)); }
-    @Override public IDiffTensor sub(double scalar) { return wrap(data.sub(scalar)); }
-    @Override public IDiffTensor mul(double scalar) { return wrap(data.mul(scalar)); }
-    @Override public IDiffTensor div(double scalar) { return wrap(data.div(scalar)); }
+    @Override public IDiffTensor add(IFloatTensor other) { return wrap(data.add(other)); }
+    @Override public IDiffTensor sub(IFloatTensor other) { return wrap(data.sub(other)); }
+    @Override public IDiffTensor mul(IFloatTensor other) { return wrap(data.mul(other)); }
+    @Override public IDiffTensor div(IFloatTensor other) { return wrap(data.div(other)); }
+    @Override public IDiffTensor add(float scalar) { return wrap(data.add(scalar)); }
+    @Override public IDiffTensor sub(float scalar) { return wrap(data.sub(scalar)); }
+    @Override public IDiffTensor mul(float scalar) { return wrap(data.mul(scalar)); }
+    @Override public IDiffTensor div(float scalar) { return wrap(data.div(scalar)); }
 
     // ==================== element-wise unary ====================
     @Override public IDiffTensor round() { return wrap(data.round()); }
@@ -301,8 +299,8 @@ public final class BatchedDiffTensor implements IDiffTensor {
     @Override public IDiffTensor sigmoid() { return wrap(data.sigmoid()); }
     @Override public IDiffTensor relu() { return wrap(data.relu()); }
     @Override public IDiffTensor square() { return wrap(data.square()); }
-    @Override public IDiffTensor pow(double n) { return wrap(data.pow(n)); }
-    @Override public IDiffTensor clamp(double min, double max) { return wrap(data.clamp(min, max)); }
+    @Override public IDiffTensor pow(float n) { return wrap(data.pow(n)); }
+    @Override public IDiffTensor clamp(float min, float max) { return wrap(data.clamp(min, max)); }
     @Override public IDiffTensor sin() { return wrap(data.sin()); }
     @Override public IDiffTensor cos() { return wrap(data.cos()); }
     @Override public IDiffTensor tan() { return wrap(data.tan()); }
@@ -311,44 +309,44 @@ public final class BatchedDiffTensor implements IDiffTensor {
     @Override public IDiffTensor arctan() { return wrap(data.arctan()); }
     @Override public IDiffTensor sinh() { return wrap(data.sinh()); }
     @Override public IDiffTensor cosh() { return wrap(data.cosh()); }
-    @Override public IDiffTensor remainder(double value) { return wrap(data.remainder(value)); }
+    @Override public IDiffTensor remainder(float value) { return wrap(data.remainder(value)); }
     @Override public IDiffTensor tanh() { return wrap(data.tanh()); }
     @Override public IDiffTensor silu() { return wrap(data.silu()); }
     @Override public IDiffTensor gelu() { return wrap(data.gelu()); }
-    @Override public IDiffTensor softplus(double beta) { return wrap(data.softplus(beta)); }
+    @Override public IDiffTensor softplus(float beta) { return wrap(data.softplus(beta)); }
     @Override public IDiffTensor mish() { return wrap(data.mish()); }
-    @Override public IDiffTensor elu(double alpha) { return wrap(data.elu(alpha)); }
-    @Override public IDiffTensor leakyRelu(double alpha) { return wrap(data.leakyRelu(alpha)); }
+    @Override public IDiffTensor elu(float alpha) { return wrap(data.elu(alpha)); }
+    @Override public IDiffTensor leakyRelu(float alpha) { return wrap(data.leakyRelu(alpha)); }
     @Override public IDiffTensor selu() { return wrap(data.selu()); }
-    @Override public IDiffTensor hardtanh(double minVal, double maxVal) { return wrap(data.hardtanh(minVal, maxVal)); }
-    @Override public IDiffTensor dropout(double p) { return wrap(data.dropout(p)); }
+    @Override public IDiffTensor hardtanh(float minVal, float maxVal) { return wrap(data.hardtanh(minVal, maxVal)); }
+    @Override public IDiffTensor dropout(float p) { return wrap(data.dropout(p)); }
 
     // ==================== reverse ops / norm ====================
 
-    @Override public IDiffTensor rsub(double scalar) { return wrap(data.rsub(scalar)); }
-    @Override public IDiffTensor rdiv(double scalar) { return wrap(data.rdiv(scalar)); }
+    @Override public IDiffTensor rsub(float scalar) { return wrap(data.rsub(scalar)); }
+    @Override public IDiffTensor rdiv(float scalar) { return wrap(data.rdiv(scalar)); }
     @Override public IDiffTensor reciprocal() { return wrap(data.reciprocal()); }
     @Override public IDiffTensor conv2d(IDiffTensor weight, IDiffTensor bias,
             int stride, int padding, int dilation) {
         return wrap(data.conv2d(weight, bias, stride, padding, dilation));
     }
     @Override public IDiffTensor scaledDotProductAttention(IDiffTensor key, IDiffTensor vTensor,
-            IDiffTensor mask, double dropout) {
+            IDiffTensor mask, float dropout) {
         return wrap(data.scaledDotProductAttention(key, vTensor, mask, dropout));
     }
-    @Override public IDiffTensor layerNorm(IDiffTensor gamma, IDiffTensor beta, double eps) {
+    @Override public IDiffTensor layerNorm(IDiffTensor gamma, IDiffTensor beta, float eps) {
         return wrap(data.layerNorm(gamma, beta, eps));
     }
-    @Override public IDiffTensor batchNorm(IDiffTensor gamma, IDiffTensor beta, double eps) {
+    @Override public IDiffTensor batchNorm(IDiffTensor gamma, IDiffTensor beta, float eps) {
         return wrap(data.batchNorm(gamma, beta, eps));
     }
-    @Override public IDiffTensor rmsNorm(IDiffTensor gamma, double eps) {
+    @Override public IDiffTensor rmsNorm(IDiffTensor gamma, float eps) {
         return wrap(data.rmsNorm(gamma, eps));
     }
     @Override public IDiffTensor embedding(IDiffTensor indices) {
         return wrap(data.embedding(indices));
     }
-    @Override public IDiffTensor rope(int dim, int maxLen, double base) {
+    @Override public IDiffTensor rope(int dim, int maxLen, float base) {
         return wrap(data.rope(dim, maxLen, base));
     }
     @Override public IDiffTensor[] lstmCell(IDiffTensor x, IDiffTensor hPrev, IDiffTensor cPrev,
@@ -362,26 +360,26 @@ public final class BatchedDiffTensor implements IDiffTensor {
         return wrap(data.gruCell(unwrapDiff(x), unwrapDiff(hPrev), unwrapDiff(wInput), unwrapDiff(wHidden),
             bias != null ? unwrapDiff(bias) : null));
     }
-    @Override public IDiffTensor groupNorm(int numGroups, IDiffTensor gamma, IDiffTensor beta, double eps) {
+    @Override public IDiffTensor groupNorm(int numGroups, IDiffTensor gamma, IDiffTensor beta, float eps) {
         return wrap(data.groupNorm(numGroups, gamma, beta, eps));
     }
     @Override public IDiffTensor flip(int... dims) { return wrap(data.flip(dims)); }
     @Override public IDiffTensor roll(int[] shifts, int[] dims) { return wrap(data.roll(shifts, dims)); }
     @Override public IDiffTensor repeatInterleave(int repeats, int dim) { return wrap(data.repeatInterleave(repeats, shift(dim))); }
-    @Override public IDiffTensor smoothL1Loss(IDiffTensor target, double beta) { return wrap(data.smoothL1Loss(target, beta)); }
+    @Override public IDiffTensor smoothL1Loss(IDiffTensor target, float beta) { return wrap(data.smoothL1Loss(target, beta)); }
     @Override public IDiffTensor bceLoss(IDiffTensor target) { return wrap(data.bceLoss(target)); }
-    @Override public IDiffTensor focalLoss(IDiffTensor target, double alpha, double gamma) { return wrap(data.focalLoss(target, alpha, gamma)); }
-    @Override public IDiffTensor diceLoss(IDiffTensor target, double smooth) { return wrap(data.diceLoss(target, smooth)); }
+    @Override public IDiffTensor focalLoss(IDiffTensor target, float alpha, float gamma) { return wrap(data.focalLoss(target, alpha, gamma)); }
+    @Override public IDiffTensor diceLoss(IDiffTensor target, float smooth) { return wrap(data.diceLoss(target, smooth)); }
     @Override public IDiffTensor nllLoss(IDiffTensor target, int classDim) { return wrap(data.nllLoss(target, shift(classDim))); }
     @Override public IDiffTensor maxPool2d(int kH, int kW, int stride, int padding) { return wrap(data.maxPool2d(kH, kW, stride, padding)); }
     @Override public IDiffTensor avgPool2d(int kH, int kW, int stride, int padding) { return wrap(data.avgPool2d(kH, kW, stride, padding)); }
     @Override public IDiffTensor adaptiveAvgPool2d(int outH, int outW) { return wrap(data.adaptiveAvgPool2d(outH, outW)); }
     @Override public IDiffTensor oneHot(int numClasses) { return wrap(data.oneHot(numClasses)); }
-    @Override public IDiffTensor instanceNorm(IDiffTensor gamma, IDiffTensor beta, double eps) { return wrap(data.instanceNorm(gamma, beta, eps)); }
+    @Override public IDiffTensor instanceNorm(IDiffTensor gamma, IDiffTensor beta, float eps) { return wrap(data.instanceNorm(gamma, beta, eps)); }
     @Override public IDiffTensor diagEmbed(int offset, int dim1, int dim2) { return wrap(data.diagEmbed(offset, dim1, dim2)); }
-    @Override public IDiffTensor dropout2d(double p) { return wrap(data.dropout2d(p)); }
+    @Override public IDiffTensor dropout2d(float p) { return wrap(data.dropout2d(p)); }
     @Override public IDiffTensor depthwiseConv1d(IDiffTensor weight, int stride, int padding) { return wrap(data.depthwiseConv1d(weight, stride, padding)); }
-    @Override public IDiffTensor interpolate(double scaleFactor, String mode) { return wrap(data.interpolate(scaleFactor, mode)); }
+    @Override public IDiffTensor interpolate(float scaleFactor, String mode) { return wrap(data.interpolate(scaleFactor, mode)); }
     @Override public IDiffTensor logDet() { return wrap(data.logDet()); }
     @Override public IDiffTensor[] slogDet() {
         IDiffTensor[] res = data.slogDet();
@@ -390,6 +388,9 @@ public final class BatchedDiffTensor implements IDiffTensor {
     @Override public IDiffTensor nuclearNorm() { return wrap(data.nuclearNorm()); }
     @Override public IDiffTensor ctcLoss(IDiffTensor targets, IDiffTensor inputLengths, IDiffTensor targetLengths) {
         return wrap(data.ctcLoss(targets, inputLengths, targetLengths));
+    }
+    @Override public IDiffTensor ctcLoss(IDiffTensor targets, IDiffTensor inputLengths, IDiffTensor targetLengths, int blank) {
+        return wrap(data.ctcLoss(targets, inputLengths, targetLengths, blank));
     }
     @Override public IDiffTensor cross(IDiffTensor other) { return wrap(data.cross(other)); }
     @Override public IDiffTensor gridSample(IDiffTensor grid, String mode, String paddingMode) {
@@ -438,7 +439,7 @@ public final class BatchedDiffTensor implements IDiffTensor {
     }
 
     @Override
-    public IDiffTensor softmaxCrossEntropy(IDoubleTensor labels, int dim) {
+    public IDiffTensor softmaxCrossEntropy(IFloatTensor labels, int dim) {
         if (labels instanceof BatchedDiffTensor bl) {
             return wrap(data.softmaxCrossEntropy(bl.data, shift(dim)));
         }
@@ -555,22 +556,27 @@ public final class BatchedDiffTensor implements IDiffTensor {
 
     // ==================== in-place ops (delegate, maintain wrapper) ====================
 
-    @Override public IDiffTensor add_(IDoubleTensor other) { data.add_(other); return this; }
-    @Override public IDiffTensor sub_(IDoubleTensor other) { data.sub_(other); return this; }
-    @Override public IDiffTensor mul_(IDoubleTensor other) { data.mul_(other); return this; }
-    @Override public IDiffTensor div_(IDoubleTensor other) { data.div_(other); return this; }
-    @Override public IDiffTensor fill_(double value) { data.fill_(value); return this; }
-    @Override public IDiffTensor copy_(IDoubleTensor src) { data.copy_(src); return this; }
+    @Override public IDiffTensor add_(IFloatTensor other) { data.add_(other); return this; }
+    @Override public IDiffTensor sub_(IFloatTensor other) { data.sub_(other); return this; }
+    @Override public IDiffTensor mul_(IFloatTensor other) { data.mul_(other); return this; }
+    @Override public IDiffTensor div_(IFloatTensor other) { data.div_(other); return this; }
+    @Override public IDiffTensor fill_(float value) { data.fill_(value); return this; }
+    @Override public IDiffTensor copy_(IFloatTensor src) { data.copy_(src); return this; }
+    @Override public IDiffTensor neg_() { data.neg_(); return this; }
+    @Override public IDiffTensor abs_() { data.abs_(); return this; }
+    @Override public IDiffTensor relu_() { data.relu_(); return this; }
+    @Override public IDiffTensor sigmoid_() { data.sigmoid_(); return this; }
+    @Override public IDiffTensor tanh_() { data.tanh_(); return this; }
 
     // ==================== matrix ops ====================
 
     @Override
-    public IDiffTensor mmul(IDoubleTensor other) {
+    public IDiffTensor mmul(IFloatTensor other) {
         // Case 1: both are BatchedDiffTensor → bmm
         // Case 2: this BatchedDiffTensor [B, M, K], other plain [K, N] → per-sample mmul via batch-expand
         // Case 3: this plain (shouldn't happen inside vmap) → delegate
         IDiffTensor unwrappedThis = this.data;
-        IDoubleTensor otherData;
+        IFloatTensor otherData;
 
         if (other instanceof BatchedDiffTensor bo) {
             // Both batched: do bmm on the underlying tensors [B, M, K] @ [B, K, N]
@@ -653,13 +659,13 @@ public final class BatchedDiffTensor implements IDiffTensor {
     }
 
     @Override
-    public IDiffTensor bmm(IDoubleTensor other) {
+    public IDiffTensor bmm(IFloatTensor other) {
         IDiffTensor otherData = other instanceof BatchedDiffTensor bo ? bo.data : asConstant(other);
         return wrap(data.bmm(otherData));
     }
 
     @Override
-    public IDiffTensor einsum(String subscript, IDoubleTensor... others) {
+    public IDiffTensor einsum(String subscript, IFloatTensor... others) {
         // JAX-style vmap: the user writes subscripts in user space (no batch dim),
         // but `data` and batched operands physically carry nestingDepth leading
         // batch dims. Rewrite the subscript by prepending `nestingDepth` fresh
@@ -714,7 +720,7 @@ public final class BatchedDiffTensor implements IDiffTensor {
     }
 
     /** Unwrap BatchedDiffTensor operands to their data tensors (no broadcasting). */
-    private IDiffTensor[] unwrapOthers(IDoubleTensor[] others) {
+    private IDiffTensor[] unwrapOthers(IFloatTensor[] others) {
         IDiffTensor[] unwrapped = new IDiffTensor[others.length];
         for (int i = 0; i < others.length; i++) {
             if (others[i] instanceof BatchedDiffTensor bo) {
@@ -723,7 +729,7 @@ public final class BatchedDiffTensor implements IDiffTensor {
                 unwrapped[i] = dt;
             } else {
                 unwrapped[i] = IDiffTensor.constantTensor(
-                    others[i].toDoubleArray(), others[i].shape());
+                    others[i].toFloatArray(), others[i].shape());
             }
         }
         return unwrapped;
@@ -757,10 +763,10 @@ public final class BatchedDiffTensor implements IDiffTensor {
      * {@code nestingDepth} size-1 dims (unsqueeze) then expanding them to the batch
      * sizes. Preserves differentiability: an {@link IDiffTensor} operand keeps its
      * graph so gradients flow back to shared weights (expand's backward sum-reduces
-     * over the broadcast dims); a plain {@link IDoubleTensor} is wrapped as a
+     * over the broadcast dims); a plain {@link IFloatTensor} is wrapped as a
      * constant first.
      */
-    private IDiffTensor broadcastShared(IDoubleTensor t) {
+    private IDiffTensor broadcastShared(IFloatTensor t) {
         int[] bs = batchSizes();
         int[] origShape = t.shape();
         IDiffTensor base = (t instanceof IDiffTensor dt) ? dt : asConstant(t);
@@ -777,15 +783,15 @@ public final class BatchedDiffTensor implements IDiffTensor {
     // ==================== advanced ops ====================
 
     @Override
-    public IDiffTensor gather(int dim, IDoubleTensor index) {
-        IDoubleTensor idx = (index instanceof BatchedDiffTensor bi) ? bi.data
+    public IDiffTensor gather(int dim, IFloatTensor index) {
+        IFloatTensor idx = (index instanceof BatchedDiffTensor bi) ? bi.data
             : detachOther(index);
         return wrap(data.gather(shift(dim), idx));
     }
 
     @Override
-    public IDiffTensor indexSelect(int dim, IDoubleTensor index) {
-        IDoubleTensor idx = (index instanceof BatchedDiffTensor bi) ? bi.data
+    public IDiffTensor indexSelect(int dim, IFloatTensor index) {
+        IFloatTensor idx = (index instanceof BatchedDiffTensor bi) ? bi.data
             : detachOther(index);
         return wrap(data.indexSelect(shift(dim), idx));
     }
@@ -796,28 +802,28 @@ public final class BatchedDiffTensor implements IDiffTensor {
     }
 
     @Override
-    public IDiffTensor scatter(int dim, IDoubleTensor index, IDoubleTensor source) {
-        IDoubleTensor idx = (index instanceof BatchedDiffTensor bi) ? bi.data
+    public IDiffTensor scatter(int dim, IFloatTensor index, IFloatTensor source) {
+        IFloatTensor idx = (index instanceof BatchedDiffTensor bi) ? bi.data
             : detachOther(index);
-        IDoubleTensor src = (source instanceof BatchedDiffTensor bs) ? bs.data
+        IFloatTensor src = (source instanceof BatchedDiffTensor bs) ? bs.data
             : detachOther(source);
         return wrap(data.scatter(shift(dim), idx, src));
     }
 
     @Override
-    public IDiffTensor scatterAdd(int dim, IDoubleTensor index, IDoubleTensor source) {
-        IDoubleTensor idx = (index instanceof BatchedDiffTensor bi) ? bi.data
+    public IDiffTensor scatterAdd(int dim, IFloatTensor index, IFloatTensor source) {
+        IFloatTensor idx = (index instanceof BatchedDiffTensor bi) ? bi.data
             : detachOther(index);
-        IDoubleTensor src = (source instanceof BatchedDiffTensor bs) ? bs.data
+        IFloatTensor src = (source instanceof BatchedDiffTensor bs) ? bs.data
             : detachOther(source);
         return wrap(data.scatterAdd(shift(dim), idx, src));
     }
 
     @Override
-    public IDiffTensor where(IDoubleTensor condition, IDoubleTensor other) {
-        IDoubleTensor cond = (condition instanceof BatchedDiffTensor bc) ? bc.data
+    public IDiffTensor where(IFloatTensor condition, IFloatTensor other) {
+        IFloatTensor cond = (condition instanceof BatchedDiffTensor bc) ? bc.data
             : detachOther(condition);
-        IDoubleTensor oth = (other instanceof BatchedDiffTensor bo) ? bo.data
+        IFloatTensor oth = (other instanceof BatchedDiffTensor bo) ? bo.data
             : detachOther(other);
         return wrap(data.where(cond, oth));
     }
@@ -828,7 +834,7 @@ public final class BatchedDiffTensor implements IDiffTensor {
     }
 
     @Override
-    public IDiffTensor pad(int[][] padding, String mode, double value) {
+    public IDiffTensor pad(int[][] padding, String mode, float value) {
         // Pad spec is [dim0_l, dim0_r], [dim1_l, dim1_r], ...
         // Add [0,0] for each batch dimension
         int[][] fullPad = new int[padding.length + nestingDepth][];
@@ -854,21 +860,21 @@ public final class BatchedDiffTensor implements IDiffTensor {
     }
 
     @Override
-    public IDiffTensor maskedSelect(IDoubleTensor mask) {
-        IDoubleTensor m = (mask instanceof BatchedDiffTensor bm) ? bm.data
+    public IDiffTensor maskedSelect(IFloatTensor mask) {
+        IFloatTensor m = (mask instanceof BatchedDiffTensor bm) ? bm.data
             : detachOther(mask);
         return wrap(data.maskedSelect(m));
     }
 
     @Override
-    public IDiffTensor maskedFill(IDoubleTensor mask, double value) {
-        IDoubleTensor m = (mask instanceof BatchedDiffTensor bm) ? bm.data
+    public IDiffTensor maskedFill(IFloatTensor mask, float value) {
+        IFloatTensor m = (mask instanceof BatchedDiffTensor bm) ? bm.data
             : detachOther(mask);
         return wrap(data.maskedFill(m, value));
     }
 
     @Override
-    public IDiffTensor cat(int dim, IDoubleTensor... others) {
+    public IDiffTensor cat(int dim, IFloatTensor... others) {
         IDiffTensor[] unwrapped = new IDiffTensor[others.length];
         for (int i = 0; i < others.length; i++) {
             if (others[i] instanceof BatchedDiffTensor bo) {
@@ -877,14 +883,14 @@ public final class BatchedDiffTensor implements IDiffTensor {
                 unwrapped[i] = dt;
             } else {
                 unwrapped[i] = IDiffTensor.constantTensor(
-                    others[i].toDoubleArray(), others[i].shape());
+                    others[i].toFloatArray(), others[i].shape());
             }
         }
         return wrap(data.cat(shift(dim), unwrapped));
     }
 
     @Override
-    public IDiffTensor stack(int dim, IDoubleTensor... others) {
+    public IDiffTensor stack(int dim, IFloatTensor... others) {
         IDiffTensor[] unwrapped = new IDiffTensor[others.length];
         for (int i = 0; i < others.length; i++) {
             if (others[i] instanceof BatchedDiffTensor bo) {
@@ -893,14 +899,14 @@ public final class BatchedDiffTensor implements IDiffTensor {
                 unwrapped[i] = dt;
             } else {
                 unwrapped[i] = IDiffTensor.constantTensor(
-                    others[i].toDoubleArray(), others[i].shape());
+                    others[i].toFloatArray(), others[i].shape());
             }
         }
         return wrap(data.stack(shift(dim), unwrapped));
     }
 
     @Override
-    public IDiffTensor normalize(double p, int dim) {
+    public IDiffTensor normalize(float p, int dim) {
         return wrap(data.normalize(p, shift(dim)));
     }
 
@@ -931,16 +937,17 @@ public final class BatchedDiffTensor implements IDiffTensor {
     @Override public int stride(int axis) { return data.stride(axis); }
     @Override public int offset() { return data.offset(); }
     @Override public boolean isContiguous() { return data.isContiguous(); }
-    @Override public double item() { return data.item(); }
-    @Override public double get(int... indices) { return data.get(indices); }
-    @Override public IDiffTensor set(double value, int... indices) { data.set(value, indices); return this; }
-    @Override public IDiffTensor fill(double value) { data.fill(value); return this; }
+    @Override public float item() { return data.item(); }
+    @Override public float get(int... indices) { return data.get(indices); }
+    @Override public IDiffTensor set(float value, int... indices) { data.set(value, indices); return this; }
+    @Override public IDiffTensor fill(float value) { data.fill(value); return this; }
     @Override public IDiffTensor copy() { return new BatchedDiffTensor(data.clone(), nestingDepth); }
-    @Override public double[] toDoubleArray() { return data.toDoubleArray(); }
-    @Override public IMatrix toMatrix() { return data.toMatrix(); }
-    @Override public IDoubleVector toVector() { return data.toVector(); }
-    @Override public IDoubleVector toVectorCopy() { return data.toVectorCopy(); }
-    @Override public List<IDoubleTensor> unstack(int dim) { return wrapAllList(data.unstack(shift(dim))); }
+    @Override public float[] toFloatArray() { return data.toFloatArray(); }
+    @Override public IDoubleTensor toDoubleTensor() { return data.toDoubleTensor(); }
+    @Override public IFloatMatrix toMatrix() { return data.toMatrix(); }
+    @Override public IFloatVector toVector() { return data.toVector(); }
+    @Override public IFloatVector toVectorCopy() { return data.toVectorCopy(); }
+    @Override public List<IFloatTensor> unstack(int dim) { return wrapAllList(data.unstack(shift(dim))); }
     @Override public IDiffVector flattenValue() { return data.flattenValue(); }
     @Override public IDiffVector flattenGrad() { return data.flattenGrad(); }
     @Override public IDiffTensor detach() {
@@ -950,15 +957,15 @@ public final class BatchedDiffTensor implements IDiffTensor {
     }
     @Override public boolean requiresGrad() { return data.requiresGrad(); }
     @Override public IDiffTensor setRequiresGrad(boolean requiresGrad) { return wrap(data.setRequiresGrad(requiresGrad)); }
-    @Override public IDoubleTensor grad() { return data.grad(); }
+    @Override public IFloatTensor grad() { return data.grad(); }
 
     // ==================== scalar reductions ====================
 
-    @Override public double sumAll() { return data.sumAll(); }
-    @Override public double meanAll() { return data.meanAll(); }
-    @Override public double maxAll() { return data.maxAll(); }
-    @Override public double minAll() { return data.minAll(); }
-    @Override public double prodAll() { return data.prodAll(); }
+    @Override public float sumAll() { return data.sumAll(); }
+    @Override public float meanAll() { return data.meanAll(); }
+    @Override public float maxAll() { return data.maxAll(); }
+    @Override public float minAll() { return data.minAll(); }
+    @Override public float prodAll() { return data.prodAll(); }
 
     @Override public void backward() {
         // IC8: when the debug gate is on, confirm the batch axis is still physically
@@ -967,11 +974,11 @@ public final class BatchedDiffTensor implements IDiffTensor {
         assertBatchedContext(this, nestingDepth);
         data.backward();
     }
-    @Override public void backward(IDoubleTensor gradient) {
+    @Override public void backward(IFloatTensor gradient) {
         assertBatchedContext(this, nestingDepth);
         data.backward(gradient);
     }
     @Override public void zeroGradient() { data.zeroGradient(); }
-    @Override public void clipGradNorm(double maxNorm) { data.clipGradNorm(maxNorm); }
-    @Override public void clipGradValue(double maxValue) { data.clipGradValue(maxValue); }
+    @Override public void clipGradNorm(float maxNorm) { data.clipGradNorm(maxNorm); }
+    @Override public void clipGradValue(float maxValue) { data.clipGradValue(maxValue); }
 }

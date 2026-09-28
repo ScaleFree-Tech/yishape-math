@@ -5,7 +5,11 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import com.yishape.lab.math.autodiff.IDiffVector;
-import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.compute.FloatVectorComputer;
+import com.yishape.lab.math.compute.ops.BinaryOperation;
+import com.yishape.lab.math.compute.ops.ReduceOperation;
+import com.yishape.lab.math.compute.ops.UniversalOperation;
+import com.yishape.lab.math.linalg.IFloatVector;
 
 /**
  * Fused element-wise + reduction operator chain.
@@ -22,6 +26,8 @@ import com.yishape.lab.math.linalg.IDoubleVector;
  */
 @Deprecated
 public class FusedReductionOps {
+
+    private static final FloatVectorComputer COMPUTER = new FloatVectorComputer();
 
     private final RereDiffVector x;
     private final List<FusedOps.FusedOp> elementOps = new ArrayList<>();
@@ -113,15 +119,15 @@ public class FusedReductionOps {
         }
 
         int n = x.getValue().size();
-        double[] xData = x.getValue().getData();
+        float[] xData = x.getValue().getData();
 
         int numElem = elementOps.size();
-        double[][] saved = null;
-        double[] mid;
+        float[][] saved = null;
+        float[] mid;
         final boolean midPooled;
         if (numElem > 0) {
-            saved = new double[numElem][];
-            for (int j = 0; j < numElem; j++) saved[j] = AutodiffBufferPool.acquire(n);
+            saved = new float[numElem][];
+            for (int j = 0; j < numElem; j++) saved[j] = FloatAutodiffBufferPool.acquire(n);
             mid = forwardElementOpsWithSaved(xData, n, saved);
             midPooled = true;
         } else {
@@ -130,8 +136,8 @@ public class FusedReductionOps {
         }
 
         // Apply reduction
-        double[] result = null;
-        double[] reduceSaved = null;
+        float[] result = null;
+        float[] reduceSaved = null;
 
         switch (reduceOp) {
             case SOFTMAX -> {
@@ -139,29 +145,29 @@ public class FusedReductionOps {
                 reduceSaved = result.clone(); // save softmax output for backward
             }
             case LOG_SOFTMAX -> {
-                double[] sm = new double[n];
+                float[] sm = new float[n];
                 result = logSoftmaxForward(mid, n, sm);
                 reduceSaved = sm; // save softmax output for backward
             }
             case NORMALIZE -> {
-                double norm = normalizeForward(mid, n, reduceParam);
+                float norm = normalizeForward(mid, n, reduceParam);
                 result = mid; // in-place, mid already normalized
-                reduceSaved = new double[]{norm};
+                reduceSaved = new float[]{norm};
             }
             case LAYER_NORM -> {
-                double[] stats = new double[2]; // [mean, invStd]
+                float[] stats = new float[2]; // [mean, invStd]
                 result = layerNormForward(mid, n, reduceParam, stats);
                 reduceSaved = stats;
             }
             case SUM -> {
-                double s = 0;
+                float s = 0;
                 for (int i = 0; i < n; i++) s += mid[i];
-                result = new double[]{s};
+                result = new float[]{s};
             }
             case MEAN -> {
-                double s = 0;
+                float s = 0;
                 for (int i = 0; i < n; i++) s += mid[i];
-                result = new double[]{s / n};
+                result = new float[]{s / n};
             }
         }
 
@@ -170,16 +176,16 @@ public class FusedReductionOps {
         // Capture for backward
         final int fn = n;
         final int fNumElem = numElem;
-        final double[][] fSaved = saved;
-        final double[] fReduceSaved = reduceSaved;
-        final double[] fResult = result;
-        final double[] fMid = (reduceOp == ReduceOp.NORMALIZE) ? mid.clone() : mid;
-        final double[] fMidPooled = midPooled ? mid : null;
-        final double[] fXData = (numElem > 0) ? xData : null;
+        final float[][] fSaved = saved;
+        final float[] fReduceSaved = reduceSaved;
+        final float[] fResult = result;
+        final float[] fMid = (reduceOp == ReduceOp.NORMALIZE) ? mid.clone() : mid;
+        final float[] fMidPooled = midPooled ? mid : null;
+        final float[] fXData = (numElem > 0) ? xData : null;
 
-        Consumer<IDoubleVector> backwardFn = (gradOut) -> {
-            double[] buf = AutodiffBufferPool.acquire(fn);
-            double[] gd = gradOut.getData();
+        Consumer<IFloatVector> backwardFn = (gradOut) -> {
+            float[] buf = FloatAutodiffBufferPool.acquire(fn);
+            float[] gd = gradOut.getData();
 
             // Step 1: Reduction backward → produce gradient w.r.t. mid
             switch (reduceOp) {
@@ -188,11 +194,11 @@ public class FusedReductionOps {
                 case NORMALIZE -> reductionBackwardNormalize(gd, fMid, fReduceSaved, buf, fn, reduceParam);
                 case LAYER_NORM -> reductionBackwardLayerNorm(gd, fMid, fReduceSaved, buf, fn, reduceParam);
                 case SUM -> {
-                    double g = gd[0];
+                    float g = gd[0];
                     for (int i = 0; i < fn; i++) buf[i] = g;
                 }
                 case MEAN -> {
-                    double g = gd[0] / fn;
+                    float g = gd[0] / fn;
                     for (int i = 0; i < fn; i++) buf[i] = g;
                 }
             }
@@ -201,10 +207,10 @@ public class FusedReductionOps {
             if (fNumElem > 0) {
                 for (int j = fNumElem - 1; j >= 0; j--) {
                     FusedOps.FusedOp op = elementOps.get(j);
-                    double[] inputVals = fSaved[j];
+                    float[] inputVals = fSaved[j];
                     for (int i = 0; i < fn; i++) {
-                        double inputV = inputVals[i];
-                        buf[i] = applyElementGradient(op, buf[i], inputV);
+                        float inputV = inputVals[i];
+                        buf[i] = (float) applyElementGradient(op, buf[i], inputV);
                     }
                 }
             }
@@ -214,11 +220,11 @@ public class FusedReductionOps {
             // Release pooled buffers
             if (fSaved != null) {
                 for (int j = 0; j < fNumElem; j++) {
-                    AutodiffBufferPool.release(fSaved[j]);
+                    FloatAutodiffBufferPool.release(fSaved[j]);
                 }
             }
             if (fMidPooled != null) {
-                AutodiffBufferPool.release(fMidPooled);
+                FloatAutodiffBufferPool.release(fMidPooled);
             }
         };
 
@@ -229,97 +235,88 @@ public class FusedReductionOps {
 
     // ---- Element-wise forward helpers ----
 
-    private double[] forwardElementOps(double[] xData, int n) {
+    private float[] forwardElementOps(float[] xData, int n) {
         if (elementOps.isEmpty()) return xData;
-        double[] cur = AutodiffBufferPool.acquire(n);
+        float[] cur = FloatAutodiffBufferPool.acquire(n);
         System.arraycopy(xData, 0, cur, 0, n);
-        double[] next = AutodiffBufferPool.acquire(n);
+        float[] next = FloatAutodiffBufferPool.acquire(n);
         for (FusedOps.FusedOp op : elementOps) {
             for (int i = 0; i < n; i++) {
-                next[i] = applyElementForward(op, cur[i]);
+                next[i] = (float) applyElementForward(op, cur[i]);
             }
-            double[] tmp = cur; cur = next; next = tmp;
+            float[] tmp = cur; cur = next; next = tmp;
         }
-        AutodiffBufferPool.release(next);
+        FloatAutodiffBufferPool.release(next);
         return cur;
     }
 
-    private double[] forwardElementOpsWithSaved(double[] xData, int n, double[][] saved) {
-        double[] cur = AutodiffBufferPool.acquire(n);
+    private float[] forwardElementOpsWithSaved(float[] xData, int n, float[][] saved) {
+        float[] cur = FloatAutodiffBufferPool.acquire(n);
         System.arraycopy(xData, 0, cur, 0, n);
-        double[] next = AutodiffBufferPool.acquire(n);
+        float[] next = FloatAutodiffBufferPool.acquire(n);
         for (int j = 0; j < elementOps.size(); j++) {
             System.arraycopy(cur, 0, saved[j], 0, n); // save input to this op
             FusedOps.FusedOp op = elementOps.get(j);
             for (int i = 0; i < n; i++) {
-                next[i] = applyElementForward(op, cur[i]);
+                next[i] = (float) applyElementForward(op, cur[i]);
             }
-            double[] tmp = cur; cur = next; next = tmp;
+            float[] tmp = cur; cur = next; next = tmp;
         }
-        AutodiffBufferPool.release(next);
+        FloatAutodiffBufferPool.release(next);
         return cur;
     }
 
     // ---- Reduction forward helpers ----
 
-    static double[] softmaxForward(double[] x, int n) {
-        double maxVal = x[0];
-        for (int i = 1; i < n; i++) { if (x[i] > maxVal) maxVal = x[i]; }
-        double[] result = new double[n];
-        double sumExp = 0;
-        for (int i = 0; i < n; i++) {
-            result[i] = Math.exp(x[i] - maxVal);
-            sumExp += result[i];
-        }
-        for (int i = 0; i < n; i++) result[i] /= sumExp;
-        return result;
+    static float[] softmaxForward(float[] x, int n) {
+        FloatVectorComputer vc = COMPUTER;
+        float maxVal = vc.reduceOperate(x, ReduceOperation.MAX);
+        float[] shifted = vc.binaryOperate(x, maxVal, BinaryOperation.SUBTRACT);
+        float[] expVals = vc.universalOperate(shifted, UniversalOperation.EXP, 0);
+        float sumExp = vc.reduceOperate(expVals, ReduceOperation.SUM);
+        return vc.binaryOperate(expVals, sumExp, BinaryOperation.DIVIDE);
     }
 
-    static double[] logSoftmaxForward(double[] x, int n, double[] smOut) {
-        double maxVal = x[0];
-        for (int i = 1; i < n; i++) { if (x[i] > maxVal) maxVal = x[i]; }
-        double sumExp = 0;
-        double[] expVals = new double[n];
-        for (int i = 0; i < n; i++) {
-            expVals[i] = Math.exp(x[i] - maxVal);
-            sumExp += expVals[i];
-        }
-        double logSumExp = Math.log(sumExp) + maxVal;
-        double[] result = new double[n];
-        for (int i = 0; i < n; i++) {
-            smOut[i] = expVals[i] / sumExp;
-            result[i] = x[i] - logSumExp;
-        }
-        return result;
+    static float[] logSoftmaxForward(float[] x, int n, float[] smOut) {
+        FloatVectorComputer vc = COMPUTER;
+        float maxVal = vc.reduceOperate(x, ReduceOperation.MAX);
+        float[] shifted = vc.binaryOperate(x, maxVal, BinaryOperation.SUBTRACT);
+        float[] expVals = vc.universalOperate(shifted, UniversalOperation.EXP, 0);
+        float sumExp = vc.reduceOperate(expVals, ReduceOperation.SUM);
+        float logSumExp = (float) (Math.log(sumExp) + maxVal);
+        // smOut = expVals / sumExp (softmax probabilities)
+        float[] sm = vc.binaryOperate(expVals, sumExp, BinaryOperation.DIVIDE);
+        System.arraycopy(sm, 0, smOut, 0, n);
+        // result = x - logSumExp
+        return vc.binaryOperate(x, logSumExp, BinaryOperation.SUBTRACT);
     }
 
-    static double normalizeForward(double[] x, int n, double p) {
-        double normP = 0;
-        for (int i = 0; i < n; i++) {
-            normP += Math.pow(Math.abs(x[i]), p);
-        }
-        double norm = Math.pow(normP, 1.0 / p);
+    static float normalizeForward(float[] x, int n, double p) {
+        FloatVectorComputer vc = COMPUTER;
+        float[] absVals = vc.universalOperate(x, UniversalOperation.ABS, 0);
+        float[] powVals = vc.universalOperate(absVals, UniversalOperation.POW, (float) p);
+        float normP = vc.reduceOperate(powVals, ReduceOperation.SUM);
+        float norm = (float) Math.pow(normP, 1.0 / p);
         if (norm > 1e-12) {
-            for (int i = 0; i < n; i++) x[i] /= norm;
+            float[] normalized = vc.binaryOperate(x, norm, BinaryOperation.DIVIDE);
+            System.arraycopy(normalized, 0, x, 0, n);
         }
         return norm;
     }
 
-    static double[] layerNormForward(double[] x, int n, double eps, double[] stats) {
-        double mean = 0;
-        for (int i = 0; i < n; i++) mean += x[i];
-        mean /= n;
-        double var = 0;
-        for (int i = 0; i < n; i++) {
-            double d = x[i] - mean;
-            var += d * d;
-        }
-        var /= n;
-        double invStd = 1.0 / Math.sqrt(var + eps);
-        double[] result = new double[n];
-        for (int i = 0; i < n; i++) {
-            result[i] = (x[i] - mean) * invStd;
-        }
+    static float[] layerNormForward(float[] x, int n, double eps, float[] stats) {
+        FloatVectorComputer vc = COMPUTER;
+        // mean = sum(x) / n
+        float sum = vc.reduceOperate(x, ReduceOperation.SUM);
+        float mean = sum / n;
+        // var = sum((x - mean)^2) / n
+        float[] centered = vc.binaryOperate(x, mean, BinaryOperation.SUBTRACT);
+        float[] squared = vc.universalOperate(centered, UniversalOperation.POW, 2.0f);
+        float varSum = vc.reduceOperate(squared, ReduceOperation.SUM);
+        float var = varSum / n;
+        float invStd = (float) (1.0 / Math.sqrt(var + eps));
+        // result = (x - mean) * invStd
+        float[] result = vc.binaryOperate(centered, invStd, BinaryOperation.MULTIPLY);
         stats[0] = mean;
         stats[1] = invStd;
         return result;
@@ -327,45 +324,45 @@ public class FusedReductionOps {
 
     // ---- Reduction backward helpers ----
 
-    static void reductionBackwardSoftmax(double[] grad, double[] y, double[] buf, int n) {
-        double dot = 0;
+    static void reductionBackwardSoftmax(float[] grad, float[] y, float[] buf, int n) {
+        float dot = 0;
         for (int i = 0; i < n; i++) dot += grad[i] * y[i];
         for (int i = 0; i < n; i++) buf[i] = y[i] * (grad[i] - dot);
     }
 
-    static void reductionBackwardLogSoftmax(double[] grad, double[] sm, double[] buf, int n) {
-        double sumGrad = 0;
+    static void reductionBackwardLogSoftmax(float[] grad, float[] sm, float[] buf, int n) {
+        float sumGrad = 0;
         for (int i = 0; i < n; i++) sumGrad += grad[i];
         for (int i = 0; i < n; i++) buf[i] = grad[i] - sm[i] * sumGrad;
     }
 
-    static void reductionBackwardNormalize(double[] grad, double[] y, double[] saved, double[] buf, int n, double p) {
-        double norm = saved[0];
+    static void reductionBackwardNormalize(float[] grad, float[] y, float[] saved, float[] buf, int n, double p) {
+        float norm = saved[0];
         if (norm < 1e-12) {
             for (int i = 0; i < n; i++) buf[i] = grad[i];
             return;
         }
         // y-based formula: dx_orig[i] = (grad[i] - sign(y[i]) * |y[i]|^(p-1) * sum_j(grad[j]*y[j])) / N
-        double dot = 0;
+        float dot = 0;
         for (int i = 0; i < n; i++) dot += grad[i] * y[i];
         for (int i = 0; i < n; i++) {
-            double yi = y[i];
-            double signY = Math.signum(yi);
-            buf[i] = (grad[i] - signY * Math.pow(Math.abs(yi), p - 1) * dot) / norm;
+            float yi = y[i];
+            float signY = Math.signum(yi);
+            buf[i] = (grad[i] - signY * (float) Math.pow(Math.abs(yi), p - 1) * dot) / norm;
         }
     }
 
-    static void reductionBackwardLayerNorm(double[] grad, double[] x, double[] stats, double[] buf, int n, double eps) {
-        double mean = stats[0];
-        double invStd = stats[1];
-        double sumGrad = 0;
-        double sumGradXhat = 0;
+    static void reductionBackwardLayerNorm(float[] grad, float[] x, float[] stats, float[] buf, int n, double eps) {
+        float mean = stats[0];
+        float invStd = stats[1];
+        float sumGrad = 0;
+        float sumGradXhat = 0;
         for (int i = 0; i < n; i++) {
             sumGrad += grad[i];
             sumGradXhat += grad[i] * (x[i] - mean) * invStd;
         }
         for (int i = 0; i < n; i++) {
-            double xhat = (x[i] - mean) * invStd;
+            float xhat = (x[i] - mean) * invStd;
             buf[i] = invStd * (grad[i] - (sumGrad + xhat * sumGradXhat) / n);
         }
     }
@@ -378,17 +375,17 @@ public class FusedReductionOps {
             case LOG     -> Math.log(x);
             case SQRT    -> Math.sqrt(x);
             case SQUARE  -> x * x;
-            case SIGMOID -> 1.0 / (1.0 + Math.exp(-x));
-            case TANH    -> Math.tanh(x);
+            case SIGMOID -> 1.0f / (1.0f + (float) Math.exp(-x));
+            case TANH    -> (float) Math.tanh(x);
             case RELU    -> Math.max(0, x);
             case ABS     -> Math.abs(x);
             case NEG     -> -x;
-            case SIN     -> Math.sin(x);
-            case COS     -> Math.cos(x);
-            case TAN     -> Math.tan(x);
-            case GELU    -> x * 0.5 * (1.0 + Math.tanh(Math.sqrt(2.0 / Math.PI) * (x + 0.044715 * x * x * x)));
+            case SIN     -> (float) Math.sin(x);
+            case COS     -> (float) Math.cos(x);
+            case TAN     -> (float) Math.tan(x);
+            case GELU    -> x * 0.5f * (1.0f + (float) Math.tanh((float) Math.sqrt(2.0f / (float) Math.PI) * (x + 0.044715f * x * x * x)));
             case RECIPROCAL -> 1.0 / x;
-            case POW     -> Math.pow(x, op.param);
+            case POW     -> (float) Math.pow(x, op.param);
             case ADD_C   -> x + op.param;
             case SUB_C   -> x - op.param;
             case MUL_C   -> x * op.param;
@@ -397,11 +394,11 @@ public class FusedReductionOps {
             case RDIV_C  -> op.param / x;
             case CLAMP   -> Math.max(op.param, Math.min(op.param2, x));
             case LEAKY_RELU -> x >= 0 ? x : op.param * x;
-            case ELU     -> x >= 0 ? x : op.param * (Math.exp(x) - 1);
-            case SELU    -> { double a=1.6732632423543778, s=1.0507009873554804; yield s * (x >= 0 ? x : a * (Math.exp(x) - 1)); }
-            case SILU    -> x / (1.0 + Math.exp(-x));
-            case MISH    -> x * Math.tanh(Math.log1p(Math.exp(x)));
-            case SOFTPLUS -> Math.log1p(Math.exp(op.param * x)) / op.param;
+            case ELU     -> x >= 0 ? x : op.param * ((float) Math.exp(x) - 1);
+            case SELU    -> { float a=1.6732632423543778f, s=1.0507009873554804f; yield s * (x >= 0 ? x : a * ((float) Math.exp(x) - 1)); }
+            case SILU    -> x / (1.0f + (float) Math.exp(-x));
+            case MISH    -> x * (float) Math.tanh((float) Math.log1p((float) Math.exp(x)));
+            case SOFTPLUS -> (float) Math.log1p((float) Math.exp(op.param * x)) / op.param;
             case HARDTANH -> Math.max(op.param, Math.min(op.param2, x));
             default -> x;
         };
@@ -409,27 +406,27 @@ public class FusedReductionOps {
 
     static double applyElementGradient(FusedOps.FusedOp op, double grad, double input) {
         return switch (op.type) {
-            case EXP     -> grad * Math.exp(input);
+            case EXP     -> grad * (float) Math.exp(input);
             case LOG     -> grad / input;
-            case SQRT    -> grad / (2.0 * Math.sqrt(input));
+            case SQRT    -> grad / (2.0f * (float) Math.sqrt(input));
             case SQUARE  -> grad * 2.0 * input;
-            case SIGMOID -> { double s = 1.0/(1.0+Math.exp(-input)); yield grad * s * (1.0 - s); }
-            case TANH    -> { double t = Math.tanh(input); yield grad * (1.0 - t * t); }
+            case SIGMOID -> { float s = 1.0f/(1.0f+(float) Math.exp(-input)); yield grad * s * (1.0f - s); }
+            case TANH    -> { float t = (float) Math.tanh(input); yield grad * (1.0f - t * t); }
             case RELU    -> input > 0 ? grad : 0;
             case ABS     -> input >= 0 ? grad : -grad;  // subgradient=1 at x=0, consistent with DiffTensorUnary/TensorFusedOps
             case NEG     -> -grad;
-            case SIN     -> grad * Math.cos(input);
-            case COS     -> -grad * Math.sin(input);
-            case TAN     -> { double c = Math.cos(input); yield grad / (c * c); }
+            case SIN     -> grad * (float) Math.cos(input);
+            case COS     -> -grad * (float) Math.sin(input);
+            case TAN     -> { float c = (float) Math.cos(input); yield grad / (c * c); }
             case GELU    -> {
-                double c = Math.sqrt(2.0 / Math.PI);
-                double t = Math.tanh(c * (input + 0.044715 * input * input * input));
-                double dt = 1.0 - t * t;
-                double dx = c * (1.0 + 3.0 * 0.044715 * input * input);
-                yield grad * (0.5 * (1.0 + t) + 0.5 * input * dt * dx);
+                float c = (float) Math.sqrt(2.0f / (float) Math.PI);
+                float t = (float) Math.tanh(c * (input + 0.044715f * input * input * input));
+                float dt = 1.0f - t * t;
+                float dx = (float) (c * (1.0f + 3.0f * 0.044715f * input * input));
+                yield grad * (0.5f * (1.0f + t) + 0.5f * input * dt * dx);
             }
             case RECIPROCAL -> -grad / (input * input);
-            case POW     -> grad * op.param * Math.pow(input, op.param - 1);
+            case POW     -> grad * op.param * (float) Math.pow(input, op.param - 1);
             case ADD_C   -> grad;
             case SUB_C   -> grad;
             case MUL_C   -> grad * op.param;
@@ -438,24 +435,24 @@ public class FusedReductionOps {
             case RDIV_C  -> -grad * op.param / (input * input);
             case CLAMP   -> (input > op.param && input < op.param2) ? grad : 0;
             case LEAKY_RELU -> input >= 0 ? grad : grad * op.param;
-            case ELU     -> input >= 0 ? grad : grad * op.param * Math.exp(input);
+            case ELU     -> input >= 0 ? grad : grad * op.param * (float) Math.exp(input);
             case SELU    -> {
-                double a=1.6732632423543778, s=1.0507009873554804;
-                yield s * (input >= 0 ? grad : grad * a * Math.exp(input));
+                float a=1.6732632423543778f, s=1.0507009873554804f;
+                yield s * (input >= 0 ? grad : grad * a * (float) Math.exp(input));
             }
             case SILU    -> {
-                double s = 1.0/(1.0+Math.exp(-input));
-                yield grad * (s + input * s * (1.0 - s));
+                float s = 1.0f/(1.0f+(float) Math.exp(-input));
+                yield grad * (s + input * s * (1.0f - s));
             }
             case MISH    -> {
-                double sp = Math.log1p(Math.exp(input));
-                double t = Math.tanh(sp);
-                double sig = 1.0/(1.0+Math.exp(-input));
-                yield grad * (t + input * (1.0 - t*t) * sig);
+                float sp = (float) Math.log1p((float) Math.exp(input));
+                float t = (float) Math.tanh(sp);
+                float sig = 1.0f/(1.0f+(float) Math.exp(-input));
+                yield grad * (t + input * (1.0f - t*t) * sig);
             }
             case SOFTPLUS -> {
-                double e = Math.exp(op.param * input);
-                yield grad * e / (1.0 + e);
+                float e = (float) Math.exp(op.param * input);
+                yield grad * e / (1.0f + e);
             }
             case HARDTANH -> (input > op.param && input < op.param2) ? grad : 0;
             default -> grad;

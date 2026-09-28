@@ -7,7 +7,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
-import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.autodiff.IDiffTensor;
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 import com.yishape.lab.util.YishapeLogger;
@@ -24,7 +24,7 @@ import com.yishape.lab.util.YishapeLogger;
  * <p>Override {@link #forwardTensor(IDiffTensor[], int[])} to receive full tensor inputs
  * with shape information. This is the recommended override point for all new code.
  * The default implementation provides a complete tensor-native forward+backward cycle
- * using {@link #forward(IDoubleVector[])} and {@link #backward(IDoubleVector, Object)}.</p>
+ * using {@link #forward(IFloatVector[])} and {@link #backward(IFloatVector, Object)}.</p>
  *
  * <pre>{@code
  * CustomOp op = new CustomOp() {
@@ -36,14 +36,14 @@ import com.yishape.lab.util.YishapeLogger;
  *         int[] xShape = x.shape();
  *         int[] wShape = w.shape();
  *         double[] outData = x.mmul(w.transpose()).toDoubleArray();
- *         return new ForwardResult(IDoubleVector.of(outData),
+ *         return new ForwardResult(IFloatVector.of(outData),
  *             new Object[]{xShape, wShape});
  *     }
  * };
  * }</pre>
  *
  * <h2>Legacy vector API (backward compatible)</h2>
- * <p>{@link #forward(IDoubleVector[])} is retained for subclasses that have not yet
+ * <p>{@link #forward(IFloatVector[])} is retained for subclasses that have not yet
  * migrated. The default implementation flattens tensor inputs and delegates to
  * {@link #forwardTensor(IDiffTensor[], int[])}, so overriding {@code forwardTensor}
  * alone is sufficient for new code.</p>
@@ -151,7 +151,7 @@ public abstract class CustomOp {
      * <p>This is the <b>primary</b> override point. The default implementation
      * provides a complete tensor-native cycle: it extracts flat arrays from the
      * tensor inputs (preserving their shapes in the context), delegates to
-     * {@link #forward(IDoubleVector[])}, and on backward reshapes gradients
+     * {@link #forward(IFloatVector[])}, and on backward reshapes gradients
      * using the saved shapes before calling {@link #backward}.</p>
      *
      * <p>Subclasses that override this method can use {@code inputs[i].shape()}
@@ -164,10 +164,10 @@ public abstract class CustomOp {
     protected ForwardResult forwardTensor(IDiffTensor[] inputs, int[] outShape) {
         // Default: extract flat arrays (saving shapes for backward), delegate to legacy forward
         int[][] inputShapes = new int[inputs.length][];
-        IDoubleVector[] flatInputs = new IDoubleVector[inputs.length];
+        IFloatVector[] flatInputs = new IFloatVector[inputs.length];
         for (int i = 0; i < inputs.length; i++) {
             inputShapes[i] = inputs[i].shape();
-            flatInputs[i] = IDoubleVector.of(inputs[i].toDoubleArray());
+            flatInputs[i] = IFloatVector.of(inputs[i].toFloatArray());
         }
         ForwardResult fr = forward(flatInputs);
         // Augment context with input shapes for tensor-aware backward
@@ -225,7 +225,7 @@ public abstract class CustomOp {
                 inputShapes[i] = rt.value().shape();
             } else {
                 // Non-RereDiffTensor impl: wrap as leaf, preserve requiresGrad
-                double[] data = in.toDoubleArray();
+                float[] data = in.toFloatArray();
                 RereDiffTensor leaf = new RereDiffTensor(data, in.shape());
                 leaf.setRequiresGrad(in.requiresGrad());
                 tNodes[i] = leaf;
@@ -239,7 +239,7 @@ public abstract class CustomOp {
         long id = fwdCounter.incrementAndGet();
         putCache(id, fr.context());
 
-        double[] outputData = fr.output().getData();
+        float[] outputData = fr.output().getData();
         List<RereDiffTensor> insList = Arrays.asList(tNodes);
 
         Consumer<RereDiffTensor> backwardFn = (self) -> {
@@ -253,7 +253,7 @@ public abstract class CustomOp {
             IDiffTensor gradTensor = IDiffTensor.fromTensor(
                 com.yishape.lab.math.autodiff.impl.EvalTensorFactory.wrap(
                     self.gradData(), outShape), false);
-            IDoubleVector[] grads = backward(IDoubleVector.of(self.gradData()), ctx);
+            IFloatVector[] grads = backward(IFloatVector.of(self.gradData()), ctx);
             for (int j = 0; j < tNodes.length && j < grads.length; j++) {
                 if (grads[j] != null) {
                     tNodes[j].accGrad(grads[j].getData());
@@ -287,10 +287,10 @@ public abstract class CustomOp {
      *
      * @return output value plus opaque context accessible in {@link #backward}
      */
-    protected ForwardResult forward(IDoubleVector[] rawInputs) {
+    protected ForwardResult forward(IFloatVector[] rawInputs) {
         // Legacy subclasses override this. forwardTensor default delegates here.
         throw new AbstractMethodError(
-            "Subclass must implement either forward(IDoubleVector[]) or "
+            "Subclass must implement either forward(IFloatVector[]) or "
             + "forwardTensor(IDiffTensor[], int[])");
     }
 
@@ -309,10 +309,10 @@ public abstract class CustomOp {
      * @return per-input gradient arrays in the same order as {@link #apply} inputs;
      *         any element may be null if that input doesn't require gradients
      */
-    protected abstract IDoubleVector[] backward(IDoubleVector gradOutput, Object forwardContext);
+    protected abstract IFloatVector[] backward(IFloatVector gradOutput, Object forwardContext);
 
     /** Result of the forward pass: output value plus opaque context for backward. */
-    public record ForwardResult(IDoubleVector output, Object context) {}
+    public record ForwardResult(IFloatVector output, Object context) {}
 
     // ==================== Context helpers ====================
 

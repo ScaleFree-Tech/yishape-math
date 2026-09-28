@@ -38,7 +38,7 @@ public class AttentionDebugTest {
         RereDiffTensor qt = new RereDiffTensor(qData, 1, 2, 2);
         RereDiffTensor kt = new RereDiffTensor(kData, 1, 2, 2);
         RereDiffTensor vt = new RereDiffTensor(vData, 1, 2, 2);
-        IDiffTensor out = qt.scaledDotProductAttention(kt, vt, null, 0.0);
+        IDiffTensor out = qt.scaledDotProductAttention(kt, vt, null, 0.0f);
         return out.sum().item();
     }
 
@@ -46,21 +46,21 @@ public class AttentionDebugTest {
         RereDiffTensor qt1 = new RereDiffTensor(qData1, 1, 2, 2);
         RereDiffTensor kt1 = new RereDiffTensor(kData, 1, 2, 2);
         RereDiffTensor vt1 = new RereDiffTensor(vData, 1, 2, 2);
-        IDiffTensor out1 = qt1.scaledDotProductAttention(kt1, vt1, null, 0.0);
+        IDiffTensor out1 = qt1.scaledDotProductAttention(kt1, vt1, null, 0.0f);
 
         RereDiffTensor qt2 = new RereDiffTensor(qData2, 1, 2, 2);
         RereDiffTensor kt2 = new RereDiffTensor(kData, 1, 2, 2);
         RereDiffTensor vt2 = new RereDiffTensor(vData, 1, 2, 2);
-        IDiffTensor out2 = qt2.scaledDotProductAttention(kt2, vt2, null, 0.0);
+        IDiffTensor out2 = qt2.scaledDotProductAttention(kt2, vt2, null, 0.0f);
 
-        double[] outVal1 = out1.toDoubleArray();
-        double[] outVal2 = out2.toDoubleArray();
+        float[] outVal1 = out1.toFloatArray();
+        float[] outVal2 = out2.toFloatArray();
         System.out.println("out1 values: " + java.util.Arrays.toString(outVal1));
         System.out.println("out2 values: " + java.util.Arrays.toString(outVal2));
 
         double sum1 = 0, sum2 = 0;
-        for (double v : outVal1) sum1 += v;
-        for (double v : outVal2) sum2 += v;
+        for (float v : outVal1) sum1 += v;
+        for (float v : outVal2) sum2 += v;
         System.out.println("sum1=" + sum1 + " sum2=" + sum2 + " diff=" + (sum2 - sum1));
     }
 

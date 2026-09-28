@@ -8,6 +8,7 @@ import java.util.function.Function;
 import com.yishape.lab.math.autodiff.IDiffVector;
 import com.yishape.lab.math.autodiff.support.OdeintConfig;
 import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.IVector;
 import com.yishape.lab.math.optimize.ode.IRungeKuttaIntegrator;
 import com.yishape.lab.math.optimize.ode.impl.RereDopri5Integrator;
@@ -25,6 +26,25 @@ public class ODEDiffVector extends RereDiffVector {
 
     private static final long serialVersionUID = 1L;
 
+    /** Convert IFloatVector to IDoubleVector (for integrator bridge). */
+    private static IDoubleVector toDouble(IFloatVector fv) {
+        return IDoubleVector.of(fv.getData());
+    }
+
+    /** Convert IDoubleVector to IFloatVector (for tensor graph bridge). */
+    private static IFloatVector toFloat(IDoubleVector dv) {
+        float[] f = new float[dv.size()];
+        for (int i = 0; i < f.length; i++) f[i] = (float) dv.get(i);
+        return IFloatVector.of(f);
+    }
+
+    /** Convert IVector<Float> to IFloatVector (for scale/add result bridging). */
+    private static IFloatVector vecToFloat(IVector<Float> v) {
+        float[] f = new float[v.size()];
+        for (int i = 0; i < f.length; i++) f[i] = (float) v.get(i);
+        return IFloatVector.of(f);
+    }
+
     /** RK4 constructor (backward-compatible). */
     public ODEDiffVector(Function<IDiffVector, IDiffVector> dynamics, IDiffVector z0,
             double t0, double t1, double dt) {
@@ -34,41 +54,43 @@ public class ODEDiffVector extends RereDiffVector {
     /** Configurable constructor supporting RK4 and Dopri5. */
     public ODEDiffVector(Function<IDiffVector, IDiffVector> dynamics, IDiffVector z0,
             double t0, double t1, double dt, OdeintConfig config) {
-        super(IDoubleVector.zeros(1)); // placeholder, will overwrite
+        super(toDouble((RereDiffVector) z0).getData()); // placeholder, will overwrite
         RereDiffVector z0r = (RereDiffVector) z0;
-        IDoubleVector y0 = z0r.getValue().copy();
+        IDoubleVector y0d = toDouble(z0r.getValue());
         IDoubleVector y;
         List<IDoubleVector> trajectory = new ArrayList<>();
 
         if (config.isAdaptive()) {
             // Dopri5 adaptive integration
             RereDopri5Integrator.Dopri5Result result =
-                RereDopri5Integrator.integrateForward(dynamics, y0, t0, t1, config);
+                RereDopri5Integrator.integrateForward(dynamics, y0d, t0, t1, config);
             y = result.y();
             for (RereDopri5Integrator.Checkpoint cp : result.checkpoints()) {
                 trajectory.add(cp.y().copy());
             }
         } else {
             // RK4 fixed-step integration (original path)
-            trajectory.add(y0.copy());
-            y = integrateForward(dynamics, y0, t0, t1, dt, trajectory);
+            trajectory.add(y0d.copy());
+            y = integrateForward(dynamics, y0d, t0, t1, dt, trajectory);
         }
 
         // Overwrite the placeholder tensor data
-        this.tensor.setValue(new com.yishape.lab.math.linalg.tensor.RereDoubleTensor(
-            y.getData(), new int[]{y.size()}));
+        float[] yFloat = new float[y.size()];
+        for (int i = 0; i < yFloat.length; i++) yFloat[i] = (float) y.get(i);
+        this.tensor.setValue(new com.yishape.lab.math.linalg.tensor.RereFloatTensor(
+            yFloat, new int[]{yFloat.length}));
         this.tensor.setIsLeaf(false);
         this.tensor.inputs().add(z0r.tensor);
 
         // Wrap the adjoint backward for the tensor graph
-        Consumer<IDoubleVector> vecBackwardFn;
+        Consumer<IFloatVector> vecBackwardFn;
         if (config.isAdaptive()) {
             vecBackwardFn = buildAdjointBackwardAdaptive(dynamics, z0r, trajectory, t0, t1, config);
         } else {
             vecBackwardFn = buildAdjointBackward(dynamics, z0r, trajectory, t0, t1, dt);
         }
         this.tensor.setBackwardFn((selfTensor) -> {
-            vecBackwardFn.accept(IDoubleVector.of(selfTensor.gradData()));
+            vecBackwardFn.accept(IFloatVector.of(selfTensor.gradData()));
         });
     }
 
@@ -96,22 +118,22 @@ public class ODEDiffVector extends RereDiffVector {
 
     @SuppressWarnings("unchecked")
     private static IDoubleVector evalDynamics(Function<IDiffVector, IDiffVector> dynamics,
-            IVector<Double> z) {
-        IDiffVector zv = new RereDiffVector((IDoubleVector) z);
-        return ((RereDiffVector) dynamics.apply(zv)).getValue();
+            IDoubleVector z) {
+        IDiffVector zv = new RereDiffVector(toFloat(z));
+        return toDouble(((RereDiffVector) dynamics.apply(zv)).getValue());
     }
 
-    private static Consumer<IDoubleVector> buildAdjointBackward(
+    private static Consumer<IFloatVector> buildAdjointBackward(
             Function<IDiffVector, IDiffVector> dynamics, RereDiffVector z0r,
             List<IDoubleVector> trajectory, double t0, double t1, double dt) {
         return (gradOut) -> {
-            IDoubleVector a = gradOut.copy();
+            IDoubleVector a = toDouble(gradOut);
             for (int i = trajectory.size() - 1; i > 0; i--) {
                 double h = (i == trajectory.size() - 1) ? t1 - (t0 + (trajectory.size() - 2) * dt) : dt;
                 IDoubleVector zi = trajectory.get(i);
                 a = adjointRk4Step(dynamics, zi, a, -Math.abs(h));
             }
-            z0r.accGrad(a);
+            z0r.accGrad(toFloat(a));
         };
     }
 
@@ -124,31 +146,33 @@ public class ODEDiffVector extends RereDiffVector {
             IDoubleVector z, IDoubleVector a, double h) {
         IDoubleVector k1 = computeVJP(dynamics, z, a);
         if (k1 == null) return a;
-        k1 = (IDoubleVector) k1.scale(-1.0);
-        IDoubleVector k2 = computeVJP(dynamics, z, (IDoubleVector) a.add(k1.scale(h / 2.0)));
-        if (k2 == null) return (IDoubleVector) a.add(k1.scale(h));
-        k2 = (IDoubleVector) k2.scale(-1.0);
-        IDoubleVector k3 = computeVJP(dynamics, z, (IDoubleVector) a.add(k2.scale(h / 2.0)));
-        if (k3 == null) return (IDoubleVector) a.add(k2.scale(h));
-        k3 = (IDoubleVector) k3.scale(-1.0);
-        IDoubleVector k4 = computeVJP(dynamics, z, (IDoubleVector) a.add(k3.scale(h)));
-        if (k4 == null) return (IDoubleVector) a.add(k3.scale(h));
-        k4 = (IDoubleVector) k4.scale(-1.0);
-        return (IDoubleVector) a.add(
-            ((IDoubleVector) k1.add(k2.scale(2.0)))
-                .add(k3.scale(2.0))
-                .add(k4)
-                .scale(h / 6.0));
+        k1 = toDouble(vecToFloat(toFloat(k1).scale(-1.0f)));
+        IDoubleVector k2 = computeVJP(dynamics, z, toDouble(vecToFloat(toFloat(a).add(vecToFloat(toFloat(k1).scale((float)(h / 2.0)))))));
+        if (k2 == null) return toDouble(vecToFloat(toFloat(a).add(vecToFloat(toFloat(k1).scale((float) h)))));
+        k2 = toDouble(vecToFloat(toFloat(k2).scale(-1.0f)));
+        IDoubleVector k3 = computeVJP(dynamics, z, toDouble(vecToFloat(toFloat(a).add(vecToFloat(toFloat(k2).scale((float)(h / 2.0)))))));
+        if (k3 == null) return toDouble(vecToFloat(toFloat(a).add(vecToFloat(toFloat(k2).scale((float) h)))));
+        k3 = toDouble(vecToFloat(toFloat(k3).scale(-1.0f)));
+        IDoubleVector k4 = computeVJP(dynamics, z, toDouble(vecToFloat(toFloat(a).add(vecToFloat(toFloat(k3).scale((float) h))))));
+        if (k4 == null) return toDouble(vecToFloat(toFloat(a).add(vecToFloat(toFloat(k3).scale((float) h)))));
+        k4 = toDouble(vecToFloat(toFloat(k4).scale(-1.0f)));
+        return toDouble(vecToFloat(toFloat(a).add(
+            vecToFloat(toFloat(k1).add(vecToFloat(toFloat(k2).scale(2.0f))))
+                .add(vecToFloat(toFloat(k3).scale(2.0f)))
+                .add(toFloat(k4))
+                .scale((float)(h / 6.0)))));
     }
 
     /** Vector-Jacobian product J(z)ᵀ·a = ∂(dynamics(z))ᵀ·a via one local backward pass.
      *  Returns null if the gradient does not flow back to the input. */
     private static IDoubleVector computeVJP(Function<IDiffVector, IDiffVector> dynamics,
             IDoubleVector z, IDoubleVector a) {
-        RereDiffVector zv = new RereDiffVector(z.copy());
+        RereDiffVector zv = new RereDiffVector(toFloat(z.copy()));
         RereDiffVector fz = (RereDiffVector) dynamics.apply(zv);
-        fz.backward(a.copy());
-        return zv.getGradient();
+        fz.backward(toFloat(a.copy()));
+        IFloatVector grad = zv.getGradient();
+        if (grad == null) return null;
+        return toDouble(grad);
     }
 
     // ==================== Adaptive (Dopri5) adjoint backward ====================
@@ -161,12 +185,12 @@ public class ODEDiffVector extends RereDiffVector {
      * states, then reverse the adjoint through those states. This recompute-from-
      * checkpoint strategy trades O(steps/k) compute for O(k) memory.</p>
      */
-    private static Consumer<IDoubleVector> buildAdjointBackwardAdaptive(
+    private static Consumer<IFloatVector> buildAdjointBackwardAdaptive(
             Function<IDiffVector, IDiffVector> dynamics, RereDiffVector z0r,
             List<IDoubleVector> trajectory, double t0, double t1,
             OdeintConfig config) {
         return (gradOut) -> {
-            IDoubleVector a = gradOut.copy();
+            IDoubleVector a = toDouble(gradOut);
             int n = trajectory.size();
             double dt = (t1 - t0) / Math.max(n - 1, 1);
             int subSteps = config.checkpointInterval() > 0 ? config.checkpointInterval() : 4;
@@ -191,7 +215,7 @@ public class ODEDiffVector extends RereDiffVector {
                 }
             }
 
-            z0r.accGrad(a);
+            z0r.accGrad(toFloat(a));
         };
     }
 }

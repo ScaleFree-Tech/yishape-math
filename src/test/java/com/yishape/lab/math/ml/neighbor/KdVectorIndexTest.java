@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.yishape.lab.math.vecidx.IDisMetric;
-import com.yishape.lab.math.vecidx.IFloatVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
 
 /**
  * KD-Tree 向量索引的单元测试。
@@ -242,7 +242,7 @@ class KdVectorIndexTest {
         VecSearchOption opts = VecSearchOption.EXACT;
 
         KdTreeFloatVecIdx kd = new KdTreeFloatVecIdx(data, ids, EuclideanMetric.FLOAT, opts);
-        IFloatVecIdx brute = new BruteForceFloatVecIdx(data, ids, EuclideanMetric.FLOAT);
+        IMutableFloatVecIdx brute = new BruteForceFloatVecIdx(data, ids, EuclideanMetric.FLOAT);
 
         // 用 10 个随机 query 测试与暴力扫描一致性
         for (int q = 0; q < 10; q++) {
@@ -279,7 +279,7 @@ class KdVectorIndexTest {
         VecSearchOption opts = VecSearchOption.EXACT;
 
         KdTreeFloatVecIdx kd = new KdTreeFloatVecIdx(data, ids, EuclideanMetric.FLOAT, opts);
-        IFloatVecIdx brute = new BruteForceFloatVecIdx(data, ids, EuclideanMetric.FLOAT);
+        IMutableFloatVecIdx brute = new BruteForceFloatVecIdx(data, ids, EuclideanMetric.FLOAT);
 
         float[] query = {0.0f, 0.0f};
         double radius = 1.1; // should include 0, 1, 2, 4 but not 3

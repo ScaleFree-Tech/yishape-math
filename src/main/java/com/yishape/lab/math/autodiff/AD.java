@@ -14,6 +14,8 @@ import java.util.function.Function;
 
 import com.yishape.lab.math.linalg.IDoubleMatrix;
 import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatMatrix;
+import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.optimize.IGradientFunction;
 import com.yishape.lab.math.optimize.IOnlineOptimizer;
 import com.yishape.lab.math.optimize.IOptimizer;
@@ -22,7 +24,6 @@ import com.yishape.lab.math.optimize.OptResult;
 import com.yishape.lab.math.linalg.IVector;
 import com.yishape.lab.math.autodiff.impl.CheckpointVariable;
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
-import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.sparse.ISparseMatrix;
 import com.yishape.lab.math.linalg.complex.IComplexMatrix.IComplexVector;
 import com.yishape.lab.math.autodiff.impl.FloatDiffTensor;
@@ -114,6 +115,10 @@ public class AD {
      * standalone numerical experiments. <b>Invalid:</b> converting intermediate
      * results back to differentiable form (use tensor-level ops instead).</p>
      */
+    public static IDiffVector vector(float... data) {
+        return new RereDiffVector(data);
+    }
+
     public static IDiffVector vector(double... data) {
         if (DEBUG_MODE.get()) {
             // Emit stack trace to help identify leaf-node creation inside Module.forward().
@@ -143,7 +148,7 @@ public class AD {
      * Avoids recreating the computation graph node.
      * Only valid on leaf nodes created by {@link #vector(double[])}.
      */
-    public static IDiffVector reuseNode(IDiffVector leaf, double[] newData) {
+    public static IDiffVector reuseNode(IDiffVector leaf, float[] newData) {
         if (!(leaf instanceof RereDiffVector rdv)) {
             throw new IllegalArgumentException(
                 "reuseNode requires RereDiffVector, got: " + leaf.getClass().getSimpleName());
@@ -162,7 +167,7 @@ public class AD {
      * @param newData the current forward data (length must match the leaf's total size,
      *                unless the leaf's shape changed — then the leaf is rebuilt)
      */
-    public static IDiffTensor refreshLeafTensor(IDiffTensor leaf, double[] newData) {
+    public static IDiffTensor refreshLeafTensor(IDiffTensor leaf, float[] newData) {
         if (!(leaf instanceof com.yishape.lab.math.autodiff.impl.RereDiffTensor rt)) {
             throw new IllegalArgumentException(
                 "refreshLeafTensor requires RereDiffTensor, got: " + leaf.getClass().getSimpleName());
@@ -171,75 +176,99 @@ public class AD {
         return leaf;
     }
 
-    public static IDiffVector vector(IDoubleVector data) {
-        IDoubleVector copy = data.copy();
+    public static IDiffVector vector(IFloatVector data) {
+        IFloatVector copy = data.copy();
         return new RereDiffVector(copy.getData());
     }
 
-    public static IDiffVector vector(double scalar) {
-        return new RereDiffVector(new double[]{scalar});
+    public static IDiffVector vector(float scalar) {
+        return new RereDiffVector(new float[]{scalar});
     }
 
     public static IDiffVector zeros(int size) {
-        return new RereDiffVector(new double[size]);
+        return new RereDiffVector(new float[size]);
     }
 
     public static IDiffVector ones(int size) {
-        double[] ones = new double[size];
-        java.util.Arrays.fill(ones, 1.0);
+        float[] ones = new float[size];
+        java.util.Arrays.fill(ones, 1.0f);
         return new RereDiffVector(ones);
     }
 
-    // ---- tensor factories ----
+    // ---- tensor factories (float-native, tensor-first) ----
 
-    public static IDiffTensor tensor(double[] data, int... shape) {
-        return IDiffTensor.fromDiffVector(vector(data), shape);
-    }
-
-    /**
-     * Create a tensor-native differentiable leaf (no vector graph bridge).
-     * This is the preferred factory for creating parameter tensors in the
-     * unified tensor-first AD system. Unlike {@link #tensor(double[], int...)}
-     * which wraps a vector leaf, this creates a pure tensor graph node.
-     */
-    public static IDiffTensor leafTensor(double[] data, int... shape) {
+    /** Create a differentiable tensor leaf from float[] data (preferred for f32 training). */
+    public static IDiffTensor tensor(float[] data, int... shape) {
         return new RereDiffTensor(data.clone(), shape);
     }
 
-    /**
-     * Create a tensor-native constant (non-differentiable) with the given data and shape.
-     * Useful for labels, masks, and other inputs that should not participate in backward.
-     */
-    public static IDiffTensor constantTensor(double[] data, int... shape) {
+    /** @deprecated Use {@link #tensor(float[], int...)} for f32 training. */
+    @Deprecated
+    public static IDiffTensor tensor(double[] data, int... shape) {
+        float[] fData = new float[data.length];
+        for (int i = 0; i < data.length; i++) fData[i] = (float) data[i];
+        return new RereDiffTensor(fData, shape);
+    }
+
+    /** Create a tensor-native differentiable leaf from float[] data (preferred for f32 training). */
+    public static IDiffTensor leafTensor(float[] data, int... shape) {
+        return new RereDiffTensor(data.clone(), shape);
+    }
+
+    /** @deprecated Use {@link #leafTensor(float[], int...)} for f32 training. */
+    @Deprecated
+    public static IDiffTensor leafTensor(double[] data, int... shape) {
+        float[] fData = new float[data.length];
+        for (int i = 0; i < data.length; i++) fData[i] = (float) data[i];
+        return new RereDiffTensor(fData, shape);
+    }
+
+    /** Create a tensor-native constant (non-differentiable) from float[] data. */
+    public static IDiffTensor constantTensor(float[] data, int... shape) {
         RereDiffTensor t = new RereDiffTensor(data.clone(), shape);
         t.setRequiresGrad(false);
         return t;
     }
 
+    /** @deprecated Use {@link #constantTensor(float[], int...)} for f32 training. */
+    @Deprecated
+    public static IDiffTensor constantTensor(double[] data, int... shape) {
+        float[] fData = new float[data.length];
+        for (int i = 0; i < data.length; i++) fData[i] = (float) data[i];
+        RereDiffTensor t = new RereDiffTensor(fData, shape);
+        t.setRequiresGrad(false);
+        return t;
+    }
+
+    /** Create a zero-filled differentiable tensor (tensor-first, no vector bridge). */
     public static IDiffTensor zerosTensor(int... shape) {
         long total = 1;
         for (int s : shape) total *= s;
-        return IDiffTensor.fromDiffVector(zeros(Math.toIntExact(total)), shape);
+        return new RereDiffTensor(new float[Math.toIntExact(total)], shape);
     }
 
+    /** Create an all-ones differentiable tensor (tensor-first, no vector bridge). */
     public static IDiffTensor onesTensor(int... shape) {
         long total = 1;
         for (int s : shape) total *= s;
-        return IDiffTensor.fromDiffVector(ones(Math.toIntExact(total)), shape);
+        float[] data = new float[Math.toIntExact(total)];
+        java.util.Arrays.fill(data, 1.0f);
+        return new RereDiffTensor(data, shape);
     }
 
-    public static IDiffTensor fullTensor(double value, int... shape) {
+    /** Create a constant-fill differentiable tensor (tensor-first, no vector bridge). */
+    public static IDiffTensor fullTensor(float value, int... shape) {
         long total = 1;
         for (int s : shape) total *= s;
-        double[] data = new double[Math.toIntExact(total)];
+        float[] data = new float[Math.toIntExact(total)];
         java.util.Arrays.fill(data, value);
-        return IDiffTensor.fromDiffVector(vector(data), shape);
+        return new RereDiffTensor(data, shape);
     }
 
     public static IDiffVector arange(double start, double end, double step) {
         int n = (int) Math.ceil((end - start) / step);
-        double[] data = new double[Math.max(n, 0)];
-        for (int i = 0; i < data.length; i++) data[i] = start + i * step;
+        float[] data = new float[Math.max(n, 0)];
+        for (int i = 0; i < data.length; i++) data[i] = (float)(start + i * step);
         return vector(data);
     }
 
@@ -252,27 +281,34 @@ public class AD {
     }
 
     public static IDiffTensor eye(int n) {
-        double[] data = new double[(int)((long) n * n)];  // cast to long to avoid int overflow for n > 46340
-        for (int i = 0; i < n; i++) data[i * n + i] = 1.0;
-        return tensor(data, n, n);
+        float[] data = new float[(int)((long) n * n)];  // cast to long to avoid int overflow for n > 46340
+        for (int i = 0; i < n; i++) data[i * n + i] = 1.0f;
+        return new RereDiffTensor(data, n, n);
     }
 
     // ---- matrix factories ----
 
     public static IDiffMatrix matrix(double[][] data) {
-        return new RereDiffMatrix(IDoubleMatrix.of(data));
+        float[][] fdata = new float[data.length][];
+        for (int i = 0; i < data.length; i++) {
+            fdata[i] = new float[data[i].length];
+            for (int j = 0; j < data[i].length; j++) {
+                fdata[i][j] = (float) data[i][j];
+            }
+        }
+        return new RereDiffMatrix(IFloatMatrix.of(fdata));
     }
 
-    public static IDiffMatrix matrix(IDoubleMatrix data) {
+    public static IDiffMatrix matrix(IFloatMatrix data) {
         return new RereDiffMatrix(data.copy());
     }
 
     public static IDiffMatrix matrixZeros(int rows, int cols) {
-        return new RereDiffMatrix(IDoubleMatrix.zeros(rows, cols));
+        return new RereDiffMatrix(IFloatMatrix.zeros(rows, cols));
     }
 
     public static IDiffMatrix matrixOnes(int rows, int cols) {
-        return new RereDiffMatrix(IDoubleMatrix.ones(rows, cols));
+        return new RereDiffMatrix(IFloatMatrix.ones(rows, cols));
     }
 
     // ---- sparse factories ----
@@ -325,8 +361,8 @@ public class AD {
 
     // ---- constant factories (for tape-of-tape) ----
 
-    public static IDiffVector constant(IDoubleVector value) {
-        IDoubleVector copy = value.copy();
+    public static IDiffVector constant(IFloatVector value) {
+        IFloatVector copy = value.copy();
         // NOTE: returns a leaf variable with requiresGrad=true intentionally.
         // This is correct for tape-of-tape higher-order AD where constants carry
         // forward values through symbolic backward functions without introducing
@@ -339,7 +375,7 @@ public class AD {
     }
 
     public static IDiffVector constant(double scalar) {
-        RereDiffVector v = new RereDiffVector(new double[]{scalar});
+        RereDiffVector v = new RereDiffVector(new float[]{(float) scalar});
         v.tensor.setOpTag("constant");
         return v;
     }
@@ -369,8 +405,8 @@ public class AD {
 
         // Create differentiable seed gradient (ones)
         int seedN = (int) out.value().totalSize();
-        double[] onesData = new double[seedN];
-        java.util.Arrays.fill(onesData, 1.0);
+        float[] onesData = new float[seedN];
+        java.util.Arrays.fill(onesData, 1.0f);
         RereDiffTensor seedGrad = new RereDiffTensor(onesData, out.shape());
         seedGrad.setRequiresGrad(true);
 
@@ -403,7 +439,7 @@ public class AD {
             RereDiffTensor in = (RereDiffTensor) inputs[k];
             IDiffTensor g = nodeGrads.get(in);
             result[k] = g != null ? g : new RereDiffTensor(
-                new double[(int) in.value().totalSize()], in.shape()).fill_(0);
+                new float[(int) in.value().totalSize()], in.shape()).fill_(0);
         }
         return result;
     }
@@ -460,7 +496,7 @@ public class AD {
             // The fused chain computes eagerly on the data; buildFusedNode()
             // detects !requiresGrad and returns a ConstantDiffTensor directly.
             rt = new com.yishape.lab.math.autodiff.impl.RereDiffTensor(
-                t.toDoubleArray(), t.shape());
+                t.toFloatArray(), t.shape());
             rt.setRequiresGrad(false);
         } else {
             throw new IllegalArgumentException(
@@ -509,7 +545,7 @@ public class AD {
      */
     @Deprecated
     public static void registerGradient(String name,
-            java.util.function.Function<IDoubleVector, IDoubleVector[]> backwardFn) {
+            java.util.function.Function<IFloatVector, IFloatVector[]> backwardFn) {
         CustomGradientRegistry.register(name, backwardFn);
     }
 
@@ -528,7 +564,7 @@ public class AD {
     @Deprecated
     public static IDiffVector custom(String name,
             java.util.function.Function<IDiffVector[], IDiffVector> forwardFn, IDiffVector... inputs) {
-        java.util.function.Function<IDoubleVector, IDoubleVector[]> gradFn = CustomGradientRegistry.get(name);
+        java.util.function.Function<IFloatVector, IFloatVector[]> gradFn = CustomGradientRegistry.get(name);
         if (gradFn == null) {
             throw new IllegalArgumentException(
                 "No gradient registered for '" + name + "'. Call AD.registerGradient() first.");
@@ -540,13 +576,13 @@ public class AD {
         }
         IDiffVector result = forwardFn.apply(inputs);
         RereDiffVector rvResult = RereDiffVector.resolveToRere(result);
-        double[] outputData = rvResult.getValue().getData();
+        float[] outputData = rvResult.getValue().getData();
         int n = outputData.length;
         // Build tensor-native graph node with gradient from CustomGradientRegistry
         List<RereDiffTensor> tensorInputs = new ArrayList<>();
         for (RereDiffVector rv : rvInputs) tensorInputs.add(rv.tensor);
         Consumer<RereDiffTensor> tensorBackwardFn = (self) -> {
-            IDoubleVector[] grads = gradFn.apply(IDoubleVector.of(self.gradData()));
+            IFloatVector[] grads = gradFn.apply(IFloatVector.of(self.gradData()));
             for (int j = 0; j < tensorInputs.size() && j < grads.length; j++) {
                 if (grads[j] != null) {
                     tensorInputs.get(j).accGrad(grads[j].getData());
@@ -555,7 +591,8 @@ public class AD {
         };
         RereDiffTensor resultTensor = new RereDiffTensor(outputData, new int[]{n},
             tensorInputs, tensorBackwardFn, name);
-        return new RereDiffVector(resultTensor);
+        RereDiffVector rv = new RereDiffVector(resultTensor);
+        return rv;
     }
 
     /**
@@ -569,24 +606,24 @@ public class AD {
      */
     public static IDiffVector op(CustomOp op, IDiffVector... inputs) {
         RereDiffVector[] rvInputs = new RereDiffVector[inputs.length];
-        IDoubleVector[] raw = new IDoubleVector[inputs.length];
+        IFloatVector[] raw = new IFloatVector[inputs.length];
         RereDiffTensor[] tensorInputs = new RereDiffTensor[inputs.length];
         for (int i = 0; i < inputs.length; i++) {
             rvInputs[i] = RereDiffVector.resolveToRere(inputs[i]);
             tensorInputs[i] = rvInputs[i].tensor;
-            raw[i] = rvInputs[i].getValue();
+            raw[i] = IFloatVector.of(rvInputs[i].getValue().getData());
         }
         // Forward pass — gets output data and context for backward
         CustomOp.ForwardResult fr = op.forward(raw);
         long id = op.fwdCounter.incrementAndGet();
         op.putCache(id, fr.context());
         // Build tensor-native graph node with CustomOp backward embedded
-        double[] outputData = fr.output().getData();
+        float[] outputData = fr.output().getData();
         int n = outputData.length;
         List<RereDiffTensor> insList = java.util.Arrays.asList(tensorInputs);
         java.util.function.Consumer<RereDiffTensor> tensorBackwardFn = (self) -> {
             Object ctx = op.getCache(id);
-            IDoubleVector[] grads = op.backward(IDoubleVector.of(self.gradData()), ctx);
+            IFloatVector[] grads = op.backward(IFloatVector.of(self.gradData()), ctx);
             for (int j = 0; j < tensorInputs.length && j < grads.length; j++) {
                 if (grads[j] != null) {
                     tensorInputs[j].accGrad(grads[j].getData());
@@ -599,7 +636,8 @@ public class AD {
             if (!Double.isNaN(op.graphScalarParam)) resultTensor.setScalarParam( op.graphScalarParam);
             if (!Double.isNaN(op.graphScalarParam2)) resultTensor.setScalarParam2( op.graphScalarParam2);
         }
-        return new RereDiffVector(resultTensor);
+        RereDiffVector rv2 = new RereDiffVector(resultTensor);
+        return rv2;
     }
 
     // ---- gradient checkpointing ----
@@ -647,7 +685,8 @@ public class AD {
                 "checkpointTensor function must return RereDiffTensor, got: "
                 + (result == null ? "null" : result.getClass().getSimpleName()));
         }
-        return new com.yishape.lab.math.autodiff.impl.CheckpointTensor(out, fn, rx);
+        return new com.yishape.lab.math.autodiff.impl.CheckpointTensor(
+            new com.yishape.lab.math.linalg.tensor.RereFloatTensor(out.toFloatArray(), out.shape()), fn, rx);
     }
 
     // ---- neural ODE ----
@@ -997,12 +1036,14 @@ public class AD {
 
     public static GradientCheckResult checkGradientDetailed(Function<IDiffVector, IDiffVector> lossFn,
             IDiffVector x, double tolerance) {
-        double epsilon = 1e-6;
+        // f32 precision: use larger epsilon for reliable finite-difference gradient
+        // Optimal eps for f32 central differences ~ sqrt(1.19e-7) ≈ 3.4e-4
+        double epsilon = 1e-3;
         if (!(x instanceof RereDiffVector rx)) {
             throw new IllegalArgumentException(
                 "checkGradient requires RereDiffVector input, got: " + x.getClass().getSimpleName());
         }
-        IDoubleVector xVal = rx.getValue();
+        IFloatVector xVal = rx.getValue();
         int n = xVal.size();
 
         IDiffVector y = lossFn.apply(x);
@@ -1011,12 +1052,15 @@ public class AD {
                 "checkGradient loss function must return RereDiffVector, got: " + y.getClass().getSimpleName());
         }
         ry.backward();
-        IDoubleVector analytical = rx.getGradient();
+        IFloatVector analytical = rx.getGradient();
         if (analytical == null) {
             return new GradientCheckResult(false, Double.NaN, Double.NaN, Double.NaN,
                     new int[0], new double[0], new double[0]);
         }
-        double[] aGrad = analytical.getData();
+        float[] aGradF = analytical.getData();
+
+        double[] aGrad = new double[n];
+        for (int i = 0; i < n; i++) aGrad[i] = aGradF[i];
 
         double[] nGrad = new double[n];
         double maxAbsError = 0;
@@ -1027,13 +1071,13 @@ public class AD {
 
         for (int i = 0; i < n; i++) {
             double orig = xVal.get(i);
-            double[] xpData = xVal.getData().clone();
-            xpData[i] = orig + epsilon;
+            float[] xpData = xVal.getData().clone();
+            xpData[i] = (float) (orig + epsilon);
             IDiffVector xp = new RereDiffVector(xpData);
             double fp = lossFn.apply(xp).getValue().get(0);
 
-            double[] xmData = xVal.getData().clone();
-            xmData[i] = orig - epsilon;
+            float[] xmData = xVal.getData().clone();
+            xmData[i] = (float) (orig - epsilon);
             IDiffVector xm = new RereDiffVector(xmData);
             double fm = lossFn.apply(xm).getValue().get(0);
 
@@ -1069,11 +1113,11 @@ public class AD {
             throw new IllegalArgumentException(
                 "tangent requires RereDiffVector tangent, got: " + tangent.getClass().getSimpleName());
         }
-        return TangentDiffVector.seed(rp, rt.getValue());
+        return TangentDiffVector.seed(rp, IFloatVector.of(rt.getValue().getData()));
     }
 
     /** Jacobian of {@code fn} at {@code x} via forward-mode AD (column = J·e_j). / 正向模式求 Jacobian。 */
-    public static IDoubleMatrix jacobian(Function<IDiffVector, IDiffVector> fn, IDiffVector x) {
+    public static IFloatMatrix jacobian(Function<IDiffVector, IDiffVector> fn, IDiffVector x) {
         if (!(x instanceof RereDiffVector rx)) {
             throw new IllegalArgumentException(
                 "jacobian requires RereDiffVector input, got: " + x.getClass().getSimpleName());
@@ -1085,18 +1129,18 @@ public class AD {
                 "jacobian function must return RereDiffVector, got: " + y0.getClass().getSimpleName());
         }
         int m = ry0.getValue().size();
-        double[][] jac = new double[m][n];
+        float[][] jac = new float[m][n];
         for (int j = 0; j < n; j++) {
-            IDoubleVector e = IDoubleVector.zeros(n);
-            e.getData()[j] = 1.0;
-            TangentDiffVector tv = TangentDiffVector.seed(rx, e);
+            IFloatVector e = IFloatVector.zeros(n);
+            e.getData()[j] = 1.0f;
+            TangentDiffVector tv = TangentDiffVector.seed(rx, IFloatVector.of(e.getData()));
             IDiffVector result = fn.apply(tv);
-            IDoubleVector jvp = ((TangentDiffVector) result).getTangent();
+            IFloatVector jvp = IFloatVector.of(((TangentDiffVector) result).getTangent().getData());
             for (int i = 0; i < m; i++) {
-                jac[i][j] = jvp.get(i);
+                jac[i][j] = (float) jvp.get(i);
             }
         }
-        return IDoubleMatrix.of(jac);
+        return IFloatMatrix.of(jac);
     }
 
     // ---- optimizer integration ----
@@ -1108,12 +1152,12 @@ public class AD {
     public static OptResult optimize(IVector initX, Function<IDiffVector, IDiffVector> lossBuilder,
             IOptimizer optimizer) {
         IObjectiveFunction objFun = x -> {
-            IDiffVector var = new RereDiffVector((IDoubleVector) x);
+            IDiffVector var = new RereDiffVector((IFloatVector) x);
             return lossBuilder.apply(var).getValue().get(0);
         };
 
         IGradientFunction grdFun = x -> {
-            IDiffVector var = new RereDiffVector((IDoubleVector) x);
+            IDiffVector var = new RereDiffVector((IFloatVector) x);
             IDiffVector loss = lossBuilder.apply(var);
             backwardWithNativeFallback(loss);
             return var.getGradient();
@@ -1131,7 +1175,7 @@ public class AD {
 
             @Override public void initialize(IVector initialParams) { base.initialize(initialParams); }
             @Override public IVector step(IVector gradient) { return base.step(gradient); }
-            @Override public IVector step(IVector gradient, double loss) { return base.step(gradient, loss); }
+            @Override public IVector step(IVector gradient, float loss) { return base.step(gradient, loss); }
 
             @Override
             public <S> IVector step(S sample, BiFunction<IVector, S, Double> lossFunction) {
@@ -1139,7 +1183,7 @@ public class AD {
                 T t = (T) sample;
                 lastSample = t;
                 IVector params = base.getCurrentParams();
-                IDiffVector var = new RereDiffVector((IDoubleVector) params);
+                IDiffVector var = new RereDiffVector((IFloatVector) params);
                 IDiffVector loss = lossBuilder.apply(var, t);
                 // GPU → HPC → CPU fallback chain
                 if (!tryGpuExecute(loss)) {
@@ -1152,8 +1196,8 @@ public class AD {
 
             @Override public IVector getCurrentParams() { return base.getCurrentParams(); }
             @Override public void setCurrentParams(IVector params) { base.setCurrentParams(params); }
-            @Override public double getCurrentLearningRate() { return base.getCurrentLearningRate(); }
-            @Override public void setLearningRate(double learningRate) { base.setLearningRate(learningRate); }
+            @Override public float getCurrentLearningRate() { return base.getCurrentLearningRate(); }
+            @Override public void setLearningRate(float learningRate) { base.setLearningRate(learningRate); }
             @Override public int getCurrentStep() { return base.getCurrentStep(); }
             @Override public void reset() { base.reset(); }
             @Override public boolean isInitialized() { return base.isInitialized(); }
@@ -1167,7 +1211,7 @@ public class AD {
         for (int epoch = 0; epoch < epochs; epoch++) {
             for (T sample : data) {
                 IVector params = optimizer.getCurrentParams();
-                IDiffVector var = new RereDiffVector((IDoubleVector) params);
+                IDiffVector var = new RereDiffVector((IFloatVector) params);
                 IDiffVector loss = lossBuilder.apply(var, sample);
                 // GPU → HPC → CPU fallback chain
                 if (!tryGpuExecute(loss)) {
@@ -1175,7 +1219,7 @@ public class AD {
                         loss.backward();
                     }
                 }
-                optimizer.step(var.getGradient(), loss.getValue().get(0));
+                optimizer.step(var.getGradient(), (float)loss.getValue().get(0));
             }
         }
         return optimizer.getCurrentParams();

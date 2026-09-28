@@ -40,6 +40,7 @@ public class RereFloatTensor implements IFloatTensor {
     protected TensorShape shape;
     protected int[] strides;
     protected int offset;
+    private boolean ownsData = true;
     private static final FloatVectorComputer COMPUTER = new FloatVectorComputer();
 
     // ==================== 构造方法 ====================
@@ -55,6 +56,11 @@ public class RereFloatTensor implements IFloatTensor {
 
     /** 视图构造：共享数据 */
     RereFloatTensor(float[] data, int offset, int[] shape, int[] strides) {
+        this(data, offset, shape, strides, false);
+    }
+
+    /** 视图构造：共享数据 + ownsData 标志 */
+    RereFloatTensor(float[] data, int offset, int[] shape, int[] strides, boolean ownsData) {
         if (shape.length != strides.length) {
             throw new IllegalArgumentException("shape and strides must have same length");
         }
@@ -65,6 +71,7 @@ public class RereFloatTensor implements IFloatTensor {
         this.shape = new TensorShape(shape);
         this.strides = strides.clone();
         this.offset = offset;
+        this.ownsData = ownsData;
     }
 
     /** View constructor with TensorShape */
@@ -113,8 +120,7 @@ public class RereFloatTensor implements IFloatTensor {
     @Override
     public float get(int... indices) {
         if (indices.length != rank()) {
-            // 尝试用可变参数的 get(int, int...) 风格处理
-            // 但这里我们期望精确匹配
+            throw new IllegalArgumentException("get: indices length " + indices.length + " != rank " + rank());
         }
         long idx = offset;
         for (int i = 0; i < indices.length; i++) {
@@ -167,6 +173,17 @@ public class RereFloatTensor implements IFloatTensor {
     }
 
     /**
+     * Returns the raw backing float[] array. No copy.
+     * Caller must not modify without understanding view semantics.
+     */
+    public float[] getFloatStorageData() { return data; }
+
+    /**
+     * Returns true if this tensor owns its backing data array.
+     */
+    public boolean ownsData() { return ownsData; }
+
+    /**
      * Return data as a contiguous row-major flat array.
      * If already contiguous with offset==0, returns a clone of the internal data.
      * Otherwise materializes via toFloatArray().
@@ -180,7 +197,7 @@ public class RereFloatTensor implements IFloatTensor {
 
     // ==================== 线性索引（stride 遍历） ====================
 
-    protected long linearToOffset(long flatIndex) {
+    public long linearToOffset(long flatIndex) {
         long off = offset;
         long remaining = flatIndex;
         for (int i = rank() - 1; i >= 0; i--) {
@@ -191,11 +208,11 @@ public class RereFloatTensor implements IFloatTensor {
         return off;
     }
 
-    protected float linearGet(long flatIndex) {
+    public float linearGet(long flatIndex) {
         return data[(int) linearToOffset(flatIndex)];
     }
 
-    protected void linearSet(long flatIndex, float value) {
+    public void linearSet(long flatIndex, float value) {
         data[(int) linearToOffset(flatIndex)] = value;
     }
 
@@ -314,7 +331,7 @@ public class RereFloatTensor implements IFloatTensor {
         if (end < start || end > dimSize)
             throw new IndexOutOfBoundsException("end out of bounds: " + end + " for dim size " + dimSize);
         newShape[dim] = (int) (end - start);
-        int newOffset = offset + (int) start * strides[dim];
+        int newOffset = offset + (int) (start * strides[dim]);
         return new RereFloatTensor(data, newOffset, newShape, strides);
     }
 
@@ -382,7 +399,29 @@ public class RereFloatTensor implements IFloatTensor {
     public IFloatTensor expand(int... shape) {
         int[] current = shape();
         if (shape.length != current.length) {
-            throw new IllegalArgumentException("expand: target rank " + shape.length + " != current rank " + current.length);
+            // Rank expansion: left-pad current shape with 1s
+            if (shape.length < current.length) {
+                throw new IllegalArgumentException("expand: target rank " + shape.length + " < current rank " + current.length);
+            }
+            int pad = shape.length - current.length;
+            int[] newStrides = new int[shape.length];
+            int[] newShape = new int[shape.length];
+            // Left-pad with 1s (stride 0 for broadcast)
+            for (int i = 0; i < pad; i++) {
+                newShape[i] = shape[i];
+                newStrides[i] = 0;
+            }
+            // Copy current dims
+            for (int i = 0; i < current.length; i++) {
+                int ax = pad + i;
+                newShape[ax] = shape[ax];
+                if (current[i] == 1) {
+                    newStrides[ax] = 0;
+                } else {
+                    newStrides[ax] = strides[i];
+                }
+            }
+            return new RereFloatTensor(data, offset, newShape, newStrides);
         }
         int[] newStrides = strides.clone();
         int[] newShape = shape.clone();
@@ -404,11 +443,13 @@ public class RereFloatTensor implements IFloatTensor {
             return this;
         }
         int n = (int) totalSize();
-        float[] newData = new float[n];
+        float[] pooled = FloatContiguousPool.acquire(n);
         for (int i = 0; i < n; i++) {
-            newData[i] = linearGet(i);
+            pooled[i] = linearGet(i);
         }
-        return new RereFloatTensor(newData, shape());
+        // Pool may return a power-of-2 sized buffer; trim to exact size for constructor validation
+        float[] result = (pooled.length == n) ? pooled : java.util.Arrays.copyOf(pooled, n);
+        return new RereFloatTensor(result, shape());
     }
 
     @Override
@@ -477,6 +518,18 @@ public class RereFloatTensor implements IFloatTensor {
 
     // ==================== 逐元素运算（一元） ====================
 
+    /**
+     * SIMD-accelerated universal operation (matches RereDoubleTensor.universalOp).
+     * Returns a new float[] with the result.
+     */
+    public float[] universalOp(UniversalOperation op, float scalar) {
+        if (isContiguous() && offset == 0 && data.length == totalSize()) {
+            return COMPUTER.universalOperate(data, op, scalar);
+        }
+        float[] flat = toFloatArray();
+        return COMPUTER.universalOperate(flat, op, scalar);
+    }
+
     private IFloatTensor applyUnary(FloatUnaryOp op) {
         int n = (int) totalSize();
         if (isContiguous() && offset == 0 && n == data.length) {
@@ -537,7 +590,12 @@ public class RereFloatTensor implements IFloatTensor {
         }
         return applyUnary(v -> (float) Math.tan(v));
     }
-    @Override public IFloatTensor square() { return applyUnary(v -> v * v); }
+    @Override public IFloatTensor square() {
+        if (isContiguous() && offset == 0 && data.length == totalSize()) {
+            return new RereFloatTensor(COMPUTER.universalOperate(data, UniversalOperation.POW, 2.0f), shape());
+        }
+        return applyUnary(v -> v * v);
+    }
     @Override public IFloatTensor sigmoid() {
         if (isContiguous() && offset == 0 && data.length == totalSize()) {
             return new RereFloatTensor(COMPUTER.universalOperate(data, UniversalOperation.SIGMOID, 0), shape());
@@ -1194,9 +1252,15 @@ public class RereFloatTensor implements IFloatTensor {
             float[] aFull = data;
             float[] bFull = ((RereFloatTensor) other).data;
             for (long b = 0; b < batchTotal; b++) {
-                int aOff = (int) (b * m * k);
-                int bOff = (int) (b * k * n);
-                int cOff = (int) (b * m * n);
+                long aOffL = b * m * k;
+                long bOffL = b * k * n;
+                long cOffL = b * m * n;
+                if (aOffL > Integer.MAX_VALUE || bOffL > Integer.MAX_VALUE || cOffL > Integer.MAX_VALUE) {
+                    throw new IllegalArgumentException("Batch offset exceeds integer range at batch " + b);
+                }
+                int aOff = (int) aOffL;
+                int bOff = (int) bOffL;
+                int cOff = (int) cOffL;
                 float[] cSlice = FloatFlatGemm.flatMmul(aFull, aOff, m, k, bFull, bOff, n);
                 System.arraycopy(cSlice, 0, result, cOff, m * n);
             }
@@ -1567,6 +1631,75 @@ public class RereFloatTensor implements IFloatTensor {
     }
 
     @Override
+    public IFloatTensor indexSelect(int dim, IFloatTensor index) {
+        return gather(dim, index);
+    }
+
+    @Override
+    public IFloatTensor argsort(int dim, boolean descending) {
+        int d = dim < 0 ? dim + rank() : dim;
+        int[] s = shape();
+        int dimSize = s[d];
+        int outerTotal = 1;
+        for (int i = 0; i < d; i++) outerTotal *= s[i];
+        int innerTotal = 1;
+        for (int i = d + 1; i < rank(); i++) innerTotal *= s[i];
+
+        float[] inData = toFloatArray();
+        float[] outData = new float[inData.length];
+
+        for (int outer = 0; outer < outerTotal; outer++) {
+            for (int inner = 0; inner < innerTotal; inner++) {
+                int baseStride = outer * dimSize * innerTotal + inner;
+                int[] origIdx = new int[dimSize];
+                float[] sliceVals = new float[dimSize];
+                for (int i = 0; i < dimSize; i++) {
+                    origIdx[i] = i;
+                    sliceVals[i] = inData[baseStride + i * innerTotal];
+                }
+                for (int i = 1; i < dimSize; i++) {
+                    int ki = origIdx[i];
+                    float kv = sliceVals[i];
+                    int j = i - 1;
+                    while (j >= 0 && (descending ? sliceVals[j] < kv : sliceVals[j] > kv)) {
+                        origIdx[j + 1] = origIdx[j];
+                        sliceVals[j + 1] = sliceVals[j];
+                        j--;
+                    }
+                    origIdx[j + 1] = ki;
+                    sliceVals[j + 1] = kv;
+                }
+                for (int i = 0; i < dimSize; i++) {
+                    outData[baseStride + i * innerTotal] = origIdx[i];
+                }
+            }
+        }
+        return new RereFloatTensor(outData, s);
+    }
+
+    @Override
+    public IFloatTensor tril(int diagonal) {
+        int r = rank();
+        if (r < 2) return (IFloatTensor) clone();
+        int M = dim(r - 2);
+        int N = dim(r - 1);
+        float[] result = toFloatArray();
+        int batchStride = M * N;
+        int batchCount = result.length / batchStride;
+        for (int b = 0; b < batchCount; b++) {
+            int base = b * batchStride;
+            for (int i = 0; i < M; i++) {
+                for (int j = 0; j < N; j++) {
+                    if (j > i + diagonal) {
+                        result[base + i * N + j] = 0.0f;
+                    }
+                }
+            }
+        }
+        return new RereFloatTensor(result, shape());
+    }
+
+    @Override
     public IFloatTensor unfold(int dim, int size, int stride, int dilation) {
         if (dim < 0) dim += rank();
         int n = dim(dim);
@@ -1589,7 +1722,15 @@ public class RereFloatTensor implements IFloatTensor {
                     srcIdx[j] = idx[j];
                 }
             }
-            result[(int) i] = get(srcIdx);
+            // Bounds check: return 0 for out-of-range positions
+            boolean outOfBounds = false;
+            for (int j = 0; j < rank(); j++) {
+                if (srcIdx[j] < 0 || srcIdx[j] >= dim(j)) {
+                    outOfBounds = true;
+                    break;
+                }
+            }
+            result[(int) i] = outOfBounds ? 0.0f : get(srcIdx);
         }
         return new RereFloatTensor(result, resultShape);
     }

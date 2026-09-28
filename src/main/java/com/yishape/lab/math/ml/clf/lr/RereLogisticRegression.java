@@ -16,6 +16,7 @@ import java.util.Map;
 
 import com.yishape.lab.math.linalg.IDoubleMatrix;
 import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.IMatrix;
 import com.yishape.lab.math.linalg.IVector;
 import com.yishape.lab.math.autodiff.AD;
@@ -30,6 +31,7 @@ import com.yishape.lab.math.optimize.Opts;
 import com.yishape.lab.math.optimize.newton.RereLBFGS;
 import com.yishape.lab.math.autodiff.IDiffVector;
 import com.yishape.lab.math.autodiff.IDiffMatrix;
+import com.yishape.lab.math.autodiff.IDiffTensor;
 
 /**
  * 统一逻辑回归实现类
@@ -487,7 +489,7 @@ public class RereLogisticRegression implements IClassifier, IGradientFunction, I
                 IDiffVector logits = Xa.matmul(w);
                 IDiffVector probs = logits.sigmoid();
                 IDiffVector term1 = ya.mul(probs.log());
-                IDiffVector term2 = ya.rsub(1.0).mul(probs.rsub(1.0).log());
+                IDiffVector term2 = ya.rsub(1.0f).mul(probs.rsub(1.0f).log());
                 IDiffVector bceLoss = term1.add(term2).mean().neg();
                 return addRegularization(bceLoss, w);
             }, this.optimizer);
@@ -501,13 +503,22 @@ public class RereLogisticRegression implements IClassifier, IGradientFunction, I
             int k = numClasses;
 
             double[][] augData = buildAugmentedFeatureMatrix(processedFeatures, m, d);
-            IDiffMatrix Xa = AD.matrix(augData);
+            // Flatten augData for AD.tensor
+            double[] augFlat = new double[m * (d + 1)];
+            for (int i = 0; i < m; i++) {
+                System.arraycopy(augData[i], 0, augFlat, i * (d + 1), d + 1);
+            }
+            final IDiffTensor XaT = AD.tensor(augFlat, m, d + 1);
 
             double[][] oneHotData = new double[m][k];
             for (int i = 0; i < m; i++) {
                 oneHotData[i][trainingLabels[i]] = 1.0;
             }
-            IDiffMatrix Ya = AD.matrix(oneHotData);
+            double[] oneHotFlat = new double[m * k];
+            for (int i = 0; i < m; i++) {
+                System.arraycopy(oneHotData[i], 0, oneHotFlat, i * k, k);
+            }
+            final IDiffTensor YaT = AD.tensor(oneHotFlat, m, k);
 
             int paramDim = k * (d + 1);
             Random rng = new Random(randomSeed);
@@ -520,12 +531,12 @@ public class RereLogisticRegression implements IClassifier, IGradientFunction, I
                 }
                 w0Arr[offset + d] = 0.0; // bias initialized to 0
             }
-            IVector w0 = IDoubleVector.of(w0Arr);
+            IVector w0 = IFloatVector.of(w0Arr);
             var result = AD.optimize(w0, w -> {
-                IDiffMatrix Wa = w.reshape(k, d + 1);
-                IDiffMatrix Z = Xa.matmul(Wa.transpose());
-                IDiffVector ceLoss = Z.softmaxCrossEntropy(Ya);
-                return addRegularization(ceLoss, w);
+                IDiffTensor Wa = w.asTensor(k, d + 1);
+                IDiffTensor Z = XaT.mmul(Wa.transpose());
+                IDiffTensor ceLoss = Z.softmaxCrossEntropy(YaT, 1);
+                return addRegularization(ceLoss.flattenValue(), w);
             }, this.optimizer);
 
             IVector optimal = result.getOptimalPoint();
@@ -548,10 +559,10 @@ public class RereLogisticRegression implements IClassifier, IGradientFunction, I
     private IDiffVector addRegularization(IDiffVector dataLoss, IDiffVector w) {
         IDiffVector loss = dataLoss;
         if (regularizationType == RegularizationType.L1 || regularizationType == RegularizationType.ELASTIC_NET) {
-            loss = loss.add(w.abs().sum().mul(lambda1));
+            loss = loss.add(w.abs().sum().mul((float) lambda1));
         }
         if (regularizationType == RegularizationType.L2 || regularizationType == RegularizationType.ELASTIC_NET) {
-            loss = loss.add(w.mul(w).sum().mul(lambda2 / 2.0));
+            loss = loss.add(w.mul(w).sum().mul((float)(lambda2 / 2.0)));
         }
         return loss;
     }

@@ -1,7 +1,6 @@
 package com.yishape.lab.math.autodiff;
 
-import com.yishape.lab.math.linalg.tensor.IDoubleTensor;
-import com.yishape.lab.math.linalg.tensor.ITensor;
+import com.yishape.lab.math.linalg.tensor.IFloatTensor;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -33,12 +32,12 @@ public class ScatterDuplicateTargetTest {
     @Test
     void scatter_duplicateTarget_routesGradOnlyToLastWriter() {
         IDiffTensor self = AD.leafTensor(new double[]{0, 0, 0, 0}, 4);   // requiresGrad
-        IDoubleTensor idx = ITensor.tensor(new double[]{3, 3}, 2);       // both → position 3
+        IFloatTensor idx = IFloatTensor.tensor(new float[]{3f, 3f}, 2);       // both → position 3
         IDiffTensor src = AD.leafTensor(new double[]{10, 20}, 2);        // requiresGrad
 
         IDiffTensor result = self.scatter(0, idx, src);
         // Forward: result[3] = src[1] = 20 (last write wins; src[0]=10 overwritten).
-        assertArrayEquals(new double[]{0, 0, 0, 20}, result.toDoubleArray(), TOL,
+        assertArrayEquals(new float[]{0, 0, 0, 20f}, result.toFloatArray(), (float) TOL,
             "forward: duplicate-target scatter keeps the last write");
 
         // loss = sum(result) → grad(result) = [1,1,1,1]
@@ -46,12 +45,12 @@ public class ScatterDuplicateTargetTest {
         loss.backward();
 
         // Self grad: position 3 was overwritten → 0; others pass through.
-        assertArrayEquals(new double[]{1, 1, 1, 0}, self.grad().toDoubleArray(), TOL,
+        assertArrayEquals(new float[]{1, 1, 1, 0}, self.grad().toFloatArray(), (float) TOL,
             "self grad zeroed at overwritten target positions");
 
         // Source grad: only the last-writer (src[1]) receives grad[tgt=3]=1.
         // Pre-fix this was [1,1] (double-counted across both writers).
-        assertArrayEquals(new double[]{0, 1}, src.grad().toDoubleArray(), TOL,
+        assertArrayEquals(new float[]{0, 1}, src.grad().toFloatArray(), (float) TOL,
             "source grad must route only to the last writer, not double-count duplicates (M17)");
     }
 
@@ -59,18 +58,18 @@ public class ScatterDuplicateTargetTest {
     @Test
     void scatter_tripleDuplicate_routesGradOnlyToLastWriter() {
         IDiffTensor self = AD.leafTensor(new double[]{0, 0}, 2);
-        IDoubleTensor idx = ITensor.tensor(new double[]{1, 1, 1}, 3);    // all → position 1
+        IFloatTensor idx = IFloatTensor.tensor(new float[]{1f, 1f, 1f}, 3);    // all → position 1
         IDiffTensor src = AD.leafTensor(new double[]{10, 20, 30}, 3);
 
         IDiffTensor result = self.scatter(0, idx, src);
-        assertArrayEquals(new double[]{0, 30}, result.toDoubleArray(), TOL,
+        assertArrayEquals(new float[]{0, 30f}, result.toFloatArray(), (float) TOL,
             "forward: triple-duplicate keeps the last write (src[2]=30)");
 
         result.sum().backward();
 
-        assertArrayEquals(new double[]{1, 0}, self.grad().toDoubleArray(), TOL);
+        assertArrayEquals(new float[]{1, 0}, self.grad().toFloatArray(), (float) TOL);
         // Only src[2] (last writer) gets grad[tgt=1]=1; src[0],src[1] overwritten → 0.
-        assertArrayEquals(new double[]{0, 0, 1}, src.grad().toDoubleArray(), TOL,
+        assertArrayEquals(new float[]{0, 0, 1}, src.grad().toFloatArray(), (float) TOL,
             "triple-duplicate: only last writer receives gradient (M17)");
     }
 
@@ -78,17 +77,17 @@ public class ScatterDuplicateTargetTest {
     @Test
     void scatter_uniqueTargets_routesGradToEachWriter() {
         IDiffTensor self = AD.leafTensor(new double[]{0, 0, 0, 0}, 4);
-        IDoubleTensor idx = ITensor.tensor(new double[]{0, 3}, 2);       // distinct targets
+        IFloatTensor idx = IFloatTensor.tensor(new float[]{0f, 3f}, 2);       // distinct targets
         IDiffTensor src = AD.leafTensor(new double[]{10, 20}, 2);
 
         IDiffTensor result = self.scatter(0, idx, src);
-        assertArrayEquals(new double[]{10, 0, 0, 20}, result.toDoubleArray(), TOL);
+        assertArrayEquals(new float[]{10, 0, 0, 20}, result.toFloatArray(), (float) TOL);
 
         result.sum().backward();
 
-        assertArrayEquals(new double[]{0, 1, 1, 0}, self.grad().toDoubleArray(), TOL);
+        assertArrayEquals(new float[]{0, 1, 1, 0}, self.grad().toFloatArray(), (float) TOL);
         // Each writer gets its target's grad.
-        assertArrayEquals(new double[]{1, 1}, src.grad().toDoubleArray(), TOL,
+        assertArrayEquals(new float[]{1, 1}, src.grad().toFloatArray(), (float) TOL,
             "unique-target scatter routes grad to each writer (no regression)");
     }
 
@@ -96,13 +95,13 @@ public class ScatterDuplicateTargetTest {
     @Test
     void scatter_duplicateTarget_matchesNumericalGradient() {
         IDiffTensor self = AD.leafTensor(new double[]{0, 0, 0, 0}, 4);
-        IDoubleTensor idx = ITensor.tensor(new double[]{2, 2}, 2);       // both → position 2
+        IFloatTensor idx = IFloatTensor.tensor(new float[]{2f, 2f}, 2);       // both → position 2
         IDiffTensor src = AD.leafTensor(new double[]{7, 9}, 2);
 
         IDiffTensor result = self.scatter(0, idx, src);
         // result[2] = src[1] = 9; sum(result) = 9. d/d src[0] = 0, d/d src[1] = 1.
         result.sum().backward();
-        assertArrayEquals(new double[]{0, 1}, src.grad().toDoubleArray(), TOL,
+        assertArrayEquals(new float[]{0, 1}, src.grad().toFloatArray(), (float) TOL,
             "analytic grad matches last-write: src[0] overwritten (0), src[1] last writer (1)");
     }
 }

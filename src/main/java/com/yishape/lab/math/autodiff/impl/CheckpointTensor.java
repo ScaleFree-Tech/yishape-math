@@ -4,7 +4,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 import com.yishape.lab.math.autodiff.IDiffTensor;
-import com.yishape.lab.math.linalg.tensor.IDoubleTensor;
+import com.yishape.lab.math.linalg.tensor.IFloatTensor;
 
 /**
  * Tensor-level gradient-checkpoint node (IC2, Phase 6.5): the tensor analog of
@@ -40,9 +40,9 @@ public class CheckpointTensor extends RereDiffTensor {
     private final Function<IDiffTensor, IDiffTensor> forwardFn;
     private final RereDiffTensor originalInput;
 
-    public CheckpointTensor(IDoubleTensor value, Function<IDiffTensor, IDiffTensor> forwardFn,
+    public CheckpointTensor(IFloatTensor value, Function<IDiffTensor, IDiffTensor> forwardFn,
             RereDiffTensor originalInput) {
-        super(value.toDoubleArray(), value.shape());
+        super(value.toFloatArray(), value.shape());
         this.forwardFn = forwardFn;
         this.originalInput = originalInput;
         this.isLeaf = false;
@@ -52,7 +52,7 @@ public class CheckpointTensor extends RereDiffTensor {
         this.backwardFn = new Consumer<RereDiffTensor>() {
             @Override
             public void accept(RereDiffTensor self) {
-                double[] g = self.gradData();
+                float[] g = self.gradData();
                 IDiffTensor recomputed = forwardFn.apply(originalInput);
                 if (!(recomputed instanceof RereDiffTensor out)) {
                     throw new IllegalStateException(

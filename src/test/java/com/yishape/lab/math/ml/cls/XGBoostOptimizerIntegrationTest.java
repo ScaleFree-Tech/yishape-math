@@ -46,7 +46,7 @@ public class XGBoostOptimizerIntegrationTest {
     public void testSGDOptimizerIntegration() {
         // 设置SGD优化器
         xgboost.setOptimizerType("sgd");
-        xgboost.setOptimizerLearningRate(0.01);
+        xgboost.setOptimizerLearningRate(0.01f);
         
         // 验证参数设置
         assertEquals("sgd", xgboost.getOptimizerType());
@@ -75,7 +75,7 @@ public class XGBoostOptimizerIntegrationTest {
     public void testAdamOptimizerIntegration() {
         // 设置Adam优化器
         xgboost.setOptimizerType("adam");
-        xgboost.setOptimizerLearningRate(0.001);
+        xgboost.setOptimizerLearningRate(0.001f);
         
         // 验证参数设置
         assertEquals("adam", xgboost.getOptimizerType());
@@ -104,7 +104,7 @@ public class XGBoostOptimizerIntegrationTest {
     public void testOptimizerLearningRateAdaptation() {
         // 设置SGD优化器
         xgboost.setOptimizerType("sgd");
-        xgboost.setOptimizerLearningRate(0.1);
+        xgboost.setOptimizerLearningRate(0.1f);
         
         double initialLearningRate = xgboost.getLearningRate();
         
@@ -143,7 +143,7 @@ public class XGBoostOptimizerIntegrationTest {
     public void testOptimizerStateInfo() {
         // 设置Adam优化器
         xgboost.setOptimizerType("adam");
-        xgboost.setOptimizerLearningRate(0.01);
+        xgboost.setOptimizerLearningRate(0.01f);
         
         // 训练模型
         xgboost.fit(features, labels);

@@ -1,8 +1,8 @@
 package com.yishape.lab.math.autodiff.impl;
 
 import com.yishape.lab.math.autodiff.IDiffTensor;
-import com.yishape.lab.math.linalg.tensor.IDoubleTensor;
-import com.yishape.lab.math.linalg.tensor.RereDoubleTensor;
+import com.yishape.lab.math.linalg.tensor.IFloatTensor;
+import com.yishape.lab.math.linalg.tensor.RereFloatTensor;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * Defensive regression test for unsafe casts in TangentDiffTensor operations.
  *
  * <p>Verifies that TangentDiffTensor's JVP implementations accept non-TangentDiffTensor
- * inputs (plain {@link IDoubleTensor}, {@link ConstantDiffTensor}) without
+ * inputs (plain {@link IFloatTensor}, {@link ConstantDiffTensor}) without
  * {@link ClassCastException}.</p>
  *
  * <p>Covers binary ops (add/sub/mul/div), matrix ops (mmul/bmm), reduce ops
@@ -24,7 +24,7 @@ public class UnsafeCastDefenseTest {
     void testMmulWithPlainDoubleTensorGradPath() {
         RereDiffTensor a = new RereDiffTensor(new double[]{1, 2, 3, 4, 5, 6}, 2, 3);
         a.setRequiresGrad(true);
-        IDoubleTensor b = new RereDoubleTensor(new double[]{1, 0, 0, 1, 0, 0}, 3, 2);
+        IFloatTensor b = new RereFloatTensor(new float[]{1, 0, 0, 1, 0, 0}, 3, 2);
         IDiffTensor result = a.mmul(b);
         assertNotNull(result);
     }
@@ -32,9 +32,9 @@ public class UnsafeCastDefenseTest {
     @Test
     void testMmulRank2WithPlainDoubleTensor() {
         RereDiffTensor a = new RereDiffTensor(new double[]{1, 2, 3, 4, 5, 6}, 2, 3);
-        IDoubleTensor b = new RereDoubleTensor(new double[]{1, 0, 0, 1, 0, 0}, 3, 2);
+        IFloatTensor b = new RereFloatTensor(new float[]{1, 0, 0, 1, 0, 0}, 3, 2);
         IDiffTensor result = a.mmul(b);
-        double[] out = result.toDoubleArray();
+        float[] out = result.toFloatArray();
         assertArrayEquals(new int[]{2, 2}, result.shape());
         assertEquals(1, out[0], 1e-10);
         assertEquals(2, out[1], 1e-10);
@@ -57,7 +57,7 @@ public class UnsafeCastDefenseTest {
     void testBmmWithPlainDoubleTensorRank3() {
         RereDiffTensor a = new RereDiffTensor(new double[]{1, 2, 3, 4, 5, 6}, 2, 3);
         a.setRequiresGrad(true);
-        IDoubleTensor b = new RereDoubleTensor(new double[]{1, 0, 0, 1, 0, 0}, 3, 2);
+        IFloatTensor b = new RereFloatTensor(new float[]{1, 0, 0, 1, 0, 0}, 3, 2);
         IDiffTensor result = a.bmm(b);
         assertNotNull(result);
     }
@@ -82,41 +82,41 @@ public class UnsafeCastDefenseTest {
         RereDiffTensor bPrimal = new RereDiffTensor(new double[]{1, 0, 0, 1, 0, 0}, 3, 2);
         bPrimal.setRequiresGrad(false);
         TangentDiffTensor bTan = TangentDiffTensor.seed(bPrimal,
-            new RereDoubleTensor(new double[]{1, 0, 0, 1, 0, 0}, 3, 2));
+            new RereFloatTensor(new float[]{1, 0, 0, 1, 0, 0}, 3, 2));
         IDiffTensor result = a.mmul(bTan);
         assertNotNull(result);
     }
 
-    // ═══ binary ops: TangentDiffTensor + plain IDoubleTensor ═══
+    // ═══ binary ops: TangentDiffTensor + plain IFloatTensor ═══
 
     @Test
     void testTangentAddPlainDoubleTensor() {
         RereDiffTensor p = new RereDiffTensor(new double[]{1, 2, 3, 4}, 2, 2);
         TangentDiffTensor x = TangentDiffTensor.seed(p,
-            new RereDoubleTensor(new double[]{0.1, 0.2, 0.3, 0.4}, 2, 2));
-        IDoubleTensor y = new RereDoubleTensor(new double[]{5, 6, 7, 8}, 2, 2);
+            new RereFloatTensor(new float[]{0.1f, 0.2f, 0.3f, 0.4f}, 2, 2));
+        IFloatTensor y = new RereFloatTensor(new float[]{5, 6, 7, 8}, 2, 2);
         IDiffTensor result = x.add(y);
         assertNotNull(result);
-        assertArrayEquals(new double[]{6, 8, 10, 12}, result.toDoubleArray(), 1e-10);
+        assertArrayEquals(new float[]{6, 8, 10, 12}, result.toFloatArray(), 1e-10f);
     }
 
     @Test
     void testTangentMulPlainDoubleTensor() {
         RereDiffTensor p = new RereDiffTensor(new double[]{1, 2, 3, 4}, 2, 2);
         TangentDiffTensor x = TangentDiffTensor.seed(p,
-            new RereDoubleTensor(new double[]{0.1, 0.2, 0.3, 0.4}, 2, 2));
-        IDoubleTensor y = new RereDoubleTensor(new double[]{2, 3, 4, 5}, 2, 2);
+            new RereFloatTensor(new float[]{0.1f, 0.2f, 0.3f, 0.4f}, 2, 2));
+        IFloatTensor y = new RereFloatTensor(new float[]{2, 3, 4, 5}, 2, 2);
         IDiffTensor result = x.mul(y);
         assertNotNull(result);
-        assertArrayEquals(new double[]{2, 6, 12, 20}, result.toDoubleArray(), 1e-10);
+        assertArrayEquals(new float[]{2, 6, 12, 20}, result.toFloatArray(), 1e-10f);
     }
 
     @Test
     void testTangentSubPlainDoubleTensor() {
         RereDiffTensor p = new RereDiffTensor(new double[]{10, 20, 30, 40}, 2, 2);
         TangentDiffTensor x = TangentDiffTensor.seed(p,
-            new RereDoubleTensor(new double[]{0.1, 0.2, 0.3, 0.4}, 2, 2));
-        IDoubleTensor y = new RereDoubleTensor(new double[]{1, 2, 3, 4}, 2, 2);
+            new RereFloatTensor(new float[]{0.1f, 0.2f, 0.3f, 0.4f}, 2, 2));
+        IFloatTensor y = new RereFloatTensor(new float[]{1, 2, 3, 4}, 2, 2);
         IDiffTensor result = x.sub(y);
         assertNotNull(result);
     }
@@ -125,8 +125,8 @@ public class UnsafeCastDefenseTest {
     void testTangentDivPlainDoubleTensor() {
         RereDiffTensor p = new RereDiffTensor(new double[]{2, 4, 6, 8}, 2, 2);
         TangentDiffTensor x = TangentDiffTensor.seed(p,
-            new RereDoubleTensor(new double[]{0.1, 0.2, 0.3, 0.4}, 2, 2));
-        IDoubleTensor y = new RereDoubleTensor(new double[]{2, 2, 2, 2}, 2, 2);
+            new RereFloatTensor(new float[]{0.1f, 0.2f, 0.3f, 0.4f}, 2, 2));
+        IFloatTensor y = new RereFloatTensor(new float[]{2, 2, 2, 2}, 2, 2);
         IDiffTensor result = x.div(y);
         assertNotNull(result);
     }
@@ -137,20 +137,20 @@ public class UnsafeCastDefenseTest {
     void testTangentAddConstantDiffTensor() {
         RereDiffTensor p = new RereDiffTensor(new double[]{1, 2, 3, 4}, 2, 2);
         TangentDiffTensor x = TangentDiffTensor.seed(p,
-            new RereDoubleTensor(new double[]{0.1, 0.2, 0.3, 0.4}, 2, 2));
+            new RereFloatTensor(new float[]{0.1f, 0.2f, 0.3f, 0.4f}, 2, 2));
         RereDiffTensor cRaw = new RereDiffTensor(new double[]{5, 6, 7, 8}, 2, 2);
         cRaw.setRequiresGrad(false);
         IDiffTensor y = cRaw.toNonDiff(cRaw.value()); // ConstantDiffTensor
         IDiffTensor result = x.add(y);
         assertNotNull(result);
-        assertArrayEquals(new double[]{6, 8, 10, 12}, result.toDoubleArray(), 1e-10);
+        assertArrayEquals(new float[]{6, 8, 10, 12}, result.toFloatArray(), 1e-10f);
     }
 
     @Test
     void testTangentMulConstantDiffTensor() {
         RereDiffTensor p = new RereDiffTensor(new double[]{1, 2, 3, 4}, 2, 2);
         TangentDiffTensor x = TangentDiffTensor.seed(p,
-            new RereDoubleTensor(new double[]{0.1, 0.2, 0.3, 0.4}, 2, 2));
+            new RereFloatTensor(new float[]{0.1f, 0.2f, 0.3f, 0.4f}, 2, 2));
         RereDiffTensor cRaw = new RereDiffTensor(new double[]{2, 3, 4, 5}, 2, 2);
         cRaw.setRequiresGrad(false);
         IDiffTensor y = cRaw.toNonDiff(cRaw.value());
@@ -164,7 +164,7 @@ public class UnsafeCastDefenseTest {
     void testTangentSumWithConstantDiffTensor() {
         RereDiffTensor p = new RereDiffTensor(new double[]{1, 2, 3, 4}, 2, 2);
         TangentDiffTensor x = TangentDiffTensor.seed(p,
-            new RereDoubleTensor(new double[]{0.1, 0.2, 0.3, 0.4}, 2, 2));
+            new RereFloatTensor(new float[]{0.1f, 0.2f, 0.3f, 0.4f}, 2, 2));
         IDiffTensor result = x.sum();
         assertNotNull(result);
     }
@@ -173,7 +173,7 @@ public class UnsafeCastDefenseTest {
     void testTangentMeanWithConstantDiffTensor() {
         RereDiffTensor p = new RereDiffTensor(new double[]{1, 2, 3, 4}, 2, 2);
         TangentDiffTensor x = TangentDiffTensor.seed(p,
-            new RereDoubleTensor(new double[]{0.1, 0.2, 0.3, 0.4}, 2, 2));
+            new RereFloatTensor(new float[]{0.1f, 0.2f, 0.3f, 0.4f}, 2, 2));
         IDiffTensor result = x.mean(0, false);
         assertNotNull(result);
     }
@@ -184,17 +184,17 @@ public class UnsafeCastDefenseTest {
     void testTangentReluWithConstantDiffTensor() {
         RereDiffTensor p = new RereDiffTensor(new double[]{1, -2, 3, -4}, 2, 2);
         TangentDiffTensor x = TangentDiffTensor.seed(p,
-            new RereDoubleTensor(new double[]{0.1, 0.2, 0.3, 0.4}, 2, 2));
+            new RereFloatTensor(new float[]{0.1f, 0.2f, 0.3f, 0.4f}, 2, 2));
         IDiffTensor result = x.relu();
         assertNotNull(result);
-        assertArrayEquals(new double[]{1, 0, 3, 0}, result.toDoubleArray(), 1e-10);
+        assertArrayEquals(new float[]{1, 0, 3, 0}, result.toFloatArray(), 1e-10f);
     }
 
     @Test
     void testTangentSigmoidWithConstantDiffTensor() {
         RereDiffTensor p = new RereDiffTensor(new double[]{0, 1, -1, 2}, 2, 2);
         TangentDiffTensor x = TangentDiffTensor.seed(p,
-            new RereDoubleTensor(new double[]{0.1, 0.2, 0.3, 0.4}, 2, 2));
+            new RereFloatTensor(new float[]{0.1f, 0.2f, 0.3f, 0.4f}, 2, 2));
         IDiffTensor result = x.sigmoid();
         assertNotNull(result);
     }
@@ -203,7 +203,7 @@ public class UnsafeCastDefenseTest {
     void testTangentTanhWithConstantDiffTensor() {
         RereDiffTensor p = new RereDiffTensor(new double[]{0, 1, -1, 2}, 2, 2);
         TangentDiffTensor x = TangentDiffTensor.seed(p,
-            new RereDoubleTensor(new double[]{0.1, 0.2, 0.3, 0.4}, 2, 2));
+            new RereFloatTensor(new float[]{0.1f, 0.2f, 0.3f, 0.4f}, 2, 2));
         IDiffTensor result = x.tanh();
         assertNotNull(result);
     }
@@ -214,7 +214,7 @@ public class UnsafeCastDefenseTest {
     void testTangentGatherWithConstantDiffTensor() {
         RereDiffTensor p = new RereDiffTensor(new double[]{10, 20, 30, 40, 50, 60}, 3, 2);
         TangentDiffTensor x = TangentDiffTensor.seed(p,
-            new RereDoubleTensor(new double[]{0.1, 0.2, 0.3, 0.4, 0.5, 0.6}, 3, 2));
+            new RereFloatTensor(new float[]{0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f}, 3, 2));
         RereDiffTensor idxRaw = new RereDiffTensor(new double[]{0, 2}, 2);
         idxRaw.setRequiresGrad(false);
         IDiffTensor idx = idxRaw.toNonDiff(idxRaw.value());
@@ -228,20 +228,20 @@ public class UnsafeCastDefenseTest {
     void testTangentEinsumWithPlainDoubleTensor() {
         RereDiffTensor p = new RereDiffTensor(new double[]{1, 2, 3, 4}, 2, 2);
         TangentDiffTensor x = TangentDiffTensor.seed(p,
-            new RereDoubleTensor(new double[]{0.1, 0.2, 0.3, 0.4}, 2, 2));
-        IDoubleTensor y = new RereDoubleTensor(new double[]{5, 6, 7, 8}, 2, 2);
-        // einsum with plain IDoubleTensor (elementwise multiply → "ij,ij->ij")
+            new RereFloatTensor(new float[]{0.1f, 0.2f, 0.3f, 0.4f}, 2, 2));
+        IFloatTensor y = new RereFloatTensor(new float[]{5, 6, 7, 8}, 2, 2);
+        // einsum with plain IFloatTensor (elementwise multiply → "ij,ij->ij")
         IDiffTensor result = x.einsum("ij,ij->ij", y);
         assertNotNull(result);
         // Primal: elementwise a*b = [1*5,2*6,3*7,4*8] = [5,12,21,32]
-        assertArrayEquals(new double[]{5, 12, 21, 32}, result.toDoubleArray(), 1e-10);
+        assertArrayEquals(new float[]{5, 12, 21, 32}, result.toFloatArray(), 1e-10f);
     }
 
     @Test
     void testTangentEinsumWithConstantDiffTensor() {
         RereDiffTensor p = new RereDiffTensor(new double[]{1, 2, 3, 4}, 2, 2);
         TangentDiffTensor x = TangentDiffTensor.seed(p,
-            new RereDoubleTensor(new double[]{0.1, 0.2, 0.3, 0.4}, 2, 2));
+            new RereFloatTensor(new float[]{0.1f, 0.2f, 0.3f, 0.4f}, 2, 2));
         RereDiffTensor cRaw = new RereDiffTensor(new double[]{5, 6, 7, 8}, 2, 2);
         cRaw.setRequiresGrad(false);
         IDiffTensor y = cRaw.toNonDiff(cRaw.value());
@@ -255,10 +255,10 @@ public class UnsafeCastDefenseTest {
     void testTangentCumprod() {
         RereDiffTensor p = new RereDiffTensor(new double[]{1, 2, 3, 4}, 4);
         TangentDiffTensor x = TangentDiffTensor.seed(p,
-            new RereDoubleTensor(new double[]{0.1, 0.2, 0.3, 0.4}, 4));
+            new RereFloatTensor(new float[]{0.1f, 0.2f, 0.3f, 0.4f}, 4));
         IDiffTensor result = x.cumprod(0);
         assertNotNull(result);
-        double[] out = result.toDoubleArray();
+        float[] out = result.toFloatArray();
         assertArrayEquals(new int[]{4}, result.shape());
         assertEquals(1.0, out[0], 1e-10);   // 1
         assertEquals(2.0, out[1], 1e-10);   // 1*2

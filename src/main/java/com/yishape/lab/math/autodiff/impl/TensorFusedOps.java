@@ -1,9 +1,10 @@
 package com.yishape.lab.math.autodiff.impl;
 
 import com.yishape.lab.math.autodiff.IDiffTensor;
-import com.yishape.lab.math.compute.DoubleVectorComputer;
+import com.yishape.lab.math.compute.FloatVectorComputer;
 import com.yishape.lab.math.compute.ops.UniversalOperation;
-import com.yishape.lab.math.linalg.tensor.RereDoubleTensor;
+
+import com.yishape.lab.math.linalg.tensor.RereFloatTensor;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.DoubleBinaryOperator;
@@ -19,25 +20,25 @@ import java.util.function.Consumer;
  */
 public final class TensorFusedOps {
 
-    private static final DoubleVectorComputer COMPUTER = new DoubleVectorComputer();
+    private static final FloatVectorComputer COMPUTER = new FloatVectorComputer();
 
     private final RereDiffTensor root;
     private final int totalSize;
-    private final List<double[]> opInputs = new ArrayList<>();
+    private final List<float[]> opInputs = new ArrayList<>();
     private final List<DoubleBinaryOperator> opBackwards = new ArrayList<>();
     private final List<String> opTags = new ArrayList<>();
-    private double[] cur;
+    private float[] cur;
 
     public TensorFusedOps(RereDiffTensor input) {
         this.root = input;
         this.totalSize = (int) input.value().totalSize();
-        this.cur = input.value().toDoubleArray();
+        this.cur = input.value().toFloatArray();
     }
 
     /** Register a unary op with a universal operation (SIMD-accelerated forward). */
     private TensorFusedOps addOp(UniversalOperation uop, DoubleBinaryOperator backward, String tag) {
-        double[] input = cur;
-        double[] output = COMPUTER.universalOperate(input, uop, 0.0);
+        float[] input = cur;
+        float[] output = COMPUTER.universalOperate(input, uop, 0.0f);
         opInputs.add(input);
         opBackwards.add(backward);
         opTags.add(tag);
@@ -47,9 +48,9 @@ public final class TensorFusedOps {
 
     /** Register a unary op with a custom lambda forward (no SIMD). */
     public TensorFusedOps addOp(DoubleUnaryOperator forward, DoubleBinaryOperator backward, String tag) {
-        double[] input = cur;
-        double[] output = new double[totalSize];
-        for (int i = 0; i < totalSize; i++) output[i] = forward.applyAsDouble(input[i]);
+        float[] input = cur;
+        float[] output = new float[totalSize];
+        for (int i = 0; i < totalSize; i++) output[i] = (float) forward.applyAsDouble(input[i]);
         opInputs.add(input);
         opBackwards.add(backward);
         opTags.add(tag);
@@ -110,24 +111,25 @@ public final class TensorFusedOps {
      */
     public IDiffTensor done() {
         if (!root.requiresGrad()) {
-            return new ConstantDiffTensor(new RereDoubleTensor(cur, root.shape()));
+            float[] fArr = root.value().toFloatArray();
+            return new ConstantDiffTensor(new RereFloatTensor(fArr, root.shape()));
         }
         int n = totalSize;
-        double[] out = cur;
+        float[] out = cur;
         String chainTag = opTags.isEmpty() ? "identity" : String.join("_", opTags);
-        List<double[]> savedInputs = new ArrayList<>(opInputs);
+        List<float[]> savedInputs = new ArrayList<>(opInputs);
         List<DoubleBinaryOperator> savedBackwards = new ArrayList<>(opBackwards);
 
         Consumer<RereDiffTensor> bw = self -> {
             RereDiffTensor input = self.inputs().get(0);
-            double[] dx = AutodiffBufferPool.acquire(n);
+            float[] dx = FloatAutodiffBufferPool.acquire(n);
             System.arraycopy(self.gradData(), 0, dx, 0, n);
             // Apply chain rule backward
             for (int k = savedBackwards.size() - 1; k >= 0; k--) {
-                double[] in = savedInputs.get(k);
+                float[] in = savedInputs.get(k);
                 DoubleBinaryOperator bwd = savedBackwards.get(k);
                 for (int i = 0; i < n; i++) {
-                    dx[i] = bwd.applyAsDouble(dx[i], in[i]);
+                    dx[i] = (float) bwd.applyAsDouble(dx[i], in[i]);
                 }
             }
             input.accGradFromPooled(dx, n);

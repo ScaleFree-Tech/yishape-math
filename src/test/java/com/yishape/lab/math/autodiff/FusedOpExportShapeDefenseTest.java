@@ -59,11 +59,11 @@ public class FusedOpExportShapeDefenseTest {
     }
     @Test void testSinSumExportShape()     { verifyFusedExport("sin",     SHAPE, x -> x.sin()); }
     @Test void testCosSumExportShape()     { verifyFusedExport("cos",     SHAPE, x -> x.cos()); }
-    @Test void testLeakyReluSumExportShape() { verifyFusedExport("leakyRelu", SHAPE, x -> x.leakyRelu(0.01)); }
-    @Test void testEluSumExportShape()     { verifyFusedExport("elu",     SHAPE, x -> x.elu(1.0)); }
+    @Test void testLeakyReluSumExportShape() { verifyFusedExport("leakyRelu", SHAPE, x -> x.leakyRelu(0.01f)); }
+    @Test void testEluSumExportShape()     { verifyFusedExport("elu",     SHAPE, x -> x.elu(1.0f)); }
     @Test void testSeluSumExportShape()    { verifyFusedExport("selu",    SHAPE, x -> x.selu()); }
-    @Test void testSoftplusSumExportShape(){ verifyFusedExport("softplus",SHAPE, x -> x.softplus(1.0)); }
-    @Test void testHardtanhSumExportShape(){ verifyFusedExport("hardtanh",SHAPE, x -> x.hardtanh(-1, 1)); }
+    @Test void testSoftplusSumExportShape(){ verifyFusedExport("softplus",SHAPE, x -> x.softplus(1.0f)); }
+    @Test void testHardtanhSumExportShape(){ verifyFusedExport("hardtanh",SHAPE, x -> x.hardtanh(-1f, 1f)); }
     @Test void testMishSumExportShape()    { verifyFusedExport("mish",    SHAPE, x -> x.mish()); }
     @Test void testGeluSumExportShape()    { verifyFusedExport("gelu",    SHAPE, x -> x.gelu()); }
 
@@ -72,7 +72,7 @@ public class FusedOpExportShapeDefenseTest {
         java.util.Arrays.fill(d, 2.0);
         RereDiffTensor x = new RereDiffTensor(d, SHAPE);
         x.setRequiresGrad(true);
-        IDiffTensor fused = x.pow(3.0).sum();
+        IDiffTensor fused = x.pow(3.0f).sum();
         assertExportShapeEqualsInput("pow", x, fused);
     }
 

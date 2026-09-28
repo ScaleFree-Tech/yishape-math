@@ -1,6 +1,5 @@
 package com.yishape.lab.math.autodiff.impl;
 
-import com.yishape.lab.math.linalg.IDoubleVector;
 import com.yishape.lab.math.linalg.IFloatVector;
 
 /**
@@ -16,7 +15,7 @@ public class FloatDiffVector extends RereDiffVector {
     private final float[] floatValue;
 
     public FloatDiffVector(float[] data) {
-        super(IDoubleVector.of(data));
+        super(IFloatVector.of(data));
         this.floatValue = data.clone();
     }
 

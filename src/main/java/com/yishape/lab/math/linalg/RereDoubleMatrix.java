@@ -798,7 +798,7 @@ public class RereDoubleMatrix implements IDoubleMatrix ,Serializable{
             return result;
         } else {
             // 如果是普通矩阵，按行优先顺序展开 / If it's a regular matrix, flatten in row-major order
-            int totalElements = data.length * data[0].length;
+            int totalElements = (int) Math.min((long) data.length * data[0].length, Integer.MAX_VALUE);
             double[] result = new double[totalElements];
             int index = 0;
             for (int i = 0; i < data.length; i++) {
@@ -1417,8 +1417,8 @@ elements, implementing data centering
             throw new IllegalArgumentException("行数和列数必须大于0 / Rows and columns must be greater than 0");
         }
 
-        int totalElements = data.length * data[0].length;
-        if (rows * cols != totalElements) {
+        long totalElements = (long) data.length * data[0].length;
+        if ((long) rows * cols != totalElements) {
             throw new IllegalArgumentException("新维度与元素总数不匹配 / New dimensions don't match total element count");
         }
 

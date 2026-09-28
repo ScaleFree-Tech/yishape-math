@@ -75,8 +75,12 @@ public class HpcContractTest {
         RereDiffTensor loss = (RereDiffTensor) fn.build(leaves);
         loss.backward();
         double[][] grads = new double[leaves.length][];
-        for (int i = 0; i < leaves.length; i++) grads[i] = leaves[i].gradData().clone();
-        return new CpuResult(loss.value().toDoubleArray()[0], grads);
+        for (int i = 0; i < leaves.length; i++) {
+            float[] tmp = leaves[i].gradData().clone();
+            grads[i] = new double[tmp.length];
+            for (int j = 0; j < tmp.length; j++) grads[i][j] = tmp[j];
+        }
+        return new CpuResult(loss.value().toFloatArray()[0], grads);
     }
 
     private static HpcResult hpcExec(double[][] leafData, int[][] shapes, TensorGraph fn) {
@@ -88,7 +92,11 @@ public class HpcContractTest {
         double hpcLoss = HpcGraphExecutor.tryExecute(loss);
         if (Double.isNaN(hpcLoss)) return new HpcResult(Double.NaN, null);
         double[][] grads = new double[leaves.length][];
-        for (int i = 0; i < leaves.length; i++) grads[i] = leaves[i].gradData().clone();
+        for (int i = 0; i < leaves.length; i++) {
+            float[] tmp = leaves[i].gradData().clone();
+            grads[i] = new double[tmp.length];
+            for (int j = 0; j < tmp.length; j++) grads[i][j] = tmp[j];
+        }
         return new HpcResult(hpcLoss, grads);
     }
 
@@ -262,9 +270,9 @@ public class HpcContractTest {
     @Test void testNormalize() {
         double[] d = rand(24); // shape [4, 6]
         CpuResult cpu = cpuRef(new double[][]{d}, new int[][]{{4, 6}},
-            leaves -> leaves[0].normalize(2.0, -1).sum());
+            leaves -> leaves[0].normalize(2.0f, -1).sum());
         HpcResult hpc = hpcExec(new double[][]{d}, new int[][]{{4, 6}},
-            leaves -> leaves[0].normalize(2.0, -1).sum());
+            leaves -> leaves[0].normalize(2.0f, -1).sum());
         assertMatch("normalize", cpu, hpc);
     }
 
@@ -275,10 +283,10 @@ public class HpcContractTest {
         double[] beta = rand(C);
         CpuResult cpu = cpuRef(new double[][]{d, gamma, beta},
             new int[][]{{N, C}, {C}, {C}},
-            leaves -> leaves[0].batchNorm(leaves[1], leaves[2], 1e-5).sum());
+            leaves -> leaves[0].batchNorm(leaves[1], leaves[2], 1e-5f).sum());
         HpcResult hpc = hpcExec(new double[][]{d, gamma, beta},
             new int[][]{{N, C}, {C}, {C}},
-            leaves -> leaves[0].batchNorm(leaves[1], leaves[2], 1e-5).sum());
+            leaves -> leaves[0].batchNorm(leaves[1], leaves[2], 1e-5f).sum());
         assertMatch("batchNorm", cpu, hpc);
     }
 
@@ -290,10 +298,10 @@ public class HpcContractTest {
         double[] beta = rand(C);
         CpuResult cpu = cpuRef(new double[][]{d, gamma, beta},
             new int[][]{{N, C, L}, {C}, {C}},
-            leaves -> leaves[0].groupNorm(2, leaves[1], leaves[2], 1e-5).sum());
+            leaves -> leaves[0].groupNorm(2, leaves[1], leaves[2], 1e-5f).sum());
         HpcResult hpc = hpcExec(new double[][]{d, gamma, beta},
             new int[][]{{N, C, L}, {C}, {C}},
-            leaves -> leaves[0].groupNorm(2, leaves[1], leaves[2], 1e-5).sum());
+            leaves -> leaves[0].groupNorm(2, leaves[1], leaves[2], 1e-5f).sum());
         assertMatch("groupNorm", cpu, hpc);
     }
 

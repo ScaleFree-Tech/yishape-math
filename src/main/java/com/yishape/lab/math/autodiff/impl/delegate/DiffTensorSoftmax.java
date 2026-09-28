@@ -10,8 +10,8 @@ import java.util.function.DoubleUnaryOperator;
 
 import com.yishape.lab.math.autodiff.IDiffTensor;
 import com.yishape.lab.math.autodiff.IDiffVector;
-import com.yishape.lab.math.compute.DoubleFlatGemm;
-import com.yishape.lab.math.compute.DoubleVectorComputer;
+import com.yishape.lab.math.compute.FloatFlatGemm;
+import com.yishape.lab.math.compute.FloatVectorComputer;
 import com.yishape.lab.math.compute.gpu.GpuActivation;
 import com.yishape.lab.math.compute.gpu.GpuReduce;
 import com.yishape.lab.math.compute.hpc.HpcIm2col;
@@ -21,16 +21,16 @@ import com.yishape.lab.math.compute.hpc.HpcGridSample;
 import com.yishape.lab.math.compute.hpc.HpcTrapezoidalScan;
 import com.yishape.lab.math.compute.ops.BinaryOperation;
 import com.yishape.lab.math.compute.ops.UniversalOperation;
-import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.IMatrix;
 import com.yishape.lab.math.linalg.tensor.EinsumParser;
-import com.yishape.lab.math.linalg.tensor.IDoubleTensor;
-import com.yishape.lab.math.linalg.tensor.RereDoubleTensor;
+import com.yishape.lab.math.linalg.tensor.IFloatTensor;
+import com.yishape.lab.math.linalg.tensor.RereFloatTensor;
 import com.yishape.lab.math.linalg.tensor.TensorShape;
 import com.yishape.lab.math.compute.gpu.GpuGroupNorm;
 import com.yishape.lab.math.linalg.Linalg;
 import com.yishape.lab.math.autodiff.AD;
-import com.yishape.lab.math.autodiff.impl.AutodiffBufferPool;
+import com.yishape.lab.math.autodiff.impl.FloatAutodiffBufferPool;
 import com.yishape.lab.math.autodiff.impl.ConstantDiffTensor;
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 
@@ -41,7 +41,7 @@ import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 public final class DiffTensorSoftmax {
     private DiffTensorSoftmax() { /* utility class */ }
 
-    private static final DoubleVectorComputer COMPUTER = new DoubleVectorComputer();
+    private static final FloatVectorComputer COMPUTER = new FloatVectorComputer();
 
 // ==================== Softmax / logSoftmax ====================
 
@@ -55,21 +55,22 @@ public static IDiffTensor softmax(RereDiffTensor tensor, int dim) {
     int inner = 1;
     for (int i = d + 1; i < tensor.rank(); i++) inner *= s[i];
 
-    double[] inData = tensor.value.toDoubleArray();
+    float[] inData = tensor.value.toFloatArray();
     // Compute softmax: out = exp(x - max) / sum(exp(x - max))
-    double[] out = new double[inData.length];
+    float[] out = new float[inData.length];
     for (int o = 0; o < outer; o++) {
         for (int i = 0; i < inner; i++) {
-            double maxVal = Double.NEGATIVE_INFINITY;
+            float maxVal = Float.NEGATIVE_INFINITY;
             for (int r = 0; r < reduce; r++) {
-                double v = inData[(o * reduce + r) * inner + i];
+                float v = inData[(o * reduce + r) * inner + i];
                 if (v > maxVal) maxVal = v;
             }
-            double sumExp = 0;
+            float sumExp = 0;
             for (int r = 0; r < reduce; r++) {
                 int idx = (o * reduce + r) * inner + i;
-                out[idx] = Math.exp(inData[idx] - maxVal);
-                sumExp += out[idx];
+                float expVal = (float) Math.exp(inData[idx] - maxVal);
+                out[idx] = expVal;
+                sumExp += expVal;
             }
             for (int r = 0; r < reduce; r++) {
                 int idx = (o * reduce + r) * inner + i;
@@ -78,21 +79,21 @@ public static IDiffTensor softmax(RereDiffTensor tensor, int dim) {
         }
     }
     int fOuter = outer, fReduce = reduce, fInner = inner;
-    double[] sm = out.clone();
+    float[] sm = out.clone();
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor input = self.inputs.get(0);
         int total = fOuter * fReduce * fInner;
-        double[] inGrad = AutodiffBufferPool.acquire(total);
+        float[] inGrad = FloatAutodiffBufferPool.acquire(total);
         for (int o = 0; o < fOuter; o++) {
             for (int i = 0; i < fInner; i++) {
-                double dot = 0;
+                float dot = 0;
                 for (int r = 0; r < fReduce; r++) {
                     int idx = (o * fReduce + r) * fInner + i;
                     dot += self.grad[idx] * sm[idx];
                 }
                 for (int r = 0; r < fReduce; r++) {
                     int idx = (o * fReduce + r) * fInner + i;
-                    inGrad[idx] = sm[idx] * (self.grad[idx] - dot);
+                    inGrad[idx] = (float) (sm[idx] * (self.grad[idx] - dot));
                 }
             }
         }
@@ -100,11 +101,11 @@ public static IDiffTensor softmax(RereDiffTensor tensor, int dim) {
     };
     RereDiffTensor softmaxResult = new RereDiffTensor(out, s, List.of(tensor), bw, "softmax");
     // Symbolic backward: dx = y * (g - broadcast_sum_over_dim(y * g, dim)) (tape-of-tape)
-    final double[] smSym = sm.clone();
+    final float[] smSym = sm.clone();
     final int[] symShape = s.clone();
     final int symDim = d;
     softmaxResult.symbolicBackwardFn = g -> {
-        IDiffTensor yRef = tensor.mul(0.0).add(IDiffTensor.constantTensor(smSym, symShape));
+        IDiffTensor yRef = tensor.mul(0.0f).add(IDiffTensor.constantTensor(smSym, symShape));
         IDiffTensor weighted = yRef.mul(g);
         IDiffTensor weightedSum = weighted.sum(symDim, true);  // keepdim=true for broadcast
         return new IDiffTensor[]{ yRef.mul(g.sub(weightedSum)) };
@@ -119,9 +120,9 @@ public static IDiffTensor logSoftmax(RereDiffTensor tensor, int dim) {
     if (!(sm instanceof RereDiffTensor rsm)) return tensor.toNonDiff(tensor.value.logSoftmax(d));
 
     // Compute log(sm) forward, with proper backward
-    double[] smData = rsm.value.toDoubleArray();
-    double[] logData = new double[smData.length];
-    for (int i = 0; i < smData.length; i++) logData[i] = Math.log(Math.max(smData[i], 1e-15));
+    float[] smData = rsm.value.toFloatArray();
+    float[] logData = new float[smData.length];
+    for (int i = 0; i < smData.length; i++) logData[i] = (float) Math.log(Math.max(smData[i], 1e-15));
 
     int[] s = tensor.shape();
     int outer = 1;
@@ -131,21 +132,21 @@ public static IDiffTensor logSoftmax(RereDiffTensor tensor, int dim) {
     for (int i = d + 1; i < tensor.rank(); i++) inner *= s[i];
 
     int fOuter = outer, fReduce = reduce, fInner = inner;
-    double[] fSmData = smData;
+    float[] fSmData = smData;
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor input = self.inputs.get(0);
         int total = fOuter * fReduce * fInner;
-        double[] inGrad = AutodiffBufferPool.acquire(total);
+        float[] inGrad = FloatAutodiffBufferPool.acquire(total);
         for (int o = 0; o < fOuter; o++) {
             for (int i = 0; i < fInner; i++) {
-                double gSum = 0;
+                float gSum = 0;
                 for (int r = 0; r < fReduce; r++) {
                     int idx = (o * fReduce + r) * fInner + i;
                     gSum += self.grad[idx];
                 }
                 for (int r = 0; r < fReduce; r++) {
                     int idx = (o * fReduce + r) * fInner + i;
-                    inGrad[idx] = self.grad[idx] - fSmData[idx] * gSum;
+                    inGrad[idx] = (float) (self.grad[idx] - fSmData[idx] * gSum);
                 }
             }
         }
@@ -153,18 +154,18 @@ public static IDiffTensor logSoftmax(RereDiffTensor tensor, int dim) {
     };
     RereDiffTensor logSmResult = new RereDiffTensor(logData, s, List.of(tensor), bw, "logSoftmax");
     // Symbolic backward: dx = g - sm * broadcast_sum(g, dim) (tape-of-tape)
-    final double[] lsSmData = fSmData.clone();
+    final float[] lsSmData = fSmData.clone();
     final int[] lsShape = s.clone();
     final int lsDim = d;
     logSmResult.symbolicBackwardFn = g -> {
-        IDiffTensor smRef = tensor.mul(0.0).add(IDiffTensor.constantTensor(lsSmData, lsShape));
+        IDiffTensor smRef = tensor.mul(0.0f).add(IDiffTensor.constantTensor(lsSmData, lsShape));
         IDiffTensor gSum = g.sum(lsDim, true);
         return new IDiffTensor[]{ g.sub(smRef.mul(gSum)) };
     };
     return logSmResult;
 }
 
-public static IDiffTensor softmaxCrossEntropy(RereDiffTensor tensor, IDoubleTensor labels, int dim) {
+public static IDiffTensor softmaxCrossEntropy(RereDiffTensor tensor, IFloatTensor labels, int dim) {
     int d = (dim < 0 ? dim + tensor.rank() : dim);
     int[] s = tensor.shape();
     int r = tensor.rank();
@@ -175,48 +176,48 @@ public static IDiffTensor softmaxCrossEntropy(RereDiffTensor tensor, IDoubleTens
     for (int i = d + 1; i < r; i++) innerSize *= s[i];
     int totalSamples = outerSize * innerSize;
 
-    double[] logits = tensor.value.toDoubleArray();
-    double[] labelData = labels instanceof RereDiffTensor rl ? rl.value.toDoubleArray() : labels.toDoubleArray();
+    float[] logits = tensor.value.toFloatArray();
+    float[] labelData = labels instanceof RereDiffTensor rl ? rl.value.toFloatArray() : labels.toFloatArray();
 
-    double[] softmax = new double[logits.length];
-    double totalLoss = 0;
+    float[] softmax = new float[logits.length];
+    float totalLoss = 0;
     for (int o = 0; o < outerSize; o++) {
         for (int in = 0; in < innerSize; in++) {
             int base = (o * classSize) * innerSize + in;
-            double mx = Double.NEGATIVE_INFINITY;
+            float mx = Float.NEGATIVE_INFINITY;
             for (int c = 0; c < classSize; c++) {
-                double v = logits[base + c * innerSize];
+                float v = logits[base + c * innerSize];
                 if (v > mx) mx = v;
             }
-            double sumExp = 0;
+            float sumExp = 0;
             for (int c = 0; c < classSize; c++) {
-                double ex = Math.exp(logits[base + c * innerSize] - mx);
+                float ex = (float) Math.exp(logits[base + c * innerSize] - mx);
                 softmax[base + c * innerSize] = ex;
                 sumExp += ex;
             }
-            double invSum = 1.0 / sumExp;
+            float invSum = 1.0f / sumExp;
             for (int c = 0; c < classSize; c++) {
                 softmax[base + c * innerSize] *= invSum;
-                double p = softmax[base + c * innerSize];
-                double y = labelData[base + c * innerSize];
-                totalLoss += -y * Math.log(Math.max(p, 1e-30));
+                float p = softmax[base + c * innerSize];
+                float y = labelData[base + c * innerSize];
+                totalLoss += -y * (float) Math.log(Math.max(p, 1e-30));
             }
         }
     }
-    double meanLoss = totalLoss / totalSamples;
-    double[] resultData = new double[] { meanLoss };
+    float meanLoss = totalLoss / totalSamples;
+    float[] resultData = new float[] { (float) meanLoss };
     int[] resultShape = new int[] { 1 };
 
-    if (!tensor.requiresGrad) return new ConstantDiffTensor(new RereDoubleTensor(resultData, resultShape));
+    if (!tensor.requiresGrad) return new ConstantDiffTensor(new RereFloatTensor(resultData, resultShape));
 
     int fOuter = outerSize, fClassSize = classSize, fInner = innerSize, fTotal = totalSamples;
-    double[] fSoftmax = softmax;
-    double[] fLabelData = labelData;
+    float[] fSoftmax = softmax;
+    float[] fLabelData = labelData;
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor input = self.inputs.get(0);
-        double gradScale = self.grad[0] / fTotal;
+        float gradScale = self.grad[0] / fTotal;
         int m = fSoftmax.length;
-        double[] inGrad = AutodiffBufferPool.acquire(m);
+        float[] inGrad = FloatAutodiffBufferPool.acquire(m);
         // inGrad = gradScale * (softmax - label) — routed through the acceleration
         // chain (§7a) instead of a hand-written per-element loop. The arithmetic
         // runs on the tight input arrays (length m), NOT on the pooled inGrad
@@ -224,10 +225,10 @@ public static IDiffTensor softmaxCrossEntropy(RereDiffTensor tensor, IDoubleTens
         // accgradfrompooled-pooled-buffer-size-mismatch), which would break the
         // length-checked binary op. The result is then copied into the pooled
         // buffer for accGradFromPooled, which reads only [0, m).
-        double[] labelSlice = fLabelData.length == m ? fLabelData
+        float[] labelSlice = fLabelData.length == m ? fLabelData
             : java.util.Arrays.copyOfRange(fLabelData, 0, m);
-        double[] diff = COMPUTER.binaryOperate(fSoftmax, labelSlice, BinaryOperation.SUBTRACT);
-        COMPUTER.binaryOperateInPlace(diff, gradScale, BinaryOperation.MULTIPLY);
+        float[] diff = COMPUTER.binaryOperate(fSoftmax, labelSlice, BinaryOperation.SUBTRACT);
+        diff = COMPUTER.binaryOperate(diff, gradScale, BinaryOperation.MULTIPLY);
         System.arraycopy(diff, 0, inGrad, 0, m);
         input.accGradFromPooled(inGrad, m);
     };
@@ -259,26 +260,26 @@ public static IDiffTensor softmaxCrossEntropySparse(RereDiffTensor tensor, int[]
             "labels length " + labels.length + " != totalSamples " + totalSamples);
     }
 
-    double[] logits = tensor.value.toDoubleArray();
+    float[] logits = tensor.value.toFloatArray();
 
     // Forward: softmax → -log(softmax[target]) → mean
-    double[] softmax = new double[logits.length];
-    double totalLoss = 0;
+    float[] softmax = new float[logits.length];
+    float totalLoss = 0;
     for (int o = 0; o < outerSize; o++) {
         for (int in = 0; in < innerSize; in++) {
             int base = (o * classSize) * innerSize + in;
-            double mx = Double.NEGATIVE_INFINITY;
+            float mx = Float.NEGATIVE_INFINITY;
             for (int c = 0; c < classSize; c++) {
-                double v = logits[base + c * innerSize];
+                float v = logits[base + c * innerSize];
                 if (v > mx) mx = v;
             }
-            double sumExp = 0;
+            float sumExp = 0;
             for (int c = 0; c < classSize; c++) {
-                double ex = Math.exp(logits[base + c * innerSize] - mx);
+                float ex = (float) Math.exp(logits[base + c * innerSize] - mx);
                 softmax[base + c * innerSize] = ex;
                 sumExp += ex;
             }
-            double invSum = 1.0 / sumExp;
+            float invSum = 1.0f / sumExp;
             int t = labels[o * innerSize + in];
             if (t < 0 || t >= classSize) {
                 throw new IllegalArgumentException(
@@ -287,19 +288,19 @@ public static IDiffTensor softmaxCrossEntropySparse(RereDiffTensor tensor, int[]
             for (int c = 0; c < classSize; c++) {
                 softmax[base + c * innerSize] *= invSum;
             }
-            double pt = softmax[base + t * innerSize];
-            totalLoss += -Math.log(Math.max(pt, 1e-30));
+            float pt = softmax[base + t * innerSize];
+            totalLoss += -(float) Math.log(Math.max(pt, 1e-30f));
         }
     }
-    double meanLoss = totalLoss / totalSamples;
-    double[] resultData = new double[] { meanLoss };
+    float meanLoss = totalLoss / totalSamples;
+    float[] resultData = new float[] { (float) meanLoss };
     int[] resultShape = new int[] { 1 };
 
-    if (!tensor.requiresGrad) return new ConstantDiffTensor(new RereDoubleTensor(resultData, resultShape));
+    if (!tensor.requiresGrad) return new ConstantDiffTensor(new RereFloatTensor(resultData, resultShape));
 
-    // Convert sparse int[] labels to a double[] tensor for GPU graph serialization.
+    // Convert sparse int[] labels to a float[] tensor for GPU graph serialization.
     // GPU expects 2 inputs: (logits, labels). Labels are float(d) class indices.
-    double[] labelsDouble = new double[labels.length];
+    float[] labelsDouble = new float[labels.length];
     for (int i = 0; i < labels.length; i++) labelsDouble[i] = labels[i];
     RereDiffTensor labelsTensor = new RereDiffTensor(labelsDouble, new int[]{labels.length});
     // Labels are non-differentiable: detach ensures graph executor doesn't accumulate
@@ -307,13 +308,13 @@ public static IDiffTensor softmaxCrossEntropySparse(RereDiffTensor tensor, int[]
     labelsTensor.setRequiresGrad(false);
 
     int fOuter = outerSize, fClassSize = classSize, fInner = innerSize, fTotal = totalSamples;
-    double[] fSoftmax = softmax;
+    float[] fSoftmax = softmax;
     int[] fLabels = labels.clone();
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor input = self.inputs.get(0);
-        double gradScale = self.grad[0] / fTotal;
+        float gradScale = self.grad[0] / fTotal;
         int m = fSoftmax.length;
-        double[] inGrad = AutodiffBufferPool.acquire(m);
+        float[] inGrad = FloatAutodiffBufferPool.acquire(m);
         System.arraycopy(fSoftmax, 0, inGrad, 0, m);
         // Subtract 1 at target positions: grad = (softmax - oneHot) / totalSamples.
         // The scatter over sparse label positions is a structural index update (not a
@@ -323,10 +324,10 @@ public static IDiffTensor softmaxCrossEntropySparse(RereDiffTensor tensor, int[]
             for (int in = 0; in < fInner; in++) {
                 int t = fLabels[o * fInner + in];
                 int idx = (o * fClassSize + t) * fInner + in;
-                inGrad[idx] -= 1.0;
+                inGrad[idx] -= 1.0f;
             }
         }
-        COMPUTER.binaryOperateInPlace(inGrad, gradScale, BinaryOperation.MULTIPLY);
+        inGrad = COMPUTER.binaryOperate(inGrad, gradScale, BinaryOperation.MULTIPLY);
         input.accGradFromPooled(inGrad, m);
     };
     return new RereDiffTensor(resultData, resultShape, List.of(tensor, labelsTensor), bw, "softmaxCrossEntropySparse");
@@ -344,11 +345,11 @@ public static IDiffTensor cumsum(RereDiffTensor tensor, int dim) {
     int inner = 1;
     for (int i = d + 1; i < tensor.rank(); i++) inner *= s[i];
 
-    double[] vals = tensor.value.toDoubleArray();
-    double[] result = new double[vals.length];
+    float[] vals = tensor.value.toFloatArray();
+    float[] result = new float[vals.length];
     for (int o = 0; o < outer; o++) {
         for (int i = 0; i < inner; i++) {
-            double sum = 0;
+            float sum = 0;
             for (int r = 0; r < reduce; r++) {
                 int idx = (o * reduce + r) * inner + i;
                 sum += vals[idx];
@@ -360,10 +361,10 @@ public static IDiffTensor cumsum(RereDiffTensor tensor, int dim) {
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor input = self.inputs.get(0);
         int total = fOuter * fReduce * fInner;
-        double[] inGrad = AutodiffBufferPool.acquire(total);
+        float[] inGrad = FloatAutodiffBufferPool.acquire(total);
         for (int o = 0; o < fOuter; o++) {
             for (int i = 0; i < fInner; i++) {
-                double cum = 0;
+                float cum = 0;
                 for (int r = fReduce - 1; r >= 0; r--) {
                     int idx = (o * fReduce + r) * fInner + i;
                     cum += self.grad[idx];
@@ -386,11 +387,11 @@ public static IDiffTensor cumprod(RereDiffTensor tensor, int dim) {
     int inner = 1;
     for (int i = d + 1; i < tensor.rank(); i++) inner *= s[i];
 
-    double[] vals = tensor.value.toDoubleArray();
-    double[] result = new double[vals.length];
+    float[] vals = tensor.value.toFloatArray();
+    float[] result = new float[vals.length];
     for (int o = 0; o < outer; o++) {
         for (int i = 0; i < inner; i++) {
-            double prod = 1;
+            float prod = 1;
             for (int r = 0; r < reduce; r++) {
                 int idx = (o * reduce + r) * inner + i;
                 prod *= vals[idx];
@@ -399,36 +400,36 @@ public static IDiffTensor cumprod(RereDiffTensor tensor, int dim) {
         }
     }
     int fOuter = outer, fReduce = reduce, fInner = inner;
-    double[] savedVals = vals;
-    double[] savedResult = result;
+    float[] savedVals = vals;
+    float[] savedResult = result;
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor input = self.inputs.get(0);
         int total = fOuter * fReduce * fInner;
-        double[] inGrad = AutodiffBufferPool.acquire(total);
+        float[] inGrad = FloatAutodiffBufferPool.acquire(total);
         for (int o = 0; o < fOuter; o++) {
             for (int i = 0; i < fInner; i++) {
                 // Correct formula for cumprod backward (handles zeros):
                 // If fwd[r]!=0: dx[r] = totalFrom[r]/fwd[r]
                 // If fwd[r]=0:   dx[r] = prefix + sum_{k>r, fwd[k]!=0} prefix * suffix(k)
                 // totalFrom: backward cumulative sum of y (structural DP, sequential).
-                double[] totalFrom = new double[fReduce];
+                float[] totalFrom = new float[fReduce];
                 totalFrom[fReduce - 1] = savedResult[(o * fReduce + fReduce - 1) * fInner + i];
                 for (int r = fReduce - 2; r >= 0; r--) {
                     totalFrom[r] = savedResult[(o * fReduce + r) * fInner + i] + totalFrom[r + 1];
                 }
-                double prefix = 1.0;
+                float prefix = 1.0f;
                 for (int r = 0; r < fReduce; r++) {
                     int idx = (o * fReduce + r) * fInner + i;
-                    if (Math.abs(savedVals[idx]) > 1e-15) {
+                    if (Math.abs(savedVals[idx]) > 1e-15f) {
                         inGrad[idx] = totalFrom[r] / savedVals[idx];
                     } else {
                         // fwd[r]=0: dx[r] = prefix * (1 + sum_{k>r} x[r+1]*...*x[k])
                         //   = x[0]*...*x[r-1] + sum_{k>r, x[k]!=0} x[0]*...*x[k-1]
                         inGrad[idx] = prefix; // k=r term
-                        double suffix = 1.0;
+                        float suffix = 1.0f;
                         for (int k = r + 1; k < fReduce; k++) {
                             int kidx = (o * fReduce + k) * fInner + i;
-                            if (Math.abs(savedVals[kidx]) > 1e-15) {
+                            if (Math.abs(savedVals[kidx]) > 1e-15f) {
                                 suffix *= savedVals[kidx]; // suffix = x[r+1]*...*x[k] (inclusive)
                                 inGrad[idx] += prefix * suffix;
                             }
@@ -446,12 +447,12 @@ public static IDiffTensor cumprod(RereDiffTensor tensor, int dim) {
 // ==================== argmax / argmin ====================
 
 public static IDiffTensor argmax(RereDiffTensor tensor, int dim) {
-    IDoubleTensor r = tensor.value.argmax(dim);
+    IFloatTensor r = tensor.value.argmax(dim);
     return tensor.toNonDiff(r);
 }
 
 public static IDiffTensor argmin(RereDiffTensor tensor, int dim) {
-    IDoubleTensor r = tensor.value.argmin(dim);
+    IFloatTensor r = tensor.value.argmin(dim);
     return tensor.toNonDiff(r);
 }
 

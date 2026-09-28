@@ -85,17 +85,17 @@ public final class NativeGraphValidator {
         root.backward();
         double maxDiff = 0.0;
         for (int i = 0; i < r.leaves().size(); i++) {
-            double[] nativeG = r.grads().get(i);
-            double[] cpuG = r.leaves().get(i).gradData();
+            float[] nativeG = r.grads().get(i);
+            float[] cpuG = r.leaves().get(i).gradData();
             if (cpuG == null) {
-                return new Result(true, false, Double.NaN, tolerance, "leaf " + i + " CPU grad is null");
+                return new Result(true, false, Float.NaN, tolerance, "leaf " + i + " CPU grad is null");
             }
             if (nativeG.length != cpuG.length) {
-                return new Result(true, false, Double.NaN, tolerance,
+                return new Result(true, false, Float.NaN, tolerance,
                     "leaf " + i + " length mismatch: native=" + nativeG.length + " cpu=" + cpuG.length);
             }
             for (int j = 0; j < nativeG.length; j++) {
-                double d = Math.abs(nativeG[j] - cpuG[j]);
+                float d = (float)Math.abs(nativeG[j] - cpuG[j]);
                 if (d > maxDiff) maxDiff = d;
             }
         }

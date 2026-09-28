@@ -181,7 +181,7 @@ public class Opts implements Serializable{
      * @throws IllegalArgumentException 如果任何参数无效 / If any parameter is invalid
      */
     public static IOnlineOptimizer onlineAdam(double learningRate, double beta1, double beta2) {
-        return new RereOnlineAdam(learningRate, beta1, beta2);
+        return new RereOnlineAdam((float)learningRate, (float)beta1, (float)beta2);
     }
     
     /**
@@ -204,7 +204,7 @@ public class Opts implements Serializable{
     }
 
     public static IOnlineOptimizer onlineAdamW(double learningRate, double beta1, double beta2, double weightDecay) {
-        return new RereOnlineAdamW(learningRate, beta1, beta2, weightDecay);
+        return new RereOnlineAdamW((float)learningRate, (float)beta1, (float)beta2, (float)weightDecay);
     }
 
     /**
@@ -216,7 +216,7 @@ public class Opts implements Serializable{
     }
 
     public static IOnlineOptimizer onlineRMSprop(double learningRate, double alpha) {
-        return new RereOnlineRMSprop(learningRate, alpha);
+        return new RereOnlineRMSprop((float)learningRate, (float)alpha);
     }
 
     public static IOnlineOptimizer onlineSGD() {
@@ -232,7 +232,7 @@ public class Opts implements Serializable{
     }
 
     public static IOnlineOptimizer onlineAdagrad(double learningRate) {
-        return new RereOnlineAdagrad(learningRate);
+        return new RereOnlineAdagrad((float)learningRate);
     }
 
     /**
@@ -244,7 +244,7 @@ public class Opts implements Serializable{
     }
 
     public static IOnlineOptimizer onlineAdadelta(double rho) {
-        return new RereOnlineAdadelta(rho);
+        return new RereOnlineAdadelta((float)rho);
     }
 
     /**
@@ -256,7 +256,7 @@ public class Opts implements Serializable{
     }
 
     public static IOnlineOptimizer onlineLAMB(double learningRate, double beta1, double beta2, double weightDecay) {
-        return new RereOnlineLAMB(learningRate, beta1, beta2, weightDecay);
+        return new RereOnlineLAMB((float)learningRate, (float)beta1, (float)beta2, (float)weightDecay);
     }
 
     /**

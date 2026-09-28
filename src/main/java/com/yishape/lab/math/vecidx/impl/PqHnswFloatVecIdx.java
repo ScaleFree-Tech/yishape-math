@@ -22,16 +22,17 @@ import java.util.Set;
 import java.util.concurrent.locks.StampedLock;
 import java.util.function.Predicate;
 import com.yishape.lab.math.vecidx.IDisMetric;
-import com.yishape.lab.math.vecidx.IFloatVecIdx;
-import com.yishape.lab.math.vecidx.IMutableVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
 
 /**
  * PQ + HNSW 组合向量索引：Rust HNSW 图导航 + PQ 编码 + 精确重排序。
  *
- * <p>HNSW 图构建和搜索委托给 {@link RustHnswFloatVecIdx}（自动使用 Rust 后端），
+ * <p>HNSW 图构建和搜索委托给 {@link RereHnswFloatVecIdx}（性能最优的 HNSW 实现），
  * PQ 编码用于内存压缩和未来的 ADC 快速距离近似。</p>
  */
-public class PqHnswFloatVecIdx implements IFloatVecIdx, IMutableVecIdx<Float> {
+public class PqHnswFloatVecIdx implements IMutableFloatVecIdx {
 
     private static final long serialVersionUID = 1L;
 
@@ -60,8 +61,8 @@ public class PqHnswFloatVecIdx implements IFloatVecIdx, IMutableVecIdx<Float> {
     private float[][] rotation;
     private float[][] rotationT;
 
-    // Rust HNSW 委托
-    private RustHnswFloatVecIdx hnswIndex;
+    // HNSW 委托
+    private RereHnswFloatVecIdx hnswIndex;
 
     // 紧凑数组形式的 PQ 码 + 对应 id（用于 ADC 全扫描，避免 HashMap 迭代分配）
     private byte[][] codesArr;
@@ -126,8 +127,8 @@ public class PqHnswFloatVecIdx implements IFloatVecIdx, IMutableVecIdx<Float> {
         }
         this.codesCount = ids.length;
 
-        // 委托 Rust HNSW 构建图（使用原始归一化向量 + 精确距离）
-        this.hnswIndex = new RustHnswFloatVecIdx(normalizedData, ids, metric, this.options);
+        // 委托 RereHnswFloatVecIdx 构建图（性能最优）
+        this.hnswIndex = new RereHnswFloatVecIdx(normalizedData, ids, metric, this.options);
     }
 
     public PqHnswFloatVecIdx(float[][] data, String[] ids,
@@ -516,7 +517,7 @@ public class PqHnswFloatVecIdx implements IFloatVecIdx, IMutableVecIdx<Float> {
         return result;
     }
 
-    // ==================== IFloatVecIdx / IMutableVecIdx API ====================
+    // ==================== IMutableFloatVecIdx / IMutableVecIdx API ====================
 
     @Override
     public int dimensions() {

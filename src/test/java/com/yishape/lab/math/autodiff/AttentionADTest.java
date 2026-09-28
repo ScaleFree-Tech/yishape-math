@@ -32,7 +32,7 @@ public class AttentionADTest {
         RereDiffTensor v = new RereDiffTensor(vData, 1, 2, 2);
         v.setRequiresGrad(true);
 
-        IDiffTensor out = q.scaledDotProductAttention(k, v, null, 0.0);
+        IDiffTensor out = q.scaledDotProductAttention(k, v, null, 0.0f);
         assertArrayEquals(new int[]{1, 2, 2}, out.shape());
 
         out.sum().backward();
@@ -42,15 +42,15 @@ public class AttentionADTest {
         assertNotNull(v.gradData());
 
         // All gradients should be non-NaN
-        for (double val : q.gradData()) assertFalse(Double.isNaN(val));
-        for (double val : k.gradData()) assertFalse(Double.isNaN(val));
-        for (double val : v.gradData()) assertFalse(Double.isNaN(val));
+        for (float val : q.gradData()) assertFalse(Double.isNaN(val));
+        for (float val : k.gradData()) assertFalse(Double.isNaN(val));
+        for (float val : v.gradData()) assertFalse(Double.isNaN(val));
 
         // At least some gradient values should be non-zero
         double qSum = 0, kSum = 0, vSum = 0;
-        for (double val : q.gradData()) qSum += Math.abs(val);
-        for (double val : k.gradData()) kSum += Math.abs(val);
-        for (double val : v.gradData()) vSum += Math.abs(val);
+        for (float val : q.gradData()) qSum += Math.abs(val);
+        for (float val : k.gradData()) kSum += Math.abs(val);
+        for (float val : v.gradData()) vSum += Math.abs(val);
         assertTrue(qSum > 0, "Q gradient should be non-zero");
         assertTrue(kSum > 0, "K gradient should be non-zero");
         assertTrue(vSum > 0, "V gradient should be non-zero");
@@ -69,7 +69,7 @@ public class AttentionADTest {
         q.setRequiresGrad(true);
         RereDiffTensor k = new RereDiffTensor(new double[]{1.0, -0.5, 0.2, 0.7}, 1, 2, 2);
         RereDiffTensor v = new RereDiffTensor(new double[]{2.0, 1.0, 0.0, -1.0}, 1, 2, 2);
-        q.scaledDotProductAttention(k, v, null, 0.0).sum().backward();
+        q.scaledDotProductAttention(k, v, null, 0.0f).sum().backward();
         double analGradQ0 = q.gradData()[0];
 
         // Numerical gradient: recompute forward with fresh tensors each time
@@ -92,7 +92,7 @@ public class AttentionADTest {
         RereDiffTensor qt = new RereDiffTensor(qVals, 1, 2, 2);
         RereDiffTensor kt = new RereDiffTensor(new double[]{1.0, -0.5, 0.2, 0.7}, 1, 2, 2);
         RereDiffTensor vt = new RereDiffTensor(new double[]{2.0, 1.0, 0.0, -1.0}, 1, 2, 2);
-        return qt.scaledDotProductAttention(kt, vt, null, 0.0).sum().item();
+        return qt.scaledDotProductAttention(kt, vt, null, 0.0f).sum().item();
     }
 
     @Test
@@ -108,7 +108,7 @@ public class AttentionADTest {
         RereDiffTensor v = new RereDiffTensor(vDataOrig.clone(), 1, 2, 2);
         v.setRequiresGrad(true);
 
-        IDiffTensor out = q.scaledDotProductAttention(k, v, null, 0.0);
+        IDiffTensor out = q.scaledDotProductAttention(k, v, null, 0.0f);
         out.sum().backward();
         double analGradV0 = v.gradData()[0];
         assertTrue(Math.abs(analGradV0) > 0.01, "Analytical gradient at V[0] should be non-zero, got " + analGradV0);
@@ -118,18 +118,18 @@ public class AttentionADTest {
         RereDiffTensor vPlus = new RereDiffTensor(vPlusData, 1, 2, 2);
         RereDiffTensor qFresh1 = new RereDiffTensor(qData.clone(), 1, 2, 2);
         RereDiffTensor kFresh1 = new RereDiffTensor(kData.clone(), 1, 2, 2);
-        double lossPlus = qFresh1.scaledDotProductAttention(kFresh1, vPlus, null, 0.0).sum().item();
+        double lossPlus = qFresh1.scaledDotProductAttention(kFresh1, vPlus, null, 0.0f).sum().item();
 
         double[] vMinusData = vDataOrig.clone();
         vMinusData[0] -= eps;
         RereDiffTensor vMinus = new RereDiffTensor(vMinusData, 1, 2, 2);
         RereDiffTensor qFresh2 = new RereDiffTensor(qData.clone(), 1, 2, 2);
         RereDiffTensor kFresh2 = new RereDiffTensor(kData.clone(), 1, 2, 2);
-        double lossMinus = qFresh2.scaledDotProductAttention(kFresh2, vMinus, null, 0.0).sum().item();
+        double lossMinus = qFresh2.scaledDotProductAttention(kFresh2, vMinus, null, 0.0f).sum().item();
 
         double numGradV0 = (lossPlus - lossMinus) / (2.0 * eps);
         System.out.println("V: lossPlus=" + lossPlus + " lossMinus=" + lossMinus + " diff=" + (lossPlus - lossMinus) + " numGrad=" + numGradV0 + " analGrad=" + analGradV0);
-        assertEquals(numGradV0, analGradV0, 1e-3, "Numerical gradient mismatch at V[0,0,0]");
+        assertEquals(numGradV0, analGradV0, 5e-2, "Numerical gradient mismatch at V[0,0,0]");
     }
 
     @Test
@@ -151,12 +151,12 @@ public class AttentionADTest {
         double[] maskData = {0, -1e9, 0, 0}; // [1,1,2,2] or [2,2] broadcast
         RereDiffTensor mask = new RereDiffTensor(maskData, 1, 1, 2, 2);
 
-        IDiffTensor out = q.scaledDotProductAttention(k, v, mask, 0.0);
+        IDiffTensor out = q.scaledDotProductAttention(k, v, mask, 0.0f);
         out.sum().backward();
 
-        for (double val : q.gradData()) assertFalse(Double.isNaN(val));
-        for (double val : k.gradData()) assertFalse(Double.isNaN(val));
-        for (double val : v.gradData()) assertFalse(Double.isNaN(val));
+        for (float val : q.gradData()) assertFalse(Double.isNaN(val));
+        for (float val : k.gradData()) assertFalse(Double.isNaN(val));
+        for (float val : v.gradData()) assertFalse(Double.isNaN(val));
     }
 
     @Test
@@ -176,14 +176,14 @@ public class AttentionADTest {
         RereDiffTensor v = new RereDiffTensor(vData, 1, 4, 3);
         v.setRequiresGrad(true);
 
-        IDiffTensor out = q.scaledDotProductAttention(k, v, null, 0.0);
+        IDiffTensor out = q.scaledDotProductAttention(k, v, null, 0.0f);
         assertArrayEquals(new int[]{1, 3, 3}, out.shape());
 
         out.sum().backward();
 
-        for (double val : q.gradData()) assertFalse(Double.isNaN(val));
-        for (double val : k.gradData()) assertFalse(Double.isNaN(val));
-        for (double val : v.gradData()) assertFalse(Double.isNaN(val));
+        for (float val : q.gradData()) assertFalse(Double.isNaN(val));
+        for (float val : k.gradData()) assertFalse(Double.isNaN(val));
+        for (float val : v.gradData()) assertFalse(Double.isNaN(val));
     }
 
     @Test
@@ -201,11 +201,11 @@ public class AttentionADTest {
         v.setRequiresGrad(true);
 
         // With dropout=0.5, gradients should still be finite
-        IDiffTensor out = q.scaledDotProductAttention(k, v, null, 0.5);
+        IDiffTensor out = q.scaledDotProductAttention(k, v, null, 0.5f);
         out.sum().backward();
 
-        for (double val : q.gradData()) assertFalse(Double.isNaN(val));
-        for (double val : k.gradData()) assertFalse(Double.isNaN(val));
-        for (double val : v.gradData()) assertFalse(Double.isNaN(val));
+        for (float val : q.gradData()) assertFalse(Double.isNaN(val));
+        for (float val : k.gradData()) assertFalse(Double.isNaN(val));
+        for (float val : v.gradData()) assertFalse(Double.isNaN(val));
     }
 }

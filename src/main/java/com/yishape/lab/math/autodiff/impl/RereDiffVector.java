@@ -8,11 +8,11 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 import com.yishape.lab.math.linalg.IDoubleMatrix;
-import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatMatrix;
+import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.IMatrix;
 import com.yishape.lab.math.linalg.IVector;
-import com.yishape.lab.math.linalg.RereDoubleVector;
-import com.yishape.lab.math.linalg.tensor.RereDoubleTensor;
+import com.yishape.lab.math.linalg.tensor.RereFloatTensor;
 import com.yishape.lab.util.YishapeLogger;
 import com.yishape.lab.math.autodiff.IDiffVector;
 import com.yishape.lab.math.autodiff.IDiffMatrix;
@@ -49,14 +49,21 @@ public class RereDiffVector implements IDiffVector, Serializable {
         this.tensor = tensor;
     }
 
-    /** Create a leaf vector from an IDoubleVector. The underlying data is NOT defensively copied. */
-    public RereDiffVector(IDoubleVector value) {
+    /** Create a leaf vector from an IFloatVector. The underlying data is NOT defensively copied. */
+    public RereDiffVector(IFloatVector value) {
         this(value.getData());
     }
 
-    /** Create a leaf vector from a raw double array. The array is NOT defensively copied. */
-    public RereDiffVector(double[] data) {
+    /** Create a leaf vector from a raw float array. The array is NOT defensively copied. */
+    public RereDiffVector(float[] data) {
         this.tensor = new RereDiffTensor(data, new int[]{data.length});
+    }
+
+    /** Create a leaf vector from a raw double array (backward compat). The array is NOT defensively copied. */
+    public RereDiffVector(double[] data) {
+        float[] fData = new float[data.length];
+        for (int i = 0; i < data.length; i++) fData[i] = (float) data[i];
+        this.tensor = new RereDiffTensor(fData, new int[]{fData.length});
     }
 
     // ==================== Package-private accessors ====================
@@ -73,7 +80,7 @@ public class RereDiffVector implements IDiffVector, Serializable {
     static RereDiffVector wrapSafe(IDiffTensor t) {
         if (t instanceof RereDiffTensor rt) return new RereDiffVector(rt);
         // Constant or non-diff tensor — create a non-diff leaf vector
-        double[] data = t.toDoubleArray();
+        float[] data = t.toFloatArray();
         RereDiffTensor leaf = new RereDiffTensor(data, t.shape());
         leaf.setRequiresGrad(false);
         return new RereDiffVector(leaf);
@@ -82,13 +89,13 @@ public class RereDiffVector implements IDiffVector, Serializable {
     // ==================== Value / gradient access ====================
 
     @Override
-    public IDoubleVector getValue() {
-        return IDoubleVector.of(tensor.value().toDoubleArray());
+    public IFloatVector getValue() {
+        return IFloatVector.of(tensor.value().toFloatArray());
     }
 
     @Override
-    public IDoubleVector getGradient() {
-        return tensor.gradData() != null ? IDoubleVector.of(tensor.gradData().clone()) : null;
+    public IFloatVector getGradient() {
+        return tensor.gradData() != null ? IFloatVector.of(tensor.gradData().clone()) : null;
     }
 
     @Override
@@ -109,12 +116,12 @@ public class RereDiffVector implements IDiffVector, Serializable {
     }
 
     @Override
-    public void backward(IDoubleVector initialGradient) {
+    public void backward(IFloatVector initialGradient) {
         backward(initialGradient, false);
     }
 
     @Override
-    public void backward(IDoubleVector initialGradient, boolean retainGraph) {
+    public void backward(IFloatVector initialGradient, boolean retainGraph) {
         if (!tensor.requiresGrad()) return;
         tensor.setGradData(initialGradient.getData().clone());
         tensor.backwardImpl(retainGraph);
@@ -136,29 +143,29 @@ public class RereDiffVector implements IDiffVector, Serializable {
     }
 
     /** Accumulates gradient into the underlying tensor. */
-    public void accGrad(IDoubleVector grad) {
+    public void accGrad(IFloatVector grad) {
         tensor.accGrad(grad.getData());
     }
 
     /** Takes ownership of a freshly-allocated array, avoiding copy on first gradient accumulation. */
-    public void accGradDirect(double[] data) {
+    public void accGradDirect(float[] data) {
         tensor.accGrad(data);
     }
 
     /** Accumulate from pooled buffer. */
-    public void accGradFromPooled(double[] pooledBuf, int n) {
+    public void accGradFromPooled(float[] pooledBuf, int n) {
         tensor.accGradFromPooled(pooledBuf, n);
     }
 
     /** Updates the leaf value in-place. Only valid on leaf nodes. */
-    public void updateData(double[] newData) {
+    public void updateData(float[] newData) {
         if (!tensor.isLeaf()) {
             throw new IllegalStateException("updateData() is only allowed on leaf nodes");
         }
-        RereDoubleTensor val = tensor.value();
-        double[] dest = val.toDoubleArray();
+        RereFloatTensor val = tensor.value();
+        float[] dest = val.toFloatArray();
         System.arraycopy(newData, 0, dest, 0, Math.min(newData.length, dest.length));
-        tensor.setValue(new RereDoubleTensor(dest, val.shape()));
+        tensor.setValue(new RereFloatTensor(dest, val.shape()));
         tensor.setGradData(null);
     }
 
@@ -179,23 +186,30 @@ public class RereDiffVector implements IDiffVector, Serializable {
      * Package-private: for use by {@link FusedOps}, {@link FusedReductionOps},
      * and other internal AD infrastructure that build graph nodes directly.
      */
-    static RereDiffVector createNonLeaf(double[] data, List<RereDiffVector> inputs,
-                                         Consumer<IDoubleVector> backwardFn) {
+    static RereDiffVector createNonLeaf(float[] data, List<RereDiffVector> inputs,
+                                         Consumer<IFloatVector> backwardFn) {
         List<RereDiffTensor> tensorInputs = new ArrayList<>();
         for (RereDiffVector rv : inputs) {
             tensorInputs.add(rv.tensor);
         }
-        Consumer<RereDiffTensor> tensorBackwardFn = self -> backwardFn.accept(IDoubleVector.of(self.gradData()));
+        Consumer<RereDiffTensor> tensorBackwardFn = self -> backwardFn.accept(IFloatVector.of(self.gradData()));
         RereDiffTensor t = new RereDiffTensor(data, new int[]{data.length}, tensorInputs, tensorBackwardFn, null);
         return new RereDiffVector(t);
     }
 
     // ==================== Static helpers ====================
 
-    public static IDiffVector constant(double[] data) {
+    public static IDiffVector constant(float[] data) {
         RereDiffTensor t = new RereDiffTensor(data.clone(), new int[]{data.length});
         t.setRequiresGrad(false);
         return new RereDiffVector(t);
+    }
+
+    /** Backward-compat: convert double[] to float[] then create constant. */
+    public static IDiffVector constant(double[] data) {
+        float[] fData = new float[data.length];
+        for (int i = 0; i < data.length; i++) fData[i] = (float) data[i];
+        return constant(fData);
     }
 
     // ==================== Higher-order AD ====================
@@ -248,41 +262,41 @@ public class RereDiffVector implements IDiffVector, Serializable {
     // ==================== Arithmetic with scalars ====================
 
     @Override
-    public IDiffVector add(double scalar) {
-        if (scalar == 0.0) return this;  // identity
+    public IDiffVector add(float scalar) {
+        if (scalar == 0.0f) return this;  // identity
         return wrap((RereDiffTensor) tensor.add(scalar));
     }
 
     @Override
-    public IDiffVector sub(double scalar) {
-        if (scalar == 0.0) return this;  // identity
+    public IDiffVector sub(float scalar) {
+        if (scalar == 0.0f) return this;  // identity
         return wrap((RereDiffTensor) tensor.sub(scalar));
     }
 
     @Override
-    public IDiffVector mul(double scalar) {
-        if (scalar == 1.0) return this;  // identity
-        if (scalar == 0.0) {
+    public IDiffVector mul(float scalar) {
+        if (scalar == 1.0f) return this;  // identity
+        if (scalar == 0.0f) {
             // Detached constant — no gradient flow to input
-            double[] zeros = new double[(int) tensor.value().totalSize()];
+            float[] zeros = new float[(int) tensor.value().totalSize()];
             return constant(zeros);
         }
         return wrap((RereDiffTensor) tensor.mul(scalar));
     }
 
     @Override
-    public IDiffVector div(double scalar) {
-        if (scalar == 1.0) return this;  // identity
+    public IDiffVector div(float scalar) {
+        if (scalar == 1.0f) return this;  // identity
         return wrap((RereDiffTensor) tensor.div(scalar));
     }
 
     @Override
-    public IDiffVector rsub(double scalar) {
+    public IDiffVector rsub(float scalar) {
         return wrap((RereDiffTensor) tensor.rsub(scalar));
     }
 
     @Override
-    public IDiffVector rdiv(double scalar) {
+    public IDiffVector rdiv(float scalar) {
         return wrap((RereDiffTensor) tensor.rdiv(scalar));
     }
 
@@ -294,15 +308,21 @@ public class RereDiffVector implements IDiffVector, Serializable {
     }
 
     @Override
-    public IDiffVector pow(double n) {
-        if (n == 1.0) return this;  // identity
-        if (n == 0.0) {
+    public IDiffVector pow(float n) {
+        if (n == 1.0f) return this;  // identity
+        if (n == 0.0f) {
             // x^0 = 1, detached constant
-            double[] ones = new double[(int) tensor.value().totalSize()];
-            java.util.Arrays.fill(ones, 1.0);
+            float[] ones = new float[(int) tensor.value().totalSize()];
+            java.util.Arrays.fill(ones, 1.0f);
             return constant(ones);
         }
         return wrap((RereDiffTensor) tensor.pow(n));
+    }
+
+    /** IFloatVector requires pow(double); delegates to pow(float). */
+    @Override
+    public IFloatVector pow(double m) {
+        return pow((float) m);
     }
 
     // ==================== Element-wise math ====================
@@ -316,18 +336,18 @@ public class RereDiffVector implements IDiffVector, Serializable {
     @Override public IDiffVector sigmoid() { return wrap((RereDiffTensor) tensor.sigmoid()); }
     @Override public IDiffVector relu() { return wrap((RereDiffTensor) tensor.relu()); }
     @Override public IDiffVector gelu() { return wrap((RereDiffTensor) tensor.gelu()); }
-    @Override public IDiffVector leakyRelu(double alpha) { return wrap((RereDiffTensor) tensor.leakyRelu(alpha)); }
-    @Override public IDiffVector elu(double alpha) { return wrap((RereDiffTensor) tensor.elu(alpha)); }
+    @Override public IDiffVector leakyRelu(float alpha) { return wrap((RereDiffTensor) tensor.leakyRelu(alpha)); }
+    @Override public IDiffVector elu(float alpha) { return wrap((RereDiffTensor) tensor.elu(alpha)); }
     @Override public IDiffVector selu() { return wrap((RereDiffTensor) tensor.selu()); }
     @Override public IDiffVector silu() { return wrap((RereDiffTensor) tensor.silu()); }
     @Override public IDiffVector mish() { return wrap((RereDiffTensor) tensor.mish()); }
-    @Override public IDiffVector softplus(double beta) { return wrap((RereDiffTensor) tensor.softplus(beta)); }
-    @Override public IDiffVector hardtanh(double minVal, double maxVal) { return wrap((RereDiffTensor) tensor.hardtanh(minVal, maxVal)); }
-    @Override public IDiffVector clamp(double min, double max) { return wrap((RereDiffTensor) tensor.clamp(min, max)); }
+    @Override public IDiffVector softplus(float beta) { return wrap((RereDiffTensor) tensor.softplus(beta)); }
+    @Override public IDiffVector hardtanh(float minVal, float maxVal) { return wrap((RereDiffTensor) tensor.hardtanh(minVal, maxVal)); }
+    @Override public IDiffVector clamp(float min, float max) { return wrap((RereDiffTensor) tensor.clamp(min, max)); }
     @Override public IDiffVector abs() { return wrap((RereDiffTensor) tensor.abs()); }
     @Override public IDiffVector sqrt() { return wrap((RereDiffTensor) tensor.sqrt()); }
     @Override public IDiffVector square() { return wrap((RereDiffTensor) tensor.square()); }
-    @Override public IDiffVector dropout(double p) { return wrap((RereDiffTensor) tensor.dropout(p)); }
+    @Override public IDiffVector dropout(float p) { return wrap((RereDiffTensor) tensor.dropout(p)); }
 
     // ==================== Normalization (fused) ====================
 
@@ -342,7 +362,7 @@ public class RereDiffVector implements IDiffVector, Serializable {
     }
 
     @Override
-    public IDiffVector layerNorm(IDiffVector gamma, IDiffVector beta, double eps) {
+    public IDiffVector layerNorm(IDiffVector gamma, IDiffVector beta, float eps) {
         RereDiffVector gr = resolveToRere(gamma);
         RereDiffVector br = resolveToRere(beta);
         int features = (int) gr.tensor.value().totalSize();
@@ -358,7 +378,7 @@ public class RereDiffVector implements IDiffVector, Serializable {
     }
 
     @Override
-    public IDiffVector batchNorm(IDiffVector gamma, IDiffVector beta, double eps) {
+    public IDiffVector batchNorm(IDiffVector gamma, IDiffVector beta, float eps) {
         RereDiffVector gr = resolveToRere(gamma);
         RereDiffVector br = resolveToRere(beta);
         int features = (int) gr.tensor.value().totalSize();
@@ -395,7 +415,7 @@ public class RereDiffVector implements IDiffVector, Serializable {
      */
     public IDiffVector scaledDotProductAttention(IDiffVector key, IDiffVector vTensor,
                                                    IDiffVector mask, int[] shape,
-                                                   double dropout) {
+                                                   float dropout) {
         RereDiffVector kv = resolveToRere(key);
         RereDiffVector vv = resolveToRere(vTensor);
         RereDiffVector mv = resolveToRere(mask);
@@ -500,27 +520,27 @@ no vector-level graph construction.
         if (!tensor.isLeaf()) {
             throw new IllegalStateException("addInPlace only allowed on leaf variables");
         }
-        RereDoubleTensor val = tensor.value();
-        double[] data = val.toDoubleArray();
-        double[] otherData = other.toDoubleArray();
-        double[] result = new com.yishape.lab.math.compute.DoubleVectorComputer()
-            .binaryOperate(data, otherData, com.yishape.lab.math.compute.ops.BinaryOperation.ADD);
-        tensor.setValue(new RereDoubleTensor(result, val.shape()));
+        RereFloatTensor val = tensor.value();
+        float[] data = val.toFloatArray();
+        float[] otherF = other.toFloatArray();
+        float[] result = new com.yishape.lab.math.compute.FloatVectorComputer()
+            .binaryOperate(data, otherF, com.yishape.lab.math.compute.ops.BinaryOperation.ADD);
+        tensor.setValue(new RereFloatTensor(result, val.shape()));
         tensor.setGradData(null);
         return this;
     }
 
     @Override
-    public IDiffVector mulInPlace(double scalar) {
+    public IDiffVector mulInPlace(float scalar) {
         if (!tensor.isLeaf()) {
             throw new IllegalStateException("mulInPlace only allowed on leaf variables");
         }
-        RereDoubleTensor val = tensor.value();
-        double[] data = val.toDoubleArray();
+        RereFloatTensor val = tensor.value();
+        float[] data = val.toFloatArray();
         for (int i = 0; i < data.length; i++) {
             data[i] *= scalar;
         }
-        tensor.setValue(new RereDoubleTensor(data, val.shape()));
+        tensor.setValue(new RereFloatTensor(data, val.shape()));
         tensor.setGradData(null);
         return this;
     }
@@ -556,16 +576,16 @@ no vector-level graph construction.
     @Override
     public IDiffVector divideInPlace(double alpha) {
         if (alpha == 1.0) return this;
-        return this.mulInPlace(1.0 / alpha);
+        return this.mulInPlace((float) (1.0 / alpha));
     }
 
     @Override
     public IDiffVector addScalarInPlace(double p) {
         if (p == 0.0) return this;
-        RereDoubleTensor val = tensor.value();
-        double[] data = val.toDoubleArray();
-        for (int i = 0; i < data.length; i++) data[i] += p;
-        tensor.setValue(new RereDoubleTensor(data, val.shape()));
+        RereFloatTensor val = tensor.value();
+        float[] data = val.toFloatArray();
+        for (int i = 0; i < data.length; i++) data[i] += (float) p;
+        tensor.setValue(new RereFloatTensor(data, val.shape()));
         tensor.setGradData(null);
         return this;
     }
@@ -573,62 +593,62 @@ no vector-level graph construction.
     @Override
     public IDiffVector subScalarInPlace(double p) {
         if (p == 0.0) return this;
-        RereDoubleTensor val = tensor.value();
-        double[] data = val.toDoubleArray();
-        for (int i = 0; i < data.length; i++) data[i] -= p;
-        tensor.setValue(new RereDoubleTensor(data, val.shape()));
+        RereFloatTensor val = tensor.value();
+        float[] data = val.toFloatArray();
+        for (int i = 0; i < data.length; i++) data[i] -= (float) p;
+        tensor.setValue(new RereFloatTensor(data, val.shape()));
         tensor.setGradData(null);
         return this;
     }
 
     @Override
     public IDiffVector multiplyByScalarInPlace(double p) {
-        RereDoubleTensor val = tensor.value();
-        double[] data = val.toDoubleArray();
-        for (int i = 0; i < data.length; i++) data[i] *= p;
-        tensor.setValue(new RereDoubleTensor(data, val.shape()));
+        RereFloatTensor val = tensor.value();
+        float[] data = val.toFloatArray();
+        for (int i = 0; i < data.length; i++) data[i] *= (float) p;
+        tensor.setValue(new RereFloatTensor(data, val.shape()));
         tensor.setGradData(null);
         return this;
     }
 
     @Override
-    public IDiffVector addInPlace(IVector<Double> vec) {
+    public IDiffVector addInPlace(IVector<Float> vec) {
         if (!tensor.isLeaf()) {
             throw new IllegalStateException("addInPlace only allowed on leaf variables");
         }
-        RereDoubleTensor val = tensor.value();
-        double[] data = val.toDoubleArray();
-        double[] other = (vec instanceof RereDoubleVector rdv) ? rdv.getData() : vec.toDoubleArray();
+        RereFloatTensor val = tensor.value();
+        float[] data = val.toFloatArray();
+        float[] other = vec.toFloatArray();
         for (int i = 0; i < data.length; i++) data[i] += other[i];
-        tensor.setValue(new RereDoubleTensor(data, val.shape()));
+        tensor.setValue(new RereFloatTensor(data, val.shape()));
         tensor.setGradData(null);
         return this;
     }
 
     @Override
-    public IDiffVector subInPlace(IVector<Double> vec) {
+    public IDiffVector subInPlace(IVector<Float> vec) {
         if (!tensor.isLeaf()) {
             throw new IllegalStateException("subInPlace only allowed on leaf variables");
         }
-        RereDoubleTensor val = tensor.value();
-        double[] data = val.toDoubleArray();
-        double[] other = (vec instanceof RereDoubleVector rdv) ? rdv.getData() : vec.toDoubleArray();
+        RereFloatTensor val = tensor.value();
+        float[] data = val.toFloatArray();
+        float[] other = vec.toFloatArray();
         for (int i = 0; i < data.length; i++) data[i] -= other[i];
-        tensor.setValue(new RereDoubleTensor(data, val.shape()));
+        tensor.setValue(new RereFloatTensor(data, val.shape()));
         tensor.setGradData(null);
         return this;
     }
 
     @Override
-    public IDiffVector multiplyInPlace(IVector<Double> vec) {
+    public IDiffVector multiplyInPlace(IVector<Float> vec) {
         if (!tensor.isLeaf()) {
             throw new IllegalStateException("multiplyInPlace only allowed on leaf variables");
         }
-        RereDoubleTensor val = tensor.value();
-        double[] data = val.toDoubleArray();
-        double[] other = (vec instanceof RereDoubleVector rdv) ? rdv.getData() : vec.toDoubleArray();
+        RereFloatTensor val = tensor.value();
+        float[] data = val.toFloatArray();
+        float[] other = vec.toFloatArray();
         for (int i = 0; i < data.length; i++) data[i] *= other[i];
-        tensor.setValue(new RereDoubleTensor(data, val.shape()));
+        tensor.setValue(new RereFloatTensor(data, val.shape()));
         tensor.setGradData(null);
         return this;
     }
@@ -638,51 +658,61 @@ no vector-level graph construction.
         if (!tensor.isLeaf()) {
             throw new IllegalStateException("negInPlace only allowed on leaf variables");
         }
-        RereDoubleTensor val = tensor.value();
-        double[] data = val.toDoubleArray();
+        RereFloatTensor val = tensor.value();
+        float[] data = val.toFloatArray();
         for (int i = 0; i < data.length; i++) data[i] = -data[i];
-        tensor.setValue(new RereDoubleTensor(data, val.shape()));
+        tensor.setValue(new RereFloatTensor(data, val.shape()));
         tensor.setGradData(null);
         return this;
     }
 
     @Override
-    public IDiffVector add(IVector<Double> vec) {
+    public IDiffVector add(IVector<Float> vec) {
         if (vec instanceof IDiffVector dv) return this.add(dv);
-        return this.add(new RereDiffVector((IDoubleVector) vec.copy()));
+        return this.add(new RereDiffVector(vec.toFloatArray()));
     }
 
     @Override
-    public IDiffVector sub(IVector<Double> vec) {
+    public IDiffVector sub(IVector<Float> vec) {
         if (vec instanceof IDiffVector dv) return this.sub(dv);
-        return this.sub(new RereDiffVector((IDoubleVector) vec.copy()));
+        return this.sub(new RereDiffVector(vec.toFloatArray()));
     }
 
     @Override
-    public IDiffVector multiply(IVector<Double> vec) {
+    public IDiffVector multiply(IVector<Float> vec) {
         if (vec instanceof IDiffVector dv) return this.mul(dv);
-        return this.mul(new RereDiffVector((IDoubleVector) vec.copy()));
+        return this.mul(new RereDiffVector(vec.toFloatArray()));
     }
 
     @Override
-    public IDiffVector divide(IVector<Double> vec) {
+    public IDiffVector divide(IVector<Float> vec) {
         if (vec instanceof IDiffVector dv) return this.div(dv);
-        return this.div(new RereDiffVector((IDoubleVector) vec.copy()));
+        return this.div(new RereDiffVector(vec.toFloatArray()));
     }
 
     @Override
-    public IDiffVector dot(IVector<Double> vec) {
+    public IDiffVector dot(IVector<Float> vec) {
         if (vec instanceof IDiffVector dv) return this.dot(dv);
-        return this.dot(new RereDiffVector((IDoubleVector) vec.copy()));
+        return this.dot(new RereDiffVector(vec.toFloatArray()));
     }
 
     @Override
-    public IDiffVector innerProduct(IVector<Double> vec) {
+    public IDiffVector innerProduct(IVector<Float> vec) {
         return this.dot(vec);
     }
 
-    @Override public double dtw(IVector<Double> other) { return getValue().dtw(other); }
+    @Override
+    public double dtw(IVector<Float> other) { return getValue().dtw(other); }
     @Override public double normInf() { return getValue().normInf(); }
+    @Override public double kurtosis() { return getValue().kurtosis(); }
+    @Override public double skewness() { return getValue().skewness(); }
+    @Override public double mode() { return getValue().mode(); }
+    @Override public double percentile(double q) { return getValue().percentile(q); }
+    @Override public double median() { return getValue().median(); }
+
+    // --- IVector bridge methods ---
+    @Override public double[] toDoubleArray() { return getValue().toDoubleArray(); }
+    @Override public double get(int position) { return getValue().get(position); }
 
     // ==================== IDoubleVector bridge methods ====================
 
@@ -695,7 +725,7 @@ no vector-level graph construction.
     @Override
     public IDiffVector log10() {
         // log10(x) = log(x) / log(10)
-        return wrap((RereDiffTensor) tensor.log().div(Math.log(10)));
+        return wrap((RereDiffTensor) tensor.log().div((float) Math.log(10)));
     }
 
     @Override
@@ -729,7 +759,7 @@ no vector-level graph construction.
     }
 
     @Override
-    public IDiffVector remainder(Double value) {
+    public IDiffVector remainder(Float value) {
         return wrap((RereDiffTensor) tensor.remainder(value));
     }
 
@@ -762,7 +792,7 @@ no vector-level graph construction.
         // Index construction (not data computation) — structural loop, §7a-exempt.
         int len = 0;
         for (int pos = start; pos < end; pos += step) len++;
-        double[] idx = new double[len];
+        float[] idx = new float[len];
         for (int i = 0, pos = start; pos < end; i++, pos += step) idx[i] = pos;
         return wrap((RereDiffTensor) tensor.gather(0, IDiffTensor.constantTensor(idx, len)));
     }
@@ -789,7 +819,7 @@ no vector-level graph construction.
 
     @Override
     public IDiffVector fancyGet(int[] positions) {
-        double[] idx = new double[positions.length];
+        float[] idx = new float[positions.length];
         for (int i = 0; i < positions.length; i++) idx[i] = positions[i];
         return wrap((RereDiffTensor) tensor.gather(0, IDiffTensor.constantTensor(idx, positions.length)));
     }
@@ -799,7 +829,7 @@ no vector-level graph construction.
         // Gather over the indices where the mask is true.
         int count = 0;
         for (boolean b : booleanIndex) if (b) count++;
-        double[] idx = new double[count];
+        float[] idx = new float[count];
         int k = 0;
         for (int i = 0; i < booleanIndex.length; i++) if (booleanIndex[i]) idx[k++] = i;
         return wrap((RereDiffTensor) tensor.gather(0, IDiffTensor.constantTensor(idx, count)));
@@ -808,15 +838,15 @@ no vector-level graph construction.
     // ==================== Matrix operations ====================
 
     @Override
-    public IDiffVector mmul(IMatrix<Double> other) {
+    public IDiffVector mmul(IMatrix<Float> other) {
         int rows = other.rows();
         int cols = other.cols();
-        double[][] mat = other.toDoubleArray();
-        double[] flat = new double[rows * cols];
+        float[][] mat = other.toFloatArray();
+        float[] flat = new float[rows * cols];
         for (int r = 0; r < rows; r++) System.arraycopy(mat[r], 0, flat, r * cols, cols);
         // y = mat @ fwd, where mat is a non-diff constant [rows,cols] and fwd the
         // vector reshaped to [cols,1]. mmul routes grad to the reshaped vector
-        // (matT.requiresGrad=false but vecCol.requiresGrad=true ⇒ diff path),
+        // (matT.requiresGrad=false but vecCol.requiresGrad=true => diff path),
         // then reshape-back propagates to this tensor.
         IDiffTensor matT = IDiffTensor.constantTensor(flat, rows, cols);
         IDiffTensor vecCol = tensor.reshape(cols, 1);
@@ -825,13 +855,13 @@ no vector-level graph construction.
     }
 
     @Override
-    public IDiffVector dot(IMatrix<Double> m) {
+    public IDiffVector dot(IMatrix<Float> m) {
         return mmul(m);
     }
 
     @Override
-    public IDiffVector cross(IVector<Double> other) {
-        double[] oData = other.toDoubleArray();
+    public IDiffVector cross(IVector<Float> other) {
+        float[] oData = other.toFloatArray();
         IDiffTensor oConst = IDiffTensor.constantTensor(oData, oData.length);
         return wrap((RereDiffTensor) tensor.cross(oConst));
     }
@@ -839,20 +869,20 @@ no vector-level graph construction.
     // ==================== Where ====================
 
     @Override
-    public IDiffVector where(boolean[] condition, Double x, Double y) {
+    public IDiffVector where(boolean[] condition, Float x, Float y) {
         // result[i] = condition[i] ? self[i] : fill, where fill = x (or y if x null).
         // tensor.where(cond, other) = cond ? self : other; routes grad to self where true.
         int n = (int) tensor.totalSize();
-        double[] cond = new double[n];
-        for (int i = 0; i < n; i++) cond[i] = condition[i] ? 1.0 : 0.0;
-        double fill = (x != null) ? x : y;
+        float[] cond = new float[n];
+        for (int i = 0; i < n; i++) cond[i] = condition[i] ? 1.0f : 0.0f;
+        float fill = (x != null) ? x : y;
         IDiffTensor condT = IDiffTensor.constantTensor(cond, n);
-        IDiffTensor fillT = IDiffTensor.constantTensor(new double[]{fill}, 1);
+        IDiffTensor fillT = IDiffTensor.constantTensor(new float[]{fill}, 1);
         return wrap((RereDiffTensor) tensor.where(condT, fillT));
     }
 
     @Override
-    public IDiffVector where(boolean[] condition, IVector<Double> x, IVector<Double> y) {
+    public IDiffVector where(boolean[] condition, IVector<Float> x, IVector<Float> y) {
         if (x instanceof IDiffVector dx && y instanceof IDiffVector dy) {
             return where(condition, dx, dy);
         }
@@ -867,8 +897,8 @@ no vector-level graph construction.
         RereDiffVector xv = resolveToRere(x);
         RereDiffVector yv = resolveToRere(y);
         int n = (int) xv.tensor.totalSize();
-        double[] cond = new double[n];
-        for (int i = 0; i < n; i++) cond[i] = condition[i] ? 1.0 : 0.0;
+        float[] cond = new float[n];
+        for (int i = 0; i < n; i++) cond[i] = condition[i] ? 1.0f : 0.0f;
         IDiffTensor condT = IDiffTensor.constantTensor(cond, n);
         return wrap((RereDiffTensor) xv.tensor.where(condT, yv.tensor));
     }
@@ -914,8 +944,8 @@ no vector-level graph construction.
 
     @Override
     @Deprecated
-    public IDiffVector concat(IVector<Double> other) {
-        double[] od = other.toDoubleArray();
+    public IDiffVector concat(IVector<Float> other) {
+        float[] od = other.toFloatArray();
         return wrap((RereDiffTensor) tensor.cat(0, IDiffTensor.constantTensor(od, od.length)));
     }
 
@@ -956,7 +986,7 @@ no vector-level graph construction.
 
     @Override
     public IDiffVector normalize() {
-        return wrap((RereDiffTensor) tensor.normalize(2.0, 0));
+        return wrap((RereDiffTensor) tensor.normalize(2.0f, 0));
     }
 
     @Override
@@ -985,27 +1015,27 @@ no vector-level graph construction.
     private RereDiffTensor varTensor(int ddof) {
         int n = tensor.shape()[0];
         IDiffTensor mean = tensor.mean(0, true);
-        return (RereDiffTensor) tensor.sub(mean).square().sum().div((double) (n - ddof));
+        return (RereDiffTensor) tensor.sub(mean).square().sum().div((float) (n - ddof));
     }
 
     // ==================== Non-differentiable ====================
 
     @Override
-    public IDiffVector map(Function<Double, Double> fun) {
+    public IDiffVector map(Function<Float, Float> fun) {
         throw new UnsupportedOperationException(
             "map() with arbitrary function cannot be differentiated. Use specific operations instead.");
     }
 
     @Override
-    public IDoubleMatrix asColumnVector() {
+    public IFloatMatrix asColumnVector() {
         return getValue().asColumnVector();
     }
 
     @Override
-    public IDoubleMatrix hessianMatrix() {
-        return (IDoubleMatrix) getValue().hessianMatrix();
+    public IMatrix<Float> hessianMatrix() {
+        return getValue().hessianMatrix();
     }
 
-    @Override public double cov(IVector<Double> other) { return getValue().cov(other); }
-    @Override public double corr(IVector<Double> other) { return getValue().corr(other); }
+    @Override public double cov(IVector<Float> other) { return getValue().cov(other); }
+    @Override public double corr(IVector<Float> other) { return getValue().corr(other); }
 }

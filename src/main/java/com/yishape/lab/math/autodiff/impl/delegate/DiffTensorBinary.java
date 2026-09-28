@@ -8,13 +8,14 @@ import java.util.function.Consumer;
 import java.util.function.DoubleBinaryOperator;
 
 import com.yishape.lab.math.autodiff.IDiffTensor;
-import com.yishape.lab.math.autodiff.impl.AutodiffBufferPool;
+import com.yishape.lab.math.autodiff.impl.FloatAutodiffBufferPool;
 import com.yishape.lab.math.autodiff.impl.DiffTensorUtil.BinaryBackward;
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
-import com.yishape.lab.math.compute.DoubleVectorComputer;
+import com.yishape.lab.math.compute.FloatVectorComputer;
 import com.yishape.lab.math.compute.ops.BinaryOperation;
 import com.yishape.lab.math.linalg.tensor.IDoubleTensor;
-import com.yishape.lab.math.linalg.tensor.RereDoubleTensor;
+import com.yishape.lab.math.linalg.tensor.IFloatTensor;
+import com.yishape.lab.math.linalg.tensor.RereFloatTensor;
 import com.yishape.lab.math.linalg.tensor.TensorShape;
 
 /**
@@ -34,16 +35,16 @@ public static IDiffTensor div(RereDiffTensor tensor, double scalar) { return sca
 
 public static IDiffTensor rsub(RereDiffTensor tensor, double scalar) {
     if (!tensor.requiresGrad) {
-        double[] data = tensor.value.toDoubleArray();
-        for (int i = 0; i < data.length; i++) data[i] = scalar - data[i];
-        return tensor.toNonDiff(new RereDoubleTensor(data, tensor.shape()));
+        float[] data = tensor.value.toFloatArray();
+        for (int i = 0; i < data.length; i++) data[i] = (float) (scalar - data[i]);
+        return tensor.toNonDiff(new RereFloatTensor(data, tensor.shape()));
     }
     int n = (int) tensor.value.totalSize();
-    double[] out = new double[n];
-    for (int i = 0; i < n; i++) out[i] = scalar - tensor.value.linearGet(i);
+    float[] out = new float[n];
+    for (int i = 0; i < n; i++) out[i] = (float) (scalar - tensor.value.linearGet(i));
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor input = self.inputs.get(0);
-        double[] inGrad = AutodiffBufferPool.acquire(n);
+        float[] inGrad = FloatAutodiffBufferPool.acquire(n);
         for (int i = 0; i < n; i++) inGrad[i] = -self.grad[i];
         input.accGradFromPooled(inGrad, n);
     };
@@ -51,39 +52,39 @@ public static IDiffTensor rsub(RereDiffTensor tensor, double scalar) {
     // tape-of-tape: d²(rsub)/dx² = 0. Connect to input via mul(0).
     RereDiffTensor xRefRsub = tensor;
     int[] rsubShape = tensor.shape().clone();
-    double[] rsubFactor = new double[n];
-    Arrays.fill(rsubFactor, -1.0);
+    float[] rsubFactor = new float[n];
+    Arrays.fill(rsubFactor, -1.0f);
     r.symbolicBackwardFn = g -> new IDiffTensor[]{
-        g.mul(xRefRsub.mul(0.0).add(IDiffTensor.constantTensor(rsubFactor, rsubShape)))
+        g.mul(xRefRsub.mul(0.0f).add(IDiffTensor.constantTensor(rsubFactor, rsubShape)))
     };
     return r;
 }
 
 public static IDiffTensor rdiv(RereDiffTensor tensor, double scalar) {
     if (!tensor.requiresGrad) {
-        double[] data = tensor.value.toDoubleArray();
-        for (int i = 0; i < data.length; i++) data[i] = scalar / data[i];
-        return tensor.toNonDiff(new RereDoubleTensor(data, tensor.shape()));
+        float[] data = tensor.value.toFloatArray();
+        for (int i = 0; i < data.length; i++) data[i] = (float) (scalar / data[i]);
+        return tensor.toNonDiff(new RereFloatTensor(data, tensor.shape()));
     }
     int n = (int) tensor.value.totalSize();
-    double[] out = new double[n];
-    double[] xd = tensor.value.toDoubleArray();
+    float[] out = new float[n];
+    float[] xd = tensor.value.toFloatArray();
     for (int i = 0; i < n; i++) {
-        double denom = Math.max(xd[i], DIV_EPS);  // clamp denominator only, preserve sign (fix: removed abs)
-        out[i] = scalar / denom;
+        float denom = (float) Math.max(xd[i], DIV_EPS);  // clamp denominator only, preserve sign (fix: removed abs)
+        out[i] = (float) (scalar / denom);
     }
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor input = self.inputs.get(0);
         int m = (int) input.value.totalSize();
-        double[] inGrad = AutodiffBufferPool.acquire(m);
-        for (int i = 0; i < m; i++) { inGrad[i] = xd[i] < DIV_EPS ? 0 : -self.grad[i] * scalar / (xd[i] * xd[i]); }
+        float[] inGrad = FloatAutodiffBufferPool.acquire(m);
+        for (int i = 0; i < m; i++) { inGrad[i] = (float) (xd[i] < DIV_EPS ? 0 : -self.grad[i] * scalar / (xd[i] * xd[i])); }
         input.accGradFromPooled(inGrad, m);
     };
     RereDiffTensor r = new RereDiffTensor(out, tensor.shape(), List.of(tensor), bw, "rdivScalar", scalar);
     // tape-of-tape: d²(scalar/x)/dx² = 2*scalar/x³ ≠ 0.
     // Use tensor ops on xRef so MixedMode.hvp() gradients flow back.
     RereDiffTensor xRefRdiv = tensor;
-    double rdivScalar = scalar;
+    float rdivScalar = (float) scalar;
     r.symbolicBackwardFn = g -> new IDiffTensor[]{
         g.mul(xRefRdiv.pow(2).reciprocal()).mul(-rdivScalar)
     };
@@ -92,19 +93,19 @@ public static IDiffTensor rdiv(RereDiffTensor tensor, double scalar) {
 
 public static IDiffTensor reciprocal(RereDiffTensor tensor) {
     if (!tensor.requiresGrad) {
-        double[] data = tensor.value.toDoubleArray();
-        for (int i = 0; i < data.length; i++) data[i] = 1.0 / data[i];
-        return tensor.toNonDiff(new RereDoubleTensor(data, tensor.shape()));
+        float[] data = tensor.value.toFloatArray();
+        for (int i = 0; i < data.length; i++) data[i] = (float) (1.0 / data[i]);
+        return tensor.toNonDiff(new RereFloatTensor(data, tensor.shape()));
     }
     int n = (int) tensor.value.totalSize();
-    double[] out = new double[n];
-    double[] xd = tensor.value.toDoubleArray();
-    for (int i = 0; i < n; i++) out[i] = 1.0 / Math.max(xd[i], DIV_EPS);  // fix: removed Math.abs to preserve sign
+    float[] out = new float[n];
+    float[] xd = tensor.value.toFloatArray();
+    for (int i = 0; i < n; i++) out[i] = (float) (1.0 / Math.max(xd[i], DIV_EPS));  // fix: removed Math.abs to preserve sign
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor input = self.inputs.get(0);
         int m = (int) input.value.totalSize();
-        double[] inGrad = AutodiffBufferPool.acquire(m);
-        for (int i = 0; i < m; i++) { inGrad[i] = xd[i] < DIV_EPS ? 0 : -self.grad[i] / (xd[i] * xd[i]); }
+        float[] inGrad = FloatAutodiffBufferPool.acquire(m);
+        for (int i = 0; i < m; i++) { inGrad[i] = (float) (xd[i] < DIV_EPS ? 0 : -self.grad[i] / (xd[i] * xd[i])); }
         input.accGradFromPooled(inGrad, m);
     };
     RereDiffTensor r = new RereDiffTensor(out, tensor.shape(), List.of(tensor), bw, "reciprocal");
@@ -119,19 +120,37 @@ public static IDiffTensor reciprocal(RereDiffTensor tensor) {
 
 static IDiffTensor scalarOp(RereDiffTensor tensor, double scalar, DoubleBinaryOperator forward,
                               DoubleBinaryOperator backward, String tag) {
+    FloatVectorComputer vc = new FloatVectorComputer();
+    BinaryOperation fwdOp = switch (tag) {
+        case "addScalar" -> BinaryOperation.ADD;
+        case "subScalar" -> BinaryOperation.SUBTRACT;
+        case "mulScalar" -> BinaryOperation.MULTIPLY;
+        case "divScalar" -> BinaryOperation.DIVIDE;
+        default          -> null;
+    };
     if (!tensor.requiresGrad) {
-        double[] data = tensor.value.toDoubleArray();
-        for (int i = 0; i < data.length; i++) data[i] = forward.applyAsDouble(data[i], scalar);
-        return tensor.toNonDiff(new RereDoubleTensor(data, tensor.shape()));
+        float[] data = tensor.value.toFloatArray();
+        if (fwdOp != null) {
+            data = vc.binaryOperate(data, (float) scalar, fwdOp);
+        } else {
+            for (int i = 0; i < data.length; i++) data[i] = (float) forward.applyAsDouble(data[i], scalar);
+        }
+        return tensor.toNonDiff(new RereFloatTensor(data, tensor.shape()));
     }
     int n = (int) tensor.value.totalSize();
-    double[] out = new double[n];
-    for (int i = 0; i < n; i++) out[i] = forward.applyAsDouble(tensor.value.linearGet(i), scalar);
+    float[] out;
+    if (fwdOp != null) {
+        float[] srcData = tensor.value.toFloatArray();
+        out = vc.binaryOperate(srcData, (float) scalar, fwdOp);
+    } else {
+        out = new float[n];
+        for (int i = 0; i < n; i++) out[i] = (float) forward.applyAsDouble(tensor.value.linearGet(i), scalar);
+    }
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor input = self.inputs.get(0);
-        double[] inGrad = AutodiffBufferPool.acquire(n);
+        float[] inGrad = FloatAutodiffBufferPool.acquire(n);
         for (int i = 0; i < n; i++) {
-            inGrad[i] = backward.applyAsDouble(self.grad[i], input.value.linearGet(i));
+            inGrad[i] = (float) backward.applyAsDouble(self.grad[i], input.value.linearGet(i));
         }
         input.accGradFromPooled(inGrad, n);
     };
@@ -141,10 +160,10 @@ static IDiffTensor scalarOp(RereDiffTensor tensor, double scalar, DoubleBinaryOp
     RereDiffTensor xRefScalar = tensor;
     int[] scShape = tensor.shape().clone();
     result.symbolicBackwardFn = g -> {
-        double[] f = new double[n];
-        for (int i = 0; i < n; i++) f[i] = backward.applyAsDouble(1.0, 0.0); // same for all x
+        float[] f = new float[n];
+        for (int i = 0; i < n; i++) f[i] = (float) backward.applyAsDouble(1.0, 0.0); // same for all x
         return new IDiffTensor[]{
-            g.mul(xRefScalar.mul(0.0).add(IDiffTensor.constantTensor(f, scShape)))
+            g.mul(xRefScalar.mul(0.0f).add(IDiffTensor.constantTensor(f, scShape)))
         };
     };
     return result;
@@ -152,26 +171,40 @@ static IDiffTensor scalarOp(RereDiffTensor tensor, double scalar, DoubleBinaryOp
 
 // ==================== Element-wise binary ops — tensor ====================
 
-public static IDiffTensor add(RereDiffTensor tensor, IDoubleTensor other) { return binaryTensorOp(tensor, other, (a,b)->a+b, (g,a,b)->g, (g,a,b)->g, "add"); }
-public static IDiffTensor sub(RereDiffTensor tensor, IDoubleTensor other) { return binaryTensorOp(tensor, other, (a,b)->a-b, (g,a,b)->g, (g,a,b)->-g, "sub"); }
-public static IDiffTensor mul(RereDiffTensor tensor, IDoubleTensor other) { return binaryTensorOp(tensor, other, (a,b)->a*b, (g,a,b)->g*b, (g,a,b)->g*a, "mul"); }
-public static IDiffTensor div(RereDiffTensor tensor, IDoubleTensor other) { return binaryTensorOp(tensor, other, (a,b)->a/b, (g,a,b)->g/b, (g,a,b)->-g*a/(b*b), "div"); }
+public static IDiffTensor add(RereDiffTensor tensor, IFloatTensor other) { return binaryTensorOp(tensor, other, (a,b)->a+b, (g,a,b)->g, (g,a,b)->g, "add"); }
+public static IDiffTensor sub(RereDiffTensor tensor, IFloatTensor other) { return binaryTensorOp(tensor, other, (a,b)->a-b, (g,a,b)->g, (g,a,b)->-g, "sub"); }
+public static IDiffTensor mul(RereDiffTensor tensor, IFloatTensor other) { return binaryTensorOp(tensor, other, (a,b)->a*b, (g,a,b)->g*b, (g,a,b)->g*a, "mul"); }
+public static IDiffTensor div(RereDiffTensor tensor, IFloatTensor other) { return binaryTensorOp(tensor, other, (a,b)->a/b, (g,a,b)->g/b, (g,a,b)->-g*a/(b*b), "div"); }
 
-static IDiffTensor binaryTensorOp(RereDiffTensor tensor, IDoubleTensor other,
+// ==================== IDoubleTensor overloads (bridge from legacy callers) ====================
+
+public static IDiffTensor add(RereDiffTensor tensor, IDoubleTensor other) { return add(tensor, toFloatTensor(other)); }
+public static IDiffTensor sub(RereDiffTensor tensor, IDoubleTensor other) { return sub(tensor, toFloatTensor(other)); }
+public static IDiffTensor mul(RereDiffTensor tensor, IDoubleTensor other) { return mul(tensor, toFloatTensor(other)); }
+public static IDiffTensor div(RereDiffTensor tensor, IDoubleTensor other) { return div(tensor, toFloatTensor(other)); }
+
+private static IFloatTensor toFloatTensor(IDoubleTensor dt) {
+    double[] d = dt.toDoubleArray();
+    float[] f = new float[d.length];
+    for (int i = 0; i < d.length; i++) f[i] = (float) d[i];
+    return new RereFloatTensor(f, dt.shape());
+}
+
+static IDiffTensor binaryTensorOp(RereDiffTensor tensor, IFloatTensor other,
                                     DoubleBinaryOperator forward,
                                     BinaryBackward gradA,
                                     BinaryBackward gradB,
                                     String tag) {
     // Detach if needed
-    IDoubleTensor detOther = (other instanceof IDiffTensor dt) ? dt.detach() : other;
+    IFloatTensor detOther = (other instanceof IDiffTensor dt) ? dt.detach() : other;
     boolean otherDiff = other instanceof IDiffTensor && ((IDiffTensor) other).requiresGrad();
 
     if (Arrays.equals(tensor.shape(), other.shape())) {
         // Same shape
-        double[] aData = tensor.value.toDoubleArray();
-        double[] bData = detOther.toDoubleArray();
-        // Forward via DoubleVectorComputer for SIMD/GPU acceleration
-        DoubleVectorComputer vc = new DoubleVectorComputer();
+        float[] aData = tensor.value.toFloatArray();
+        float[] bData = detOther.toFloatArray();
+        // Forward via FloatVectorComputer for SIMD/GPU acceleration
+        FloatVectorComputer vc = new FloatVectorComputer();
         BinaryOperation sameFwdOp = switch (tag) {
             case "add" -> BinaryOperation.ADD;
             case "sub" -> BinaryOperation.SUBTRACT;
@@ -180,52 +213,51 @@ static IDiffTensor binaryTensorOp(RereDiffTensor tensor, IDoubleTensor other,
             default   -> null;
         };
         if (!tensor.requiresGrad && !otherDiff) {
-            double[] out = (sameFwdOp != null) ? vc.binaryOperate(aData, bData, sameFwdOp) : null;
+            float[] out = (sameFwdOp != null) ? vc.binaryOperate(aData, bData, sameFwdOp) : null;
             if (out == null) {
-                out = new double[aData.length];
-                for (int i = 0; i < out.length; i++) out[i] = forward.applyAsDouble(aData[i], bData[i]);
+                out = new float[aData.length];
+                for (int i = 0; i < out.length; i++) out[i] = (float) forward.applyAsDouble(aData[i], bData[i]);
             }
-            return tensor.toNonDiff(new RereDoubleTensor(out, tensor.shape()));
+            return tensor.toNonDiff(new RereFloatTensor(out, tensor.shape()));
         }
         int n = (int) tensor.value.totalSize();
-        double[] out = (sameFwdOp != null) ? vc.binaryOperate(aData, bData, sameFwdOp) : null;
+        float[] out = (sameFwdOp != null) ? vc.binaryOperate(aData, bData, sameFwdOp) : null;
         if (out == null) {
-            out = new double[n];
-            for (int i = 0; i < n; i++) out[i] = forward.applyAsDouble(aData[i], bData[i]);
+            out = new float[n];
+            for (int i = 0; i < n; i++) out[i] = (float) forward.applyAsDouble(aData[i], bData[i]);
         }
         // savedA must be retained whenever the OTHER operand needs grad too:
         // mul/div gradB = g·a (needs the receiver's value a). Symmetric to savedB.
         // Fixes NPE when the receiver is requiresGrad=false (e.g. a detached
         // tensor used as a stop-gradient branch) but the other operand does
         // require grad — gradB then dereferenced a null savedA.
-        double[] savedA = (tensor.requiresGrad || otherDiff) ? aData.clone() : null;
-        double[] savedB = (tensor.requiresGrad || otherDiff) ? bData.clone() : null;
+        float[] savedA = (tensor.requiresGrad || otherDiff) ? aData.clone() : null;
+        float[] savedB = (tensor.requiresGrad || otherDiff) ? bData.clone() : null;
 
+        // Always include both operands in inputs for GPU/HPC graph serialization.
+        // The backward closure uses fixed indices (0=A, 1=B) and checks requiresGrad
+        // before computing gradients.
         List<RereDiffTensor> inputs = new ArrayList<>();
-        if (tensor.requiresGrad) inputs.add(tensor);
+        inputs.add(tensor);
         RereDiffTensor otherNode = (other instanceof RereDiffTensor rt && rt.requiresGrad) ? rt : null;
-        // Always include the other tensor in inputs for GPU/HPC graph serialization,
-        // even if it doesn't require gradients. The backward function below only
-        // propagates to inputs that require grad (controlled by otherNode flag).
         if (other instanceof RereDiffTensor) inputs.add((RereDiffTensor) other);
 
-        // SISD backward: AutodiffBufferPool.acquire() reuses thread-local buffers,
+        // SISD backward: FloatAutodiffBufferPool.acquire() reuses thread-local buffers,
         // which avoids allocation pressure across many backward passes. Migrating
         // to vc.binaryOperate() would create fresh arrays on every backward call,
         // negating the pool's benefit. The per-element fill is cheap for simple
         // arithmetic (add/sub/mul/div) and the pool amortizes the allocation cost.
         Consumer<RereDiffTensor> bw = self -> {
-            int idx = 0;
             if (tensor.requiresGrad) {
-                RereDiffTensor inpA = self.inputs.get(idx++);
-                double[] dA = AutodiffBufferPool.acquire(n);
-                for (int i = 0; i < n; i++) dA[i] = gradA.apply(self.grad[i], savedA[i], savedB[i]);
+                RereDiffTensor inpA = self.inputs.get(0);
+                float[] dA = FloatAutodiffBufferPool.acquire(n);
+                for (int i = 0; i < n; i++) dA[i] = (float) gradA.apply(self.grad[i], savedA[i], savedB[i]);
                 inpA.accGradFromPooled(dA, n);
             }
             if (otherNode != null) {
-                RereDiffTensor inpB = self.inputs.get(idx);
-                double[] dB = AutodiffBufferPool.acquire(n);
-                for (int i = 0; i < n; i++) dB[i] = gradB.apply(self.grad[i], savedA[i], savedB[i]);
+                RereDiffTensor inpB = self.inputs.get(1);
+                float[] dB = FloatAutodiffBufferPool.acquire(n);
+                for (int i = 0; i < n; i++) dB[i] = (float) gradB.apply(self.grad[i], savedA[i], savedB[i]);
                 inpB.accGradFromPooled(dB, n);
             }
         };
@@ -278,16 +310,16 @@ static IDiffTensor binaryTensorOp(RereDiffTensor tensor, IDoubleTensor other,
     for (int d : resultShape) total *= d;
     int n = (int) total;
 
-    double[] aData = tensor.value.toDoubleArray();
-    double[] bData = detOther.toDoubleArray();
-    double[] out = new double[n];
+    float[] aData = tensor.value.toFloatArray();
+    float[] bData = detOther.toFloatArray();
+    float[] out = new float[n];
     // Fix 2.3: broadcast via DiffTensorUtil.broadcastTo (§7a exception: index mapping required)
-    // then element-wise apply via DoubleVectorComputer (no hand-written element-wise loop)
-    double[] bcA = new double[n];
-    double[] bcB = new double[n];
+    // then element-wise apply via FloatVectorComputer (no hand-written element-wise loop)
+    float[] bcA = new float[n];
+    float[] bcB = new float[n];
     DiffTensorUtil.broadcastTo(aData, sA, bcA, resultShape);
     DiffTensorUtil.broadcastTo(bData, sB, bcB, resultShape);
-    DoubleVectorComputer vc = new DoubleVectorComputer();
+    FloatVectorComputer vc = new FloatVectorComputer();
     // Fix 2.3a: map tag to BinaryOperation for vectorized forward pass
     BinaryOperation fwdOp = switch (tag) {
         case "add"       -> BinaryOperation.ADD;
@@ -301,59 +333,56 @@ static IDiffTensor binaryTensorOp(RereDiffTensor tensor, IDoubleTensor other,
         out = vc.binaryOperate(bcA, bcB, fwdOp);
     }
 
-    if (!tensor.requiresGrad && !otherDiff) return tensor.toNonDiff(new RereDoubleTensor(out, resultShape));
+    if (!tensor.requiresGrad && !otherDiff) return tensor.toNonDiff(new RereFloatTensor(out, resultShape));
 
+    // Always include both operands in inputs for GPU/HPC graph serialization.
     List<RereDiffTensor> inputs = new ArrayList<>();
-    if (tensor.requiresGrad) inputs.add(tensor);
+    inputs.add(tensor);
     RereDiffTensor otherNode = (other instanceof RereDiffTensor rt && rt.requiresGrad) ? rt : null;
-    // Always include the other tensor in inputs for GPU/HPC graph serialization,
-    // even if it doesn't require gradients. The backward function below only
-    // propagates to inputs that require grad (controlled by otherNode flag).
     if (other instanceof RereDiffTensor) inputs.add((RereDiffTensor) other);
 
     Consumer<RereDiffTensor> bw = self -> {
-        int idx = 0;
         if (tensor.requiresGrad) {
-            RereDiffTensor inpA = self.inputs.get(idx++);
+            RereDiffTensor inpA = self.inputs.get(0);
             int aTotal = (int) DiffTensorUtil.computeSize(sA);
-            double[] dA = AutodiffBufferPool.acquire(aTotal);
-            java.util.Arrays.fill(dA, 0, aTotal, 0.0);
-            // Fix 2.3c: use unbroadcastSum (§7a exception) + DoubleVectorComputer
+            float[] dA = FloatAutodiffBufferPool.acquire(aTotal);
+            java.util.Arrays.fill(dA, 0, aTotal, 0.0f);
+            // Fix 2.3c: use unbroadcastSum (§7a exception) + FloatVectorComputer
             switch (tag) {
                 case "add", "sub" ->
                     DiffTensorUtil.unbroadcastSum(self.grad, resultShape, dA, sA);
                 case "mul" -> {
-                    double[] ga = vc.binaryOperate(self.grad, bcB, BinaryOperation.MULTIPLY);
+                    float[] ga = vc.binaryOperate(self.grad, bcB, BinaryOperation.MULTIPLY);
                     DiffTensorUtil.unbroadcastSum(ga, resultShape, dA, sA);
                 }
                 case "div" -> {
-                    double[] ga = vc.binaryOperate(self.grad, bcB, BinaryOperation.DIVIDE);
+                    float[] ga = vc.binaryOperate(self.grad, bcB, BinaryOperation.DIVIDE);
                     DiffTensorUtil.unbroadcastSum(ga, resultShape, dA, sA);
                 }
             }
             inpA.accGradFromPooled(dA, aTotal);
         }
         if (otherNode != null) {
-            RereDiffTensor inpB = self.inputs.get(idx);
+            RereDiffTensor inpB = self.inputs.get(1);
             int bTotal = (int) DiffTensorUtil.computeSize(sB);
-            double[] dB = AutodiffBufferPool.acquire(bTotal);
-            java.util.Arrays.fill(dB, 0, bTotal, 0.0);
+            float[] dB = FloatAutodiffBufferPool.acquire(bTotal);
+            java.util.Arrays.fill(dB, 0, bTotal, 0.0f);
             switch (tag) {
                 case "add" ->
                     DiffTensorUtil.unbroadcastSum(self.grad, resultShape, dB, sB);
                 case "sub" -> {
-                    double[] negGrad = vc.binaryOperate(self.grad, -1.0, BinaryOperation.MULTIPLY);
+                    float[] negGrad = vc.binaryOperate(self.grad, -1.0f, BinaryOperation.MULTIPLY);
                     DiffTensorUtil.unbroadcastSum(negGrad, resultShape, dB, sB);
                 }
                 case "mul" -> {
-                    double[] gb = vc.binaryOperate(self.grad, bcA, BinaryOperation.MULTIPLY);
+                    float[] gb = vc.binaryOperate(self.grad, bcA, BinaryOperation.MULTIPLY);
                     DiffTensorUtil.unbroadcastSum(gb, resultShape, dB, sB);
                 }
                 case "div" -> {
-                    double[] negGrad = vc.binaryOperate(self.grad, -1.0, BinaryOperation.MULTIPLY);
-                    double[] gbMulA = vc.binaryOperate(negGrad, bcA, BinaryOperation.MULTIPLY);
-                    double[] bSq = vc.binaryOperate(bcB, bcB, BinaryOperation.MULTIPLY);
-                    double[] gb = vc.binaryOperate(gbMulA, bSq, BinaryOperation.DIVIDE);
+                    float[] negGrad = vc.binaryOperate(self.grad, -1.0f, BinaryOperation.MULTIPLY);
+                    float[] gbMulA = vc.binaryOperate(negGrad, bcA, BinaryOperation.MULTIPLY);
+                    float[] bSq = vc.binaryOperate(bcB, bcB, BinaryOperation.MULTIPLY);
+                    float[] gb = vc.binaryOperate(gbMulA, bSq, BinaryOperation.DIVIDE);
                     DiffTensorUtil.unbroadcastSum(gb, resultShape, dB, sB);
                 }
             }

@@ -19,9 +19,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import com.yishape.lab.math.vecidx.IFloatVecIdx;
-import com.yishape.lab.math.vecidx.IDoubleVecIdx;
-import com.yishape.lab.math.vecidx.IMutableVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
+import com.yishape.lab.math.vecidx.IMutableDoubleVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
 
 /**
  * PQ + HNSW 组合向量索引的端到端集成测试。
@@ -42,7 +42,7 @@ class PqHnswVectorIndexIntegrationTest {
         String[] ids = {"a", "b", "c", "d"};
         VecSearchOption opts = VecSearchOption.DEFAULT;
 
-        IFloatVecIdx idx = VI.buildPqHnswFloat(data, ids, EuclideanMetric.FLOAT, opts);
+        IMutableFloatVecIdx idx = VI.build(data, ids, EuclideanMetric.FLOAT, opts);
         assertTrue(idx instanceof PqHnswFloatVecIdx);
         assertEquals(3, idx.dimensions());
         assertEquals(4, idx.size());
@@ -72,7 +72,7 @@ class PqHnswVectorIndexIntegrationTest {
         String[] ids = {"d0", "d1", "d2", "d3"};
         VecSearchOption opts = VecSearchOption.DEFAULT;
 
-        IDoubleVecIdx idx = VI.buildPqHnswDouble(data, ids, EuclideanMetric.DOUBLE, opts);
+        IMutableDoubleVecIdx idx = VI.build(data, ids, EuclideanMetric.DOUBLE, opts);
         assertTrue(idx instanceof PqHnswDoubleVecIdx);
         assertEquals(3, idx.dimensions());
         assertEquals(4, idx.size());
@@ -98,7 +98,7 @@ class PqHnswVectorIndexIntegrationTest {
         String[] ids = {"a", "b", "c", "d", "e"};
         VecSearchOption opts = VecSearchOption.DEFAULT;
 
-        IFloatVecIdx idx = VI.buildOpqHnswFloat(data, ids, EuclideanMetric.FLOAT, opts);
+        IMutableFloatVecIdx idx = VI.build(data, ids, EuclideanMetric.FLOAT, opts);
         assertTrue(idx instanceof PqHnswFloatVecIdx);
         assertEquals(4, idx.dimensions());
         assertEquals(5, idx.size());
@@ -126,8 +126,8 @@ class PqHnswVectorIndexIntegrationTest {
         String[] ids = {"a", "b", "c", "d", "e", "f", "g", "h"};
         VecSearchOption opts = VecSearchOption.DEFAULT;
 
-        IFloatVecIdx idx = VI.buildPqHnswFloat(data, ids, EuclideanMetric.FLOAT, opts);
-        IMutableVecIdx<Float> mut = (IMutableVecIdx<Float>) idx;
+        IMutableFloatVecIdx idx = VI.build(data, ids, EuclideanMetric.FLOAT, opts);
+        IMutableFloatVecIdx mut = (IMutableFloatVecIdx) idx;
 
         mut.add("new", IVector.of(new float[]{0.05f, 0.05f, 0.95f}));
         assertEquals(9, idx.size());
@@ -166,8 +166,8 @@ class PqHnswVectorIndexIntegrationTest {
 
         VecSearchOption opts = VecSearchOption.DEFAULT;
 
-        IFloatVecIdx approx = VI.buildPqHnswFloat(data, ids, EuclideanMetric.FLOAT, opts);
-        IFloatVecIdx exact = new BruteForceFloatVecIdx(data, ids, EuclideanMetric.FLOAT);
+        IMutableFloatVecIdx approx = VI.build(data, ids, EuclideanMetric.FLOAT, opts);
+        IMutableFloatVecIdx exact = new BruteForceFloatVecIdx(data, ids, EuclideanMetric.FLOAT);
 
         int queries = 20;
         int k = 10;
@@ -228,7 +228,7 @@ class PqHnswVectorIndexIntegrationTest {
         String[] ids = {"a", "b", "c", "d"};
         VecSearchOption opts = VecSearchOption.DEFAULT;
 
-        IFloatVecIdx idx = VI.buildPqHnswFloat(data, ids, EuclideanMetric.FLOAT, opts);
+        IMutableFloatVecIdx idx = VI.build(data, ids, EuclideanMetric.FLOAT, opts);
 
         float[] query = {1.0f, 0.0f, 0.0f};
 

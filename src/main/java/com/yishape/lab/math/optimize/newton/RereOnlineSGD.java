@@ -41,12 +41,12 @@ public class RereOnlineSGD implements IOnlineOptimizer {
     private static final YishapeLogger log = YishapeLogger.getLogger(RereOnlineSGD.class);
 
 
-    private double learningRate = 0.01;      // 学习率 / Learning rate
-    private double momentum = 0.0;           // 动量系数 / Momentum coefficient
-    private double weightDecay = 0.0;        // 权重衰减 / Weight decay
+    private float learningRate = 0.01f;      // 学习率 / Learning rate
+    private float momentum = 0.0f;           // 动量系数 / Momentum coefficient
+    private float weightDecay = 0.0f;        // 权重衰减 / Weight decay
     private boolean verbose = false;         // 是否输出详细信息 / Whether to output detailed information
     private boolean skipGradientValidation = false; // 是否跳过梯度有效性检查 / Whether to skip gradient validation
-    private double lrDecayRate = 0.0;        // 学习率衰减率 / Learning rate decay rate
+    private float lrDecayRate = 0.0f;        // 学习率衰减率 / Learning rate decay rate
     private int lrDecayStep = 0;             // 学习率衰减步长 / Learning rate decay step
 
     // 状态变量 / State variables
@@ -72,8 +72,8 @@ public class RereOnlineSGD implements IOnlineOptimizer {
      * @param learningRate 学习率，必须大于0 / Learning rate, must be greater than 0
      * @throws IllegalArgumentException 如果学习率无效 / If learning rate is invalid
      */
-    public RereOnlineSGD(double learningRate) {
-        this.setLearningRate(learningRate);
+    public RereOnlineSGD(float learningRate) {
+        this.setLearningRate((float)learningRate);
     }
 
     /**
@@ -84,8 +84,8 @@ public class RereOnlineSGD implements IOnlineOptimizer {
      * @param momentum 动量系数，默认为0 / Momentum coefficient, default 0
      * @throws IllegalArgumentException 如果任何参数无效 / If any parameter is invalid
      */
-    public RereOnlineSGD(double learningRate, double momentum) {
-        this.setLearningRate(learningRate);
+    public RereOnlineSGD(float learningRate, float momentum) {
+        this.setLearningRate((float)learningRate);
         this.setMomentum(momentum);
     }
 
@@ -98,8 +98,8 @@ public class RereOnlineSGD implements IOnlineOptimizer {
      * @param weightDecay 权重衰减 / Weight decay
      * @throws IllegalArgumentException 如果任何参数无效 / If any parameter is invalid
      */
-    public RereOnlineSGD(double learningRate, double momentum, double weightDecay) {
-        this.setLearningRate(learningRate);
+    public RereOnlineSGD(float learningRate, float momentum, float weightDecay) {
+        this.setLearningRate((float)learningRate);
         this.setMomentum(momentum);
         this.setWeightDecay(weightDecay);
     }
@@ -156,8 +156,8 @@ public class RereOnlineSGD implements IOnlineOptimizer {
         // 检查梯度是否包含无效值（可跳过以提升性能）
         if (!skipGradientValidation) {
             for (int i = 0; i < gradient.size(); i++) {
-                double val = gradient.get(i);
-                if (Double.isNaN(val) || Double.isInfinite(val)) {
+                float val = (float)gradient.get(i);
+                if (Float.isNaN(val) || Float.isInfinite(val)) {
                     throw new IllegalArgumentException("梯度包含无效值 (NaN 或 Infinity) / Gradient contains invalid values (NaN or Infinity)");
                 }
             }
@@ -168,23 +168,23 @@ public class RereOnlineSGD implements IOnlineOptimizer {
         // 更新学习率（如果设置了衰减）
         updateLearningRate();
 
-        double[] p = ((com.yishape.lab.math.linalg.IDoubleVector) currentParams).getData();
-        double[] g = ((com.yishape.lab.math.linalg.IDoubleVector) gradient).getData();
+        float[] p = ((com.yishape.lab.math.linalg.IFloatVector) currentParams).getData();
+        float[] g = ((com.yishape.lab.math.linalg.IFloatVector) gradient).getData();
         int n = p.length;
 
-        double[] newP = new double[n];
-        double[] newMomentumBuf = (momentum > 0.0) ? new double[n] : null;
-        double[] momArr = (momentum > 0.0 && momentumBuffer != null) ? ((com.yishape.lab.math.linalg.IDoubleVector) momentumBuffer).getData() : null;
+        float[] newP = new float[n];
+        float[] newMomentumBuf = (momentum > 0.0) ? new float[n] : null;
+        float[] momArr = (momentum > 0.0 && momentumBuffer != null) ? ((com.yishape.lab.math.linalg.IFloatVector) momentumBuffer).getData() : null;
 
-        double mom = momentum;
-        double wd = weightDecay;
-        double lr = learningRate;
+        float mom = momentum;
+        float wd = weightDecay;
+        float lr = learningRate;
 
         for (int i = 0; i < n; i++) {
-            double gi = g[i] + wd * p[i];
-            double updateI;
+            float gi = g[i] + wd * p[i];
+            float updateI;
             if (mom > 0.0 && momArr != null) {
-                double newMomI = mom * momArr[i] + gi;
+                float newMomI = mom * momArr[i] + gi;
                 newMomentumBuf[i] = newMomI;
                 updateI = newMomI;
             } else {
@@ -193,9 +193,9 @@ public class RereOnlineSGD implements IOnlineOptimizer {
             newP[i] = p[i] - lr * updateI;
         }
 
-        currentParams = com.yishape.lab.math.linalg.IDoubleVector.of(newP);
+        currentParams = com.yishape.lab.math.linalg.IFloatVector.of(newP);
         if (momentum > 0.0 && newMomentumBuf != null) {
-            momentumBuffer = com.yishape.lab.math.linalg.IDoubleVector.of(newMomentumBuf);
+            momentumBuffer = com.yishape.lab.math.linalg.IFloatVector.of(newMomentumBuf);
         }
 
         if (verbose && currentStep % 1000 == 0) {
@@ -216,7 +216,7 @@ public class RereOnlineSGD implements IOnlineOptimizer {
      * @throws IllegalArgumentException 如果梯度为 null / If gradient is null
      */
     @Override
-    public IVector step(IVector gradient, double loss) {
+    public IVector step(IVector gradient, float loss) {
         IVector result = step(gradient);
 
         if (verbose && currentStep % 1000 == 0) {
@@ -278,7 +278,7 @@ public class RereOnlineSGD implements IOnlineOptimizer {
      * @return 当前学习率 / Current learning rate
      */
     @Override
-    public double getCurrentLearningRate() {
+    public float getCurrentLearningRate() {
         return learningRate;
     }
 
@@ -290,8 +290,8 @@ public class RereOnlineSGD implements IOnlineOptimizer {
      * @throws IllegalArgumentException 如果学习率无效 / If learning rate is invalid
      */
     @Override
-    public void setLearningRate(double learningRate) {
-        if (learningRate <= 0.0 || Double.isNaN(learningRate) || Double.isInfinite(learningRate)) {
+    public void setLearningRate(float learningRate) {
+        if (learningRate <= 0.0 || Float.isNaN(learningRate) || Float.isInfinite(learningRate)) {
             throw new IllegalArgumentException("学习率必须大于0且为有效数值 / Learning rate must be greater than 0 and a valid number");
         }
         this.learningRate = learningRate;
@@ -370,7 +370,7 @@ public class RereOnlineSGD implements IOnlineOptimizer {
      *
      * @return 动量系数 / Momentum coefficient
      */
-    public double getMomentum() {
+    public float getMomentum() {
         return momentum;
     }
 
@@ -382,8 +382,8 @@ public class RereOnlineSGD implements IOnlineOptimizer {
      * @throws IllegalArgumentException 如果动量系数无效 / If momentum coefficient is invalid
      * @return this / 返回自身以支持链式调用 / Returns this for method chaining
      */
-    public RereOnlineSGD setMomentum(double momentum) {
-        if (Double.isNaN(momentum) || Double.isInfinite(momentum)) {
+    public RereOnlineSGD setMomentum(float momentum) {
+        if (Float.isNaN(momentum) || Float.isInfinite(momentum)) {
             throw new IllegalArgumentException("动量必须为有效数值 / Momentum must be a valid number");
         }
         this.momentum = momentum;
@@ -404,7 +404,7 @@ public class RereOnlineSGD implements IOnlineOptimizer {
      *
      * @return 权重衰减系数 / Weight decay coefficient
      */
-    public double getWeightDecay() {
+    public float getWeightDecay() {
         return weightDecay;
     }
 
@@ -416,8 +416,8 @@ public class RereOnlineSGD implements IOnlineOptimizer {
      * @throws IllegalArgumentException 如果权重衰减系数无效 / If weight decay coefficient is invalid
      * @return this / 返回自身以支持链式调用 / Returns this for method chaining
      */
-    public RereOnlineSGD setWeightDecay(double weightDecay) {
-        if (weightDecay < 0.0 || Double.isNaN(weightDecay) || Double.isInfinite(weightDecay)) {
+    public RereOnlineSGD setWeightDecay(float weightDecay) {
+        if (weightDecay < 0.0 || Float.isNaN(weightDecay) || Float.isInfinite(weightDecay)) {
             throw new IllegalArgumentException("权重衰减必须大于等于0且为有效数值 / Weight decay must be greater than or equal to 0 and a valid number");
         }
         this.weightDecay = weightDecay;
@@ -478,7 +478,7 @@ public class RereOnlineSGD implements IOnlineOptimizer {
      *
      * @return 学习率衰减率 / Learning rate decay rate
      */
-    public double getLrDecayRate() {
+    public float getLrDecayRate() {
         return lrDecayRate;
     }
 
@@ -490,8 +490,8 @@ public class RereOnlineSGD implements IOnlineOptimizer {
      * @throws IllegalArgumentException 如果衰减率无效 / If decay rate is invalid
      * @return this / 返回自身以支持链式调用 / Returns this for method chaining
      */
-    public RereOnlineSGD setLrDecayRate(double lrDecayRate) {
-        if (lrDecayRate < 0.0 || Double.isNaN(lrDecayRate) || Double.isInfinite(lrDecayRate)) {
+    public RereOnlineSGD setLrDecayRate(float lrDecayRate) {
+        if (lrDecayRate < 0.0 || Float.isNaN(lrDecayRate) || Float.isInfinite(lrDecayRate)) {
             throw new IllegalArgumentException("学习率衰减率必须大于等于0且为有效数值 / Learning rate decay rate must be greater than or equal to 0 and a valid number");
         }
         this.lrDecayRate = lrDecayRate;
@@ -537,15 +537,15 @@ public class RereOnlineSGD implements IOnlineOptimizer {
             learningRate *= (1.0 - lrDecayRate);
             // 确保学习率不会过小
             if (RerePrecision.compareTo(learningRate, 1e-10, 1e-12) < 0) {
-                learningRate = 1e-10;
+                learningRate = 1e-10f;
             }
         }
     }
 
     @Override
-    public Map<String, double[]> optimizerStateDict() {
-        Map<String, double[]> state = new LinkedHashMap<>();
-        state.put("step", new double[]{currentStep});
+    public Map<String, float[]> optimizerStateDict() {
+        Map<String, float[]> state = new LinkedHashMap<>();
+        state.put("step", new float[]{currentStep});
         if (momentum > 0.0 && momentumBuffer != null) {
             state.put("momentum_buffer", toPrimitiveArray(momentumBuffer));
         }
@@ -553,23 +553,23 @@ public class RereOnlineSGD implements IOnlineOptimizer {
     }
 
     @Override
-    public void loadOptimizerStateDict(Map<String, double[]> stateDict) {
-        double[] stepData = stateDict.get("step");
-        double[] momData = stateDict.get("momentum_buffer");
+    public void loadOptimizerStateDict(Map<String, float[]> stateDict) {
+        float[] stepData = stateDict.get("step");
+        float[] momData = stateDict.get("momentum_buffer");
         if (stepData != null && stepData.length > 0) this.currentStep = (int) stepData[0];
         if (momData != null && momentumBuffer != null) {
             setVectorData(momentumBuffer, momData);
         }
     }
 
-    private static double[] toPrimitiveArray(IVector vec) {
-        if (vec == null) return new double[0];
-        double[] arr = new double[vec.size()];
-        for (int i = 0; i < vec.size(); i++) arr[i] = vec.get(i);
+    private static float[] toPrimitiveArray(IVector vec) {
+        if (vec == null) return new float[0];
+        float[] arr = new float[vec.size()];
+        for (int i = 0; i < vec.size(); i++) arr[i] = (float)vec.get(i);
         return arr;
     }
 
-    private static void setVectorData(IVector vec, double[] data) {
+    private static void setVectorData(IVector vec, float[] data) {
         if (vec == null || data == null) return;
         int n = Math.min(vec.size(), data.length);
         for (int i = 0; i < n; i++) vec.set(i, data[i]);

@@ -25,7 +25,7 @@ public class AmpMixedPrecisionTest {
         FloatDiffTensor ft = new FloatDiffTensor(data, 4);
         assertArrayEquals(new int[]{4}, ft.shape());
         // FP64 value should match float→double conversion
-        assertArrayEquals(new double[]{1.5, 2.5, 3.5, 4.5}, ft.toDoubleArray(), 1e-12);
+        assertArrayEquals(new float[]{1.5f, 2.5f, 3.5f, 4.5f}, ft.toFloatArray(), 1e-12f);
     }
 
     @Test
@@ -49,7 +49,7 @@ public class AmpMixedPrecisionTest {
         ft.syncFloatToDouble();
 
         // FP64 value should now reflect the updated master
-        assertArrayEquals(new double[]{10.0, 20.0, 30.0}, ft.toDoubleArray(), 1e-12);
+        assertArrayEquals(new float[]{10.0f, 20.0f, 30.0f}, ft.toFloatArray(), 1e-12f);
     }
 
     @Test
@@ -57,11 +57,11 @@ public class AmpMixedPrecisionTest {
         FloatDiffTensor ft = new FloatDiffTensor(new float[]{1.0f, 2.0f, 3.0f}, 3);
 
         // Modify the FP64 value directly (simulating optimizer step)
-        double[] newVal = ft.toDoubleArray();
-        newVal[0] = 100.0;
-        newVal[1] = 200.0;
-        newVal[2] = 300.0;
-        ft.setValue(new com.yishape.lab.math.linalg.tensor.RereDoubleTensor(newVal, 3));
+        float[] newVal = ft.toFloatArray();
+        newVal[0] = 100.0f;
+        newVal[1] = 200.0f;
+        newVal[2] = 300.0f;
+        ft.setValue(new com.yishape.lab.math.linalg.tensor.RereFloatTensor(newVal, 3));
 
         // Sync: FP64→FP32
         ft.syncDoubleToFloat();
@@ -82,8 +82,8 @@ public class AmpMixedPrecisionTest {
         out.backward();
 
         // Gradient should be in FP64 (1.0 for positive inputs)
-        double[] grad = ft.gradData();
-        assertArrayEquals(new double[]{1.0, 1.0, 1.0, 1.0}, grad, 1e-12);
+        float[] grad = ft.gradData();
+        assertArrayEquals(new float[]{1.0f, 1.0f, 1.0f, 1.0f}, grad, 1e-12f);
     }
 
     // ==================== GradScaler ====================
@@ -111,13 +111,13 @@ public class AmpMixedPrecisionTest {
         RereDiffTensor param = new RereDiffTensor(new double[]{2.0, 4.0, 8.0}, 3);
         param.setRequiresGrad(true);
         // Manually set gradient as if backward happened
-        param.setGradData(new double[]{8.0, 16.0, 32.0});
+        param.setGradData(new float[]{8.0f, 16.0f, 32.0f});
 
         List<IDiffTensor> params = List.of(param);
         scaler.unscale(params);
 
         // Gradients divided by scale=4: [2.0, 4.0, 8.0]
-        assertArrayEquals(new double[]{2.0, 4.0, 8.0}, param.gradData(), 1e-12);
+        assertArrayEquals(new float[]{2.0f, 4.0f, 8.0f}, param.gradData(), 1e-12f);
     }
 
     @Test
@@ -127,15 +127,15 @@ public class AmpMixedPrecisionTest {
         param.setRequiresGrad(true);
 
         // Normal gradients
-        param.setGradData(new double[]{1.0, 2.0});
+        param.setGradData(new float[]{1.0f, 2.0f});
         assertFalse(scaler.hasNanOrInf(List.of(param)));
 
         // NaN gradient
-        param.setGradData(new double[]{Double.NaN, 2.0});
+        param.setGradData(new float[]{Float.NaN, 2.0f});
         assertTrue(scaler.hasNanOrInf(List.of(param)));
 
         // Infinity gradient
-        param.setGradData(new double[]{1.0, Double.POSITIVE_INFINITY});
+        param.setGradData(new float[]{1.0f, Float.POSITIVE_INFINITY});
         assertTrue(scaler.hasNanOrInf(List.of(param)));
     }
 
@@ -144,11 +144,11 @@ public class AmpMixedPrecisionTest {
         GradScaler scaler = new GradScaler(2.0, 2.0, 0.5, 10);
         RereDiffTensor param = new RereDiffTensor(new double[]{1.0, 2.0}, 2);
         param.setRequiresGrad(true);
-        param.setGradData(new double[]{4.0, 6.0});
+        param.setGradData(new float[]{4.0f, 6.0f});
 
         boolean overflow = scaler.unscaleAndCheck(List.of(param));
         assertFalse(overflow);
-        assertArrayEquals(new double[]{2.0, 3.0}, param.gradData(), 1e-12);
+        assertArrayEquals(new float[]{2.0f, 3.0f}, param.gradData(), 1e-12f);
     }
 
     @Test
@@ -219,7 +219,7 @@ public class AmpMixedPrecisionTest {
 
         // Gradient should be original (unscaled): d/dw of w^2 = 2*w, scaled by 4, then unscaled
         // original grad = [2, 4, 6], scaled grad = [8, 16, 24], unscaled = [2, 4, 6]
-        assertArrayEquals(new double[]{2.0, 4.0, 6.0}, w.gradData(), 1e-12);
+        assertArrayEquals(new float[]{2.0f, 4.0f, 6.0f}, w.gradData(), 1e-12f);
 
         // Update scaler
         scaler.update(false);
@@ -276,7 +276,7 @@ public class AmpMixedPrecisionTest {
         try (AutocastContext ctx = new AutocastContext()) {
             IDiffTensor cast = AutocastContext.maybeCast(tensor);
             assertInstanceOf(FloatDiffTensor.class, cast);
-            assertArrayEquals(tensor.toDoubleArray(), cast.toDoubleArray(), 1e-5);
+            assertArrayEquals(tensor.toFloatArray(), cast.toFloatArray(), 1e-5f);
         }
     }
 
@@ -294,7 +294,7 @@ public class AmpMixedPrecisionTest {
         try (AutocastContext ctx = AD.autocast()) {
             // Forward pass (FP32 weights used, but FP64 gradient accumulation)
             w.syncFloatToDouble();
-            IDiffTensor prediction = w.mul(2.0);
+            IDiffTensor prediction = w.mul(2.0f);
             IDiffTensor loss = prediction.sum();
 
             // Scale and backward
@@ -306,16 +306,16 @@ public class AmpMixedPrecisionTest {
             assertFalse(overflow);
 
             // d/dw of sum(w*2) scaled: original grad=2, scaled=4, unscaled=2
-            assertArrayEquals(new double[]{2.0, 2.0, 2.0, 2.0}, w.gradData(), 1e-12);
+            assertArrayEquals(new float[]{2.0f, 2.0f, 2.0f, 2.0f}, w.gradData(), 1e-12f);
 
             // Simulate optimizer step: w -= lr * grad
             // In real code, this would be optimizer.step()
-            double[] wData = w.value().toDoubleArray();
-            wData[0] -= 0.1 * w.gradData()[0];
-            wData[1] -= 0.1 * w.gradData()[1];
-            wData[2] -= 0.1 * w.gradData()[2];
-            wData[3] -= 0.1 * w.gradData()[3];
-            w.setValue(new com.yishape.lab.math.linalg.tensor.RereDoubleTensor(wData, 4));
+            float[] wData = w.value().toFloatArray();
+            wData[0] -= 0.1f * w.gradData()[0];
+            wData[1] -= 0.1f * w.gradData()[1];
+            wData[2] -= 0.1f * w.gradData()[2];
+            wData[3] -= 0.1f * w.gradData()[3];
+            w.setValue(new com.yishape.lab.math.linalg.tensor.RereFloatTensor(wData, 4));
 
             // Sync updated FP64 weights back to FP32 master
             w.syncDoubleToFloat();
@@ -337,7 +337,7 @@ public class AmpMixedPrecisionTest {
         GradScaler scaler = new GradScaler(8.0, 2.0, 0.5, 10);
         RereDiffTensor w = new RereDiffTensor(new double[]{1.0, 2.0}, 2);
         w.setRequiresGrad(true);
-        w.setGradData(new double[]{Double.NaN, 1.0});
+        w.setGradData(new float[]{Float.NaN, 1.0f});
 
         boolean overflow = scaler.unscaleAndCheck(List.of(w));
         assertTrue(overflow);

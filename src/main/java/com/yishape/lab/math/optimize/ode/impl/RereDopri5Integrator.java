@@ -238,7 +238,7 @@ public class RereDopri5Integrator implements IRungeKuttaIntegrator {
     @SuppressWarnings("unchecked")
     private static IDoubleVector evalDynamics(
             Function<IDiffVector, IDiffVector> dynamics, IVector<Double> z) {
-        IDiffVector zv = new RereDiffVector((IDoubleVector) z);
-        return ((RereDiffVector) dynamics.apply(zv)).getValue();
+        IDiffVector zv = new RereDiffVector(z.toDoubleArray());
+        return IDoubleVector.of(dynamics.apply(zv).getValue().toFloatArray());
     }
 }

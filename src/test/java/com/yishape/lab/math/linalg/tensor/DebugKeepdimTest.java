@@ -12,11 +12,11 @@ public class DebugKeepdimTest {
     private static final int STRIDE_H = W;         // 5
     private static final int STRIDE_W = 1;         // 1
 
-    private RereDoubleTensor createSequentialTensor() {
+    private RereFloatTensor createSequentialTensor() {
         int total = N * C * H * W;
-        double[] data = new double[total];
+        float[] data = new float[total];
         for (int i = 0; i < total; i++) data[i] = i;
-        return new RereDoubleTensor(data, N, C, H, W);
+        return new RereFloatTensor(data, N, C, H, W);
     }
 
     // Correct values computed independently: data is sequential, row-major C-order.
@@ -26,10 +26,10 @@ public class DebugKeepdimTest {
 
     @Test
     public void testMaxDim0KeepdimTrue() {
-        RereDoubleTensor raw = createSequentialTensor();
+        RereFloatTensor raw = createSequentialTensor();
         IDiffTensor t = IDiffTensor.fromTensor(raw, false);
         IDiffTensor maxed = t.max(0, true);
-        double[] out = maxed.toDoubleArray();
+        float[] out = maxed.toFloatArray();
         assertArrayEquals(new int[]{1, C, H, W}, maxed.shape());
 
         // out[k] where k = c*H*W + h*W + w (in [1,C,H,W] layout)
@@ -48,10 +48,10 @@ public class DebugKeepdimTest {
 
     @Test
     public void testMaxDim1KeepdimTrue() {
-        RereDoubleTensor raw = createSequentialTensor();
+        RereFloatTensor raw = createSequentialTensor();
         IDiffTensor t = IDiffTensor.fromTensor(raw, false);
         IDiffTensor maxed = t.max(1, true);
-        double[] out = maxed.toDoubleArray();
+        float[] out = maxed.toFloatArray();
         assertArrayEquals(new int[]{N, 1, H, W}, maxed.shape());
 
         // out[k] where k = n*H*W + h*W + w (in [2,1,4,5] layout)
@@ -70,10 +70,10 @@ public class DebugKeepdimTest {
 
     @Test
     public void testMaxDim2KeepdimTrue() {
-        RereDoubleTensor raw = createSequentialTensor();
+        RereFloatTensor raw = createSequentialTensor();
         IDiffTensor t = IDiffTensor.fromTensor(raw, false);
         IDiffTensor maxed = t.max(2, true);
-        double[] out = maxed.toDoubleArray();
+        float[] out = maxed.toFloatArray();
         assertArrayEquals(new int[]{N, C, 1, W}, maxed.shape());
 
         // out[k] where k = n*C*W + c*W + w (in [2,3,1,5] layout)
@@ -92,10 +92,10 @@ public class DebugKeepdimTest {
 
     @Test
     public void testMaxDim3KeepdimTrue() {
-        RereDoubleTensor raw = createSequentialTensor();
+        RereFloatTensor raw = createSequentialTensor();
         IDiffTensor t = IDiffTensor.fromTensor(raw, false);
         IDiffTensor maxed = t.max(3, true);
-        double[] out = maxed.toDoubleArray();
+        float[] out = maxed.toFloatArray();
         assertArrayEquals(new int[]{N, C, H, 1}, maxed.shape());
 
         // out[k] where k = n*C*H + c*H + h (in [2,3,4,1] layout)
@@ -114,10 +114,10 @@ public class DebugKeepdimTest {
 
     @Test
     public void testMaxDim0KeepdimFalse() {
-        RereDoubleTensor raw = createSequentialTensor();
+        RereFloatTensor raw = createSequentialTensor();
         IDiffTensor t = IDiffTensor.fromTensor(raw, false);
         IDiffTensor maxed = t.max(0, false);
-        double[] out = maxed.toDoubleArray();
+        float[] out = maxed.toFloatArray();
         assertArrayEquals(new int[]{C, H, W}, maxed.shape());
 
         // Same as keepdim=true but squeezed: out[c,h,w] = 60 + c*20 + h*5 + w
@@ -135,10 +135,10 @@ public class DebugKeepdimTest {
 
     @Test
     public void testMaxDim1KeepdimFalse() {
-        RereDoubleTensor raw = createSequentialTensor();
+        RereFloatTensor raw = createSequentialTensor();
         IDiffTensor t = IDiffTensor.fromTensor(raw, false);
         IDiffTensor maxed = t.max(1, false);
-        double[] out = maxed.toDoubleArray();
+        float[] out = maxed.toFloatArray();
         assertArrayEquals(new int[]{N, H, W}, maxed.shape());
 
         // out[n,h,w] = n*60 + 40 + h*5 + w
@@ -156,10 +156,10 @@ public class DebugKeepdimTest {
 
     @Test
     public void testMaxDim2KeepdimFalse() {
-        RereDoubleTensor raw = createSequentialTensor();
+        RereFloatTensor raw = createSequentialTensor();
         IDiffTensor t = IDiffTensor.fromTensor(raw, false);
         IDiffTensor maxed = t.max(2, false);
-        double[] out = maxed.toDoubleArray();
+        float[] out = maxed.toFloatArray();
         assertArrayEquals(new int[]{N, C, W}, maxed.shape());
 
         // out[n,c,w] = n*60 + c*20 + 15 + w
@@ -177,10 +177,10 @@ public class DebugKeepdimTest {
 
     @Test
     public void testMaxDim3KeepdimFalse() {
-        RereDoubleTensor raw = createSequentialTensor();
+        RereFloatTensor raw = createSequentialTensor();
         IDiffTensor t = IDiffTensor.fromTensor(raw, false);
         IDiffTensor maxed = t.max(3, false);
-        double[] out = maxed.toDoubleArray();
+        float[] out = maxed.toFloatArray();
         assertArrayEquals(new int[]{N, C, H}, maxed.shape());
 
         // out[n,c,h] = n*60 + c*20 + h*5 + 4

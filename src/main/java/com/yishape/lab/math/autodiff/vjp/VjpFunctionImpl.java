@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 
-import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.autodiff.IDiffVector;
 import com.yishape.lab.math.autodiff.vjp.VjpFunction;
 import com.yishape.lab.math.autodiff.impl.RereDiffVector;
@@ -56,13 +56,13 @@ public class VjpFunctionImpl implements VjpFunction {
         // using the pre-built topological order. This bypasses backwardImpl()
         // which would destroy intermediate graph nodes (inputs/backwardFn nullified),
         // making subsequent apply() calls impossible.
-        root.tensor.setGradData(ug.tensor.value().toDoubleArray().clone());
+        root.tensor.setGradData(ug.tensor.value().toFloatArray().clone());
         RereDiffTensor.runBackwardOnOrder(order);
 
         // Read and deep-copy the gradient from the input leaf
-        IDoubleVector grad = input.getGradient();
+        IFloatVector grad = input.getGradient();
         if (grad == null) {
-            return new RereDiffVector(new double[inputSize]);
+            return new RereDiffVector(new float[inputSize]);
         }
         return new RereDiffVector(grad.getData().clone());
     }

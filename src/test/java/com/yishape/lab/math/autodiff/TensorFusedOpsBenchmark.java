@@ -25,7 +25,7 @@ public class TensorFusedOpsBenchmark {
         RereDiffTensor x1 = largeTensor();
         long t0 = System.nanoTime();
         for (int iter = 0; iter < 50; iter++) {
-            x1 = new RereDiffTensor(x1.toDoubleArray(), x1.shape());
+            x1 = new RereDiffTensor(x1.toFloatArray(), x1.shape());
             IDiffTensor fused = new TensorFusedOps(x1).exp().done();
             fused.sum().backward();
         }
@@ -35,7 +35,7 @@ public class TensorFusedOpsBenchmark {
         RereDiffTensor x2 = largeTensor();
         long t1 = System.nanoTime();
         for (int iter = 0; iter < 50; iter++) {
-            x2 = new RereDiffTensor(x2.toDoubleArray(), x2.shape());
+            x2 = new RereDiffTensor(x2.toFloatArray(), x2.shape());
             IDiffTensor unfused = x2.exp();
             unfused.sum().backward();
         }
@@ -53,7 +53,7 @@ public class TensorFusedOpsBenchmark {
         RereDiffTensor x1 = largeTensor();
         long t0 = System.nanoTime();
         for (int iter = 0; iter < 50; iter++) {
-            x1 = new RereDiffTensor(x1.toDoubleArray(), x1.shape());
+            x1 = new RereDiffTensor(x1.toFloatArray(), x1.shape());
             IDiffTensor fused = new TensorFusedOps(x1).relu().done();
             fused.sum().backward();
         }
@@ -62,7 +62,7 @@ public class TensorFusedOpsBenchmark {
         RereDiffTensor x2 = largeTensor();
         long t1 = System.nanoTime();
         for (int iter = 0; iter < 50; iter++) {
-            x2 = new RereDiffTensor(x2.toDoubleArray(), x2.shape());
+            x2 = new RereDiffTensor(x2.toFloatArray(), x2.shape());
             IDiffTensor unfused = x2.relu();
             unfused.sum().backward();
         }
@@ -79,7 +79,7 @@ public class TensorFusedOpsBenchmark {
         RereDiffTensor x1 = largeTensor();
         long t0 = System.nanoTime();
         for (int iter = 0; iter < 20; iter++) {
-            x1 = new RereDiffTensor(x1.toDoubleArray(), x1.shape());
+            x1 = new RereDiffTensor(x1.toFloatArray(), x1.shape());
             IDiffTensor fused = new TensorFusedOps(x1).exp().relu().tanh().sigmoid().done();
             fused.sum().backward();
         }
@@ -88,7 +88,7 @@ public class TensorFusedOpsBenchmark {
         RereDiffTensor x2 = largeTensor();
         long t1 = System.nanoTime();
         for (int iter = 0; iter < 20; iter++) {
-            x2 = new RereDiffTensor(x2.toDoubleArray(), x2.shape());
+            x2 = new RereDiffTensor(x2.toFloatArray(), x2.shape());
             IDiffTensor unfused = x2.exp().relu().tanh().sigmoid();
             unfused.sum().backward();
         }

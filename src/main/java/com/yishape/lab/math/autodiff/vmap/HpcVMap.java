@@ -1,8 +1,7 @@
 package com.yishape.lab.math.autodiff.vmap;
 
-import com.yishape.lab.math.compute.DoubleFlatGemm;
+import com.yishape.lab.math.compute.FloatFlatGemm;
 import com.yishape.lab.math.compute.hpc.HpcConfig;
-import com.yishape.lab.math.compute.hpc.HpcIm2col;
 import com.yishape.lab.math.compute.hpc.HpcOptionalRuntime;
 import com.yishape.lab.math.compute.ops.BinaryOperation;
 import static com.yishape.lab.math.compute.ops.BinaryOperation.ADD;
@@ -47,28 +46,28 @@ final class HpcVMap implements IVMap {
     // ---- stack / unstack (pure memory) ----
 
     @Override
-    public double[] stack(double[][] arrays) {
+    public float[] stack(float[][] arrays) {
         return delegate.stack(arrays);
     }
 
     @Override
-    public double[][] unstack(double[] flat, int n, int d) {
+    public float[][] unstack(float[] flat, int n, int d) {
         return delegate.unstack(flat, n, d);
     }
 
     // ---- batchReduce: no native HPC batched reduce, delegate ----
 
     @Override
-    public double[] batchReduce(double[] flat, int n, int d, ReduceOperation op) {
+    public float[] batchReduce(float[] flat, int n, int d, ReduceOperation op) {
         return delegate.batchReduce(flat, n, d, op);
     }
 
     // ---- element-wise: try HPC first, fallback to delegate ----
 
     @Override
-    public double[] binaryOperate(double[] a, double[] b, BinaryOperation op) {
+    public float[] binaryOperate(float[] a, float[] b, BinaryOperation op) {
         if (hpcAvailable() && a.length >= VMapConfig.hpcElementwiseThreshold()) {
-            double[] result = tryHpcBinaryOp(a, b, op);
+            float[] result = tryHpcBinaryOp(a, b, op);
             if (result != null) {
                 return result;
             }
@@ -77,9 +76,9 @@ final class HpcVMap implements IVMap {
     }
 
     @Override
-    public double[] unaryOp(double[] a, UniversalOperation op, double param) {
+    public float[] unaryOp(float[] a, UniversalOperation op, float param) {
         if (hpcAvailable() && a.length >= VMapConfig.hpcElementwiseThreshold()) {
-            double[] result = tryHpcUnaryOp(a, op);
+            float[] result = tryHpcUnaryOp(a, op);
             if (result != null) {
                 return result;
             }
@@ -87,72 +86,63 @@ final class HpcVMap implements IVMap {
         return delegate.unaryOp(a, op, param);
     }
 
-    private static double[] tryHpcBinaryOp(double[] a, double[] b, BinaryOperation op) {
+    private static float[] tryHpcBinaryOp(float[] a, float[] b, BinaryOperation op) {
         String name = switch (op) {
-            case ADD -> "addF64";
-            case SUBTRACT -> "subF64";
-            case MULTIPLY -> "mulF64";
-            case DIVIDE -> "divF64";
+            case ADD -> "addF32";
+            case SUBTRACT -> "subF32";
+            case MULTIPLY -> "mulF32";
+            case DIVIDE -> "divF32";
             default -> null;
         };
         if (name == null) return null;
-        return HpcOptionalRuntime.tryElementwiseF64(name, a, b);
+        return HpcOptionalRuntime.tryFloatElementwise(name, a, b);
     }
 
-    private static double[] tryHpcUnaryOp(double[] a, UniversalOperation op) {
+    private static float[] tryHpcUnaryOp(float[] a, UniversalOperation op) {
         String name = switch (op) {
-            case RELU -> "reluF64";
-            case SIGMOID -> "sigmoidF64";
-            case TANH -> "tanhF64";
-            case GELU -> "geluF64";
-            case EXP -> "expF64";
-            case LOG -> "logF64";
-            case ABS -> "absF64";
-            case SQRT -> "sqrtF64";
-            case SIN -> "sinF64";
-            case COS -> "cosF64";
+            case RELU -> "reluF32";
+            case SIGMOID -> "sigmoidF32";
+            case TANH -> "tanhF32";
+            case GELU -> "geluF32";
+            case EXP -> "expF32";
+            case LOG -> "logF32";
+            case ABS -> "absF32";
+            case SQRT -> "sqrtF32";
+            case SIN -> "sinF32";
+            case COS -> "cosF32";
             default -> null;
         };
         if (name == null) return null;
-        return HpcOptionalRuntime.tryActivationF64(name, a);
+        return HpcOptionalRuntime.tryFloatActivation(name, a);
     }
 
-    // ---- batchMatmul via DoubleFlatGemm (internal HPC dispatch) ----
+    // ---- batchMatmul via FloatFlatGemm (internal HPC dispatch) ----
 
     @Override
-    public double[] batchMatmul(double[] a, double[] b, int batch, int m, int k, int n) {
-        return DoubleFlatGemm.flatMmulBatched(a, b, batch, m, k, n);
+    public float[] batchMatmul(float[] a, float[] b, int batch, int m, int k, int n) {
+        return FloatFlatGemm.flatMmulBatched(a, b, batch, m, k, n);
     }
 
     // ---- DL ops ----
 
     @Override
-    public double[] batchSoftmax(double[] flat, int batch, int dim) {
+    public float[] batchSoftmax(float[] flat, int batch, int dim) {
         return delegate.batchSoftmax(flat, batch, dim);
     }
 
     @Override
-    public double[] batchLayerNorm(double[] x, double[] gamma, double[] beta, int batch, int dim, float eps) {
+    public float[] batchLayerNorm(float[] x, float[] gamma, float[] beta, int batch, int dim, float eps) {
         return delegate.batchLayerNorm(x, gamma, beta, batch, dim, eps);
     }
 
     @Override
-    public double[] im2col(double[] input, int C, int H, int W, int kH, int kW, int stride, int pad) {
-        if (hpcAvailable()) {
-            int outH = (H + 2 * pad - kH) / stride + 1;
-            int outW = (W + 2 * pad - kW) / stride + 1;
-            int rows = C * kH * kW;
-            int cols = outH * outW;
-            double[] out = new double[rows * cols];
-            if (HpcIm2col.tryIm2col(input, C, H, W, kH, kW, stride, pad, 1, out)) {
-                return out;
-            }
-        }
+    public float[] im2col(float[] input, int C, int H, int W, int kH, int kW, int stride, int pad) {
+        // HpcIm2col only supports double[] — delegate to SIMD/SISD for float[]
         return delegate.im2col(input, C, H, W, kH, kW, stride, pad);
     }
 
     @Override
-    public double[] batchDropout(double[] flat, double p, long seed) {
+    public float[] batchDropout(float[] flat, float p, long seed) {
         return delegate.batchDropout(flat, p, seed);
     }
 }

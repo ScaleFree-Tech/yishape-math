@@ -18,16 +18,16 @@ public class TensorFusionTest {
 
         IDiffTensor fused = x.square().sum();
         fused.backward();
-        double[] fusedGrad = x.gradData().clone();
+        float[] fusedGrad = x.gradData().clone();
 
         // Non-fused reference
         RereDiffTensor y = new RereDiffTensor(new double[]{1, 2, 3, 4}, 2, 2);
         y.setRequiresGrad(true);
         IDiffTensor ref = y.square().sum();
         ref.backward();
-        double[] refGrad = y.gradData();
+        float[] refGrad = y.gradData();
 
-        assertArrayEquals(refGrad, fusedGrad, 1e-12);
+        assertArrayEquals(refGrad, fusedGrad, 1e-12f);
     }
 
     @Test
@@ -37,14 +37,14 @@ public class TensorFusionTest {
 
         IDiffTensor fused = x.relu().sum();
         fused.backward();
-        double[] fusedGrad = x.gradData().clone();
+        float[] fusedGrad = x.gradData().clone();
 
         RereDiffTensor y = new RereDiffTensor(new double[]{-1, 2, -3, 4, 0, 6}, 2, 3);
         y.setRequiresGrad(true);
         y.relu().sum().backward();
-        double[] refGrad = y.gradData();
+        float[] refGrad = y.gradData();
 
-        assertArrayEquals(refGrad, fusedGrad, 1e-12);
+        assertArrayEquals(refGrad, fusedGrad, 1e-12f);
     }
 
     @Test
@@ -54,14 +54,14 @@ public class TensorFusionTest {
 
         IDiffTensor fused = x.exp().sum();
         fused.backward();
-        double[] fusedGrad = x.gradData().clone();
+        float[] fusedGrad = x.gradData().clone();
 
         RereDiffTensor y = new RereDiffTensor(new double[]{0, 1, -1, 2}, 2, 2);
         y.setRequiresGrad(true);
         y.exp().sum().backward();
-        double[] refGrad = y.gradData();
+        float[] refGrad = y.gradData();
 
-        assertArrayEquals(refGrad, fusedGrad, 1e-12);
+        assertArrayEquals(refGrad, fusedGrad, 1e-12f);
     }
 
     @Test
@@ -71,14 +71,14 @@ public class TensorFusionTest {
 
         IDiffTensor fused = x.sigmoid().sum();
         fused.backward();
-        double[] fusedGrad = x.gradData().clone();
+        float[] fusedGrad = x.gradData().clone();
 
         RereDiffTensor y = new RereDiffTensor(new double[]{-1, 0, 1, 2}, 2, 2);
         y.setRequiresGrad(true);
         y.sigmoid().sum().backward();
-        double[] refGrad = y.gradData();
+        float[] refGrad = y.gradData();
 
-        assertArrayEquals(refGrad, fusedGrad, 1e-12);
+        assertArrayEquals(refGrad, fusedGrad, 1e-12f);
     }
 
     @Test
@@ -88,14 +88,14 @@ public class TensorFusionTest {
 
         IDiffTensor fused = x.pow(3).sum();
         fused.backward();
-        double[] fusedGrad = x.gradData().clone();
+        float[] fusedGrad = x.gradData().clone();
 
         RereDiffTensor y = new RereDiffTensor(new double[]{1, 2, 3, 4}, 2, 2);
         y.setRequiresGrad(true);
         y.pow(3).sum().backward();
-        double[] refGrad = y.gradData();
+        float[] refGrad = y.gradData();
 
-        assertArrayEquals(refGrad, fusedGrad, 1e-12);
+        assertArrayEquals(refGrad, fusedGrad, 1e-12f);
     }
 
     @Test
@@ -105,14 +105,14 @@ public class TensorFusionTest {
 
         IDiffTensor fused = x.tanh().sum();
         fused.backward();
-        double[] fusedGrad = x.gradData().clone();
+        float[] fusedGrad = x.gradData().clone();
 
         RereDiffTensor y = new RereDiffTensor(new double[]{-1, 0, 1, 2}, 2, 2);
         y.setRequiresGrad(true);
         y.tanh().sum().backward();
-        double[] refGrad = y.gradData();
+        float[] refGrad = y.gradData();
 
-        assertArrayEquals(refGrad, fusedGrad, 1e-12);
+        assertArrayEquals(refGrad, fusedGrad, 1e-12f);
     }
 
     @Test
@@ -125,11 +125,11 @@ public class TensorFusionTest {
         IDiffTensor v = x.reshape(3, 2).relu().sum();
         v.backward();
 
-        double[] g = x.gradData();
+        float[] g = x.gradData();
         assertNotNull(g);
         assertEquals(6, g.length);
         // After relu gradient: positive → 1, negative → 0
-        assertArrayEquals(new double[]{1, 0, 1, 0, 1, 0}, g, 1e-12);
+        assertArrayEquals(new float[]{1, 0, 1, 0, 1, 0}, g, 1e-12f);
     }
 
     @Test
@@ -155,6 +155,6 @@ public class TensorFusionTest {
         s.backward();
 
         assertNotNull(x.gradData());
-        assertArrayEquals(new double[]{1, 1, 1}, x.gradData(), 1e-12);
+        assertArrayEquals(new float[]{1, 1, 1}, x.gradData(), 1e-12f);
     }
 }

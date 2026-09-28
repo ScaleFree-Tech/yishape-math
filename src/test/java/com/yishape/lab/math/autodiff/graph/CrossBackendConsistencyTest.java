@@ -107,7 +107,7 @@ public class CrossBackendConsistencyTest {
     @FunctionalInterface
     interface TensorGraph { IDiffTensor build(RereDiffTensor[] leaves); }
 
-    record BackendResult(double loss, double[][] grads) {}
+    record BackendResult(double loss, float[][] grads) {}
 
     private static BackendResult cpuRef(double[][] leafData, int[][] shapes, TensorGraph fn) {
         RereDiffTensor[] leaves = new RereDiffTensor[leafData.length];
@@ -115,10 +115,10 @@ public class CrossBackendConsistencyTest {
             leaves[i] = (RereDiffTensor) AD.leafTensor(leafData[i], shapes[i]);
         RereDiffTensor loss = (RereDiffTensor) fn.build(leaves);
         loss.backward();
-        double[][] grads = new double[leaves.length][];
+        float[][] grads = new float[leaves.length][];
         for (int i = 0; i < leaves.length; i++)
             grads[i] = leaves[i].gradData().clone();
-        return new BackendResult(loss.value().toDoubleArray()[0], grads);
+        return new BackendResult(loss.value().toFloatArray()[0], grads);
     }
 
     private static BackendResult gpuExec(double[][] leafData, int[][] shapes, TensorGraph fn) {
@@ -129,7 +129,7 @@ public class CrossBackendConsistencyTest {
         RereDiffTensor loss = (RereDiffTensor) fn.build(leaves);
         double gpuLoss = GpuGraphExecutor.tryExecute(loss);
         if (Double.isNaN(gpuLoss)) return new BackendResult(Double.NaN, null);
-        double[][] grads = new double[leaves.length][];
+        float[][] grads = new float[leaves.length][];
         for (int i = 0; i < leaves.length; i++)
             grads[i] = leaves[i].gradData().clone();
         return new BackendResult(gpuLoss, grads);
@@ -143,13 +143,19 @@ public class CrossBackendConsistencyTest {
         RereDiffTensor loss = (RereDiffTensor) fn.build(leaves);
         double hpcLoss = HpcGraphExecutor.tryExecute(loss);
         if (Double.isNaN(hpcLoss)) return new BackendResult(Double.NaN, null);
-        double[][] grads = new double[leaves.length][];
+        float[][] grads = new float[leaves.length][];
         for (int i = 0; i < leaves.length; i++)
             grads[i] = leaves[i].gradData().clone();
         return new BackendResult(hpcLoss, grads);
     }
 
     // ── Assertion helpers ─────────────────────────────────────────────
+
+    private static double[] toDouble(float[] f) {
+        double[] d = new double[f.length];
+        for (int i = 0; i < f.length; i++) d[i] = f[i];
+        return d;
+    }
 
     /** Compare GPU result to CPU, tolerating f32 precision. */
     private void assertGpuMatch(String label, BackendResult cpu, BackendResult gpu) {
@@ -190,7 +196,7 @@ public class CrossBackendConsistencyTest {
         assertEquals(ref.grads.length, tst.grads.length, label + ": grad count mismatch");
         for (int i = 0; i < ref.grads.length; i++) {
             final int gi = i;
-            double[] rg = ref.grads[gi], tg = tst.grads[gi];
+            float[] rg = ref.grads[gi], tg = tst.grads[gi];
             assertEquals(rg.length, tg.length, label + ": grad[" + gi + "] len");
             for (int j = 0; j < rg.length; j++) {
                 final int gj = j;
@@ -444,7 +450,7 @@ public class CrossBackendConsistencyTest {
     @Test void testChain_BroadcastThenPow() {
         int B = 16, C = 8;
         double[] d1 = rand(B * C), d2 = rand(B);
-        TensorGraph fn = leaves -> leaves[0].add(leaves[1]).pow(2.0).sum();
+        TensorGraph fn = leaves -> leaves[0].add(leaves[1]).pow(2.0f).sum();
         BackendResult cpu = cpuRef(new double[][]{d1, d2}, new int[][]{{B, C}, {B}}, fn);
         assertHpcMatch("chain(+,pow)[16x8]+[16]/HPC", cpu,
             hpcExec(new double[][]{d1, d2}, new int[][]{{B, C}, {B}}, fn));
@@ -545,7 +551,7 @@ public class CrossBackendConsistencyTest {
         for (int i = 0; i < cpu.grads.length; i++) {
             final int idx = i;
             ElementwiseDiff gradDiff = ElementwiseDiff.compare(
-                cpu.grads[idx], backend.grads[idx], tol);
+                toDouble(cpu.grads[idx]), toDouble(backend.grads[idx]), tol);
             assertTrue(gradDiff.passes(),
                 () -> op + " " + backendName + " grad[" + idx + "] mismatch:\n"
                     + gradDiff.diagnosticReport());
@@ -563,11 +569,11 @@ public class CrossBackendConsistencyTest {
             case "abs": return t.abs(); case "sqrt": return t.sqrt();
             case "square": return t.square(); case "neg": return t.neg();
             case "sin": return t.sin(); case "cos": return t.cos();
-            case "leakyRelu": return t.leakyRelu(0.01);
-            case "elu": return t.elu(1.0); case "selu": return t.selu();
-            case "softplus": return t.softplus(1.0);
-            case "hardtanh": return t.hardtanh(-1.0, 1.0);
-            case "clamp": return t.clamp(-0.5, 0.5);
+            case "leakyRelu": return t.leakyRelu(0.01f);
+            case "elu": return t.elu(1.0f); case "selu": return t.selu();
+            case "softplus": return t.softplus(1.0f);
+            case "hardtanh": return t.hardtanh(-1.0f, 1.0f);
+            case "clamp": return t.clamp(-0.5f, 0.5f);
             default: throw new IllegalArgumentException("Unknown unary op: " + op);
         }
     }
@@ -768,7 +774,7 @@ public class CrossBackendConsistencyTest {
         assumeTrue(gpuPresent, "GPU not available");
         int N = 64;
         double[] d = rand(N);
-        TensorGraph fn = leaves -> leaves[0].add(leaves[0].mul(0.0).add(IDiffTensor.constantTensor(new double[]{1.0}, 1)))
+        TensorGraph fn = leaves -> leaves[0].add(leaves[0].mul(0.0f).add(IDiffTensor.constantTensor(new float[]{1.0f}, 1)))
             .exp().sum();
         BackendResult cpu = cpuRef(new double[][]{d}, new int[][]{{N}}, fn);
         BackendResult gpu = gpuExec(new double[][]{d}, new int[][]{{N}}, fn);

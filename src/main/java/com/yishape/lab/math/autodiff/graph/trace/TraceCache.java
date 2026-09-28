@@ -27,8 +27,10 @@ public final class TraceCache {
     private boolean trusted;
     private boolean disabled;
 
-    /** Remaining warmup steps before the trace runs alone. */
-    private static final int WARMUP_STEPS = 3;
+    /** Remaining warmup steps before the trace runs alone.
+     *  Reduced from 3 to 1: GPU Adam runs during warmup to accumulate m/v state,
+     *  so only 1 faithfulness validation step is needed. */
+    private static final int WARMUP_STEPS = 1;
 
     public GraphTrace trace() { return trace; }
 

@@ -151,16 +151,16 @@ public class TensorBinaryProtocolRoundTripTest {
         RereDiffTensor leaf = order.stream()
             .filter(v -> v.isLeaf() && v.totalSize() == 3)
             .findFirst().orElseThrow();
-        leaf.value().set(10.0, 0);
-        leaf.value().set(20.0, 1);
-        leaf.value().set(30.0, 2);
+        leaf.value().set(10.0f, 0);
+        leaf.value().set(20.0f, 1);
+        leaf.value().set(30.0f, 2);
         assertArrayEquals(serializeFresh(root, order), cached.updateLeafData(order),
             "Round 2 after data change");
 
         // Round 3: change again
-        leaf.value().set(-1.0, 0);
-        leaf.value().set(-2.0, 1);
-        leaf.value().set(-3.0, 2);
+        leaf.value().set(-1.0f, 0);
+        leaf.value().set(-2.0f, 1);
+        leaf.value().set(-3.0f, 2);
         assertArrayEquals(serializeFresh(root, order), cached.updateLeafData(order),
             "Round 3 after data change");
     }

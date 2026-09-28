@@ -19,7 +19,7 @@ import com.yishape.lab.math.optimize.IOptimizer;
  */
 public class ADHpcIntegrationTest {
 
-    private static final double TOL = 1e-10;
+    private static final float TOL = 1e-10f;
 
     @Test
     void testHpcSquareSumGradient() {
@@ -31,8 +31,8 @@ public class ADHpcIntegrationTest {
             loss.backward();
         }
 
-        double[] grad = x.getGradient().getData();
-        assertArrayEquals(new double[] { 2, 4, 6 }, grad, TOL);
+        float[] grad = x.getGradient().getData();
+        assertArrayEquals(new float[] { 2f, 4f, 6f }, grad, TOL);
     }
 
     @Test
@@ -45,7 +45,7 @@ public class ADHpcIntegrationTest {
             loss.backward();
         }
 
-        double[] grad = x.getGradient().getData();
+        float[] grad = x.getGradient().getData();
         assertEquals(Math.exp(0), grad[0], TOL);
         assertEquals(Math.exp(1), grad[1], TOL);
         assertEquals(Math.exp(2), grad[2], TOL);
@@ -68,7 +68,7 @@ public class ADHpcIntegrationTest {
         if (!hpcUsed) {
             loss.backward();
         }
-        double[] autoGrad = w.getGradient().getData();
+        float[] autoGrad = w.getGradient().getData();
         assertNotNull(autoGrad);
 
         // Verify with numerical gradient
@@ -104,10 +104,10 @@ public class ADHpcIntegrationTest {
             loss.backward();
         }
 
-        double[] gradA = a.getGradient().getData();
-        double[] gradB = b.getGradient().getData();
-        assertArrayEquals(new double[] { 3, 4 }, gradA, TOL);
-        assertArrayEquals(new double[] { 1, 2 }, gradB, TOL);
+        float[] gradA = a.getGradient().getData();
+        float[] gradB = b.getGradient().getData();
+        assertArrayEquals(new float[] { 3f, 4f }, gradA, TOL);
+        assertArrayEquals(new float[] { 1f, 2f }, gradB, TOL);
     }
 
     @Test
@@ -121,7 +121,7 @@ public class ADHpcIntegrationTest {
             loss.backward();
         }
 
-        double[] grad = x.getGradient().getData();
+        float[] grad = x.getGradient().getData();
         int n = 4;
         for (int i = 0; i < n; i++) {
             assertEquals(2.0 * (i + 1) / n, grad[i], TOL);

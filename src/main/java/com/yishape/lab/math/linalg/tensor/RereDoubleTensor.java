@@ -331,7 +331,7 @@ public class RereDoubleTensor implements IDoubleTensor {
         if (end < start || end > dimSize)
             throw new IndexOutOfBoundsException("end out of bounds: " + end + " for dim size " + dimSize);
         newShape[dim] = (int) (end - start);
-        int newOffset = offset + (int) start * strides[dim];
+        int newOffset = offset + (int) (start * strides[dim]);
         return new RereDoubleTensor(data, newOffset, newShape, strides);
     }
 
@@ -1227,7 +1227,11 @@ public class RereDoubleTensor implements IDoubleTensor {
         // Flat batch iteration
         long batchTotal = 1;
         for (int bd : batchShape) batchTotal *= bd;
-        double[] result = new double[(int) (batchTotal * m * n)];
+        long resultSize = batchTotal * m * n;
+        if (resultSize > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("Batch matrix multiplication result too large: " + resultSize + " elements");
+        }
+        double[] result = new double[(int) resultSize];
 
         boolean bothContig = isContiguous() && other.isContiguous()
             && offset == 0 && ((RereDoubleTensor) other).offset == 0;
@@ -1235,9 +1239,15 @@ public class RereDoubleTensor implements IDoubleTensor {
             double[] aFull = data.clone();
             double[] bFull = ((RereDoubleTensor) other).data.clone();
             for (long b = 0; b < batchTotal; b++) {
-                int aOff = (int) (b * m * k);
-                int bOff = (int) (b * k * n);
-                int cOff = (int) (b * m * n);
+                long aOffL = b * m * k;
+                long bOffL = b * k * n;
+                long cOffL = b * m * n;
+                if (aOffL > Integer.MAX_VALUE || bOffL > Integer.MAX_VALUE || cOffL > Integer.MAX_VALUE) {
+                    throw new IllegalArgumentException("Batch offset exceeds integer range at batch " + b);
+                }
+                int aOff = (int) aOffL;
+                int bOff = (int) bOffL;
+                int cOff = (int) cOffL;
                 double[] cSlice = DoubleFlatGemm.flatMmul(aFull, aOff, m, k, bFull, bOff, n);
                 System.arraycopy(cSlice, 0, result, cOff, m * n);
             }

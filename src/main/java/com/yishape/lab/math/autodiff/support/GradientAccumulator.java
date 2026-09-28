@@ -79,15 +79,15 @@ public class GradientAccumulator {
         currentStep++;
         if (doStep || currentStep >= accumulationSteps) {
             // Scale accumulated gradients by 1/N to compute the mean
-            double scale = 1.0 / currentStep;  // use actual steps, not target (fix: doStep=true with partial accumulation)
+            float scale = 1.0f / currentStep;  // use actual steps, not target (fix: doStep=true with partial accumulation)
             for (IDiffTensor p : params) {
                 if (!(p instanceof RereDiffTensor rp)) continue;
-                double[] g = rp.gradData();
+                float[] g = rp.gradData();
                 if (g != null && g.length > 0) {
                     // In-place: g[i] *= scale using binaryOperate for acceleration
-                    com.yishape.lab.math.compute.DoubleVectorComputer vc =
-                        new com.yishape.lab.math.compute.DoubleVectorComputer();
-                    double[] scaled = vc.binaryOperate(g, scale,
+                    com.yishape.lab.math.compute.FloatVectorComputer vc =
+                        new com.yishape.lab.math.compute.FloatVectorComputer();
+                    float[] scaled = vc.binaryOperate(g, scale,
                         com.yishape.lab.math.compute.ops.BinaryOperation.MULTIPLY);
                     System.arraycopy(scaled, 0, g, 0, g.length);
                 }

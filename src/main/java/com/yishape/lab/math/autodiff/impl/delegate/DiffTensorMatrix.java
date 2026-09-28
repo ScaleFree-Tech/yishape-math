@@ -10,8 +10,8 @@ import java.util.function.DoubleUnaryOperator;
 
 import com.yishape.lab.math.autodiff.IDiffTensor;
 import com.yishape.lab.math.autodiff.IDiffVector;
-import com.yishape.lab.math.compute.DoubleFlatGemm;
-import com.yishape.lab.math.compute.DoubleVectorComputer;
+import com.yishape.lab.math.compute.FloatFlatGemm;
+import com.yishape.lab.math.compute.FloatVectorComputer;
 import com.yishape.lab.math.compute.gpu.GpuActivation;
 import com.yishape.lab.math.compute.gpu.GpuReduce;
 import com.yishape.lab.math.compute.hpc.HpcIm2col;
@@ -20,11 +20,11 @@ import com.yishape.lab.math.compute.hpc.HpcCross;
 import com.yishape.lab.math.compute.hpc.HpcGridSample;
 import com.yishape.lab.math.compute.hpc.HpcTrapezoidalScan;
 import com.yishape.lab.math.compute.ops.UniversalOperation;
-import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.IMatrix;
 import com.yishape.lab.math.linalg.tensor.EinsumParser;
-import com.yishape.lab.math.linalg.tensor.IDoubleTensor;
-import com.yishape.lab.math.linalg.tensor.RereDoubleTensor;
+import com.yishape.lab.math.linalg.tensor.IFloatTensor;
+import com.yishape.lab.math.linalg.tensor.RereFloatTensor;
 import com.yishape.lab.math.linalg.tensor.TensorShape;
 import com.yishape.lab.math.compute.gpu.GpuGroupNorm;
 import com.yishape.lab.math.linalg.Linalg;
@@ -40,25 +40,25 @@ public final class DiffTensorMatrix {
 
 // ==================== Matrix ops ====================
 
-public static IDiffTensor mmul(RereDiffTensor tensor, IDoubleTensor other) {
+public static IDiffTensor mmul(RereDiffTensor tensor, IFloatTensor other) {
     boolean otherNeedsGrad = other instanceof IDiffTensor od && od.requiresGrad();
     if (!tensor.requiresGrad && !otherNeedsGrad) {
-        IDoubleTensor detOther = (other instanceof IDiffTensor dt) ? dt.detach() : other;
+        IFloatTensor detOther = (other instanceof IDiffTensor dt) ? dt.detach() : other;
         return tensor.toNonDiff(tensor.value.mmul(detOther));
     }
     if (tensor.rank() != 2 || other.rank() != 2) {
-        IDoubleTensor detOther = (other instanceof IDiffTensor dt) ? dt.detach() : other;
+        IFloatTensor detOther = (other instanceof IDiffTensor dt) ? dt.detach() : other;
         return tensor.toNonDiff(tensor.value.mmul(detOther));
     }
     int M = tensor.dim(0), K = tensor.dim(1), N = other.dim(1);
     if (K != other.dim(0)) {
         throw new IllegalArgumentException("mmul: shape mismatch " + M + "x" + K + " @ " + other.dim(0) + "x" + N);
     }
-    double[] aData = tensor.value.toDoubleArray();
-    IDoubleTensor bVal = (other instanceof RereDiffTensor rt) ? rt.value
+    float[] aData = tensor.value.toFloatArray();
+    IFloatTensor bVal = (other instanceof RereDiffTensor rt) ? rt.value
         : (other instanceof IDiffTensor dt) ? dt.detach() : other;
-    double[] bData = bVal.toDoubleArray();
-    double[] resultData = DoubleFlatGemm.flatMmul(aData, M, K, bData, N);
+    float[] bData = bVal.toFloatArray();
+    float[] resultData = FloatFlatGemm.flatMmul(aData, M, K, bData, N);
     int[] resultShape = {M, N};
 
     // Defer both transposes to the backward closure (PERF-2): precomputing bT and aT
@@ -68,30 +68,32 @@ public static IDiffTensor mmul(RereDiffTensor tensor, IDoubleTensor other) {
     // the bmm strategy. Correctness is unchanged (the closure already had a lazy fallback).
     boolean aNeedsGrad = tensor.requiresGrad;
     boolean bNeedsGrad = other instanceof IDiffTensor od && od.requiresGrad();
-    double[] bT = null;
-    double[] aT = null;
+    float[] bT = null;
+    float[] aT = null;
 
-    // Dynamic inputs list: only include tensors that require gradients
+    // Always include both operands in inputs for GPU/HPC graph serialization.
+    // The backward closure uses fixed indices (0=A, 1=B) and checks needsGrad
+    // before computing gradients. Excluding non-grad inputs broke GPU graph
+    // execution (mmul node had fewer than2 inputs → "missing inputs" error).
     List<RereDiffTensor> inputs = new ArrayList<>();
-    if (aNeedsGrad) inputs.add(tensor);
-    RereDiffTensor otherNode = bNeedsGrad ? (RereDiffTensor) other : null;
-    if (otherNode != null) inputs.add(otherNode);
+    inputs.add(tensor);
+    RereDiffTensor otherNode = (RereDiffTensor) other;  // safe: mmul callers always pass RereDiffTensor
+    inputs.add(otherNode);
 
     int fM = M, fK = K, fN = N;
     Consumer<RereDiffTensor> bw = self -> {
-        int idx = 0;
         if (aNeedsGrad) {
-            RereDiffTensor inpA = self.inputs.get(idx++);
+            RereDiffTensor inpA = self.inputs.get(0);
             // Compute bT lazily on first backward if not pre-computed
-            double[] bt = bT != null ? bT : DoubleFlatGemm.flatTranspose(bData, fK, fN);
-            double[] dA = DoubleFlatGemm.flatMmul(self.grad, fM, fN, bt, fK);
+            float[] bt = bT != null ? bT : FloatFlatGemm.flatTranspose(bData, fK, fN);
+            float[] dA = FloatFlatGemm.flatMmul(self.grad, fM, fN, bt, fK);
             inpA.accGrad(dA);
         }
         if (bNeedsGrad) {
-            RereDiffTensor inpB = self.inputs.get(idx);
+            RereDiffTensor inpB = self.inputs.get(1);
             // Compute aT lazily on first backward if not pre-computed
-            double[] at = aT != null ? aT : DoubleFlatGemm.flatTranspose(aData, fM, fK);
-            double[] dB = DoubleFlatGemm.flatMmul(at, fK, fM, self.grad, fN);
+            float[] at = aT != null ? aT : FloatFlatGemm.flatTranspose(aData, fM, fK);
+            float[] dB = FloatFlatGemm.flatMmul(at, fK, fM, self.grad, fN);
             inpB.accGrad(dB);
         }
     };
@@ -111,14 +113,14 @@ public static IDiffTensor mmul(RereDiffTensor tensor, IDoubleTensor other) {
     return resultMmul;
 }
 
-public static IDiffTensor bmm(RereDiffTensor tensor, IDoubleTensor other) {
+public static IDiffTensor bmm(RereDiffTensor tensor, IFloatTensor other) {
     boolean otherNeedsGrad = other instanceof IDiffTensor od && od.requiresGrad();
     if (!tensor.requiresGrad && !otherNeedsGrad) {
-        IDoubleTensor detOther = (other instanceof IDiffTensor dt) ? dt.detach() : other;
+        IFloatTensor detOther = (other instanceof IDiffTensor dt) ? dt.detach() : other;
         return tensor.toNonDiff(tensor.value.bmm(detOther));
     }
     if (tensor.rank() != 3 || other.rank() != 3) {
-        IDoubleTensor detOther = (other instanceof IDiffTensor dt) ? dt.detach() : other;
+        IFloatTensor detOther = (other instanceof IDiffTensor dt) ? dt.detach() : other;
         return tensor.toNonDiff(tensor.value.bmm(detOther));
     }
     int B = tensor.dim(0), M = tensor.dim(1), K = tensor.dim(2);
@@ -127,11 +129,11 @@ public static IDiffTensor bmm(RereDiffTensor tensor, IDoubleTensor other) {
         throw new IllegalArgumentException("bmm: shape mismatch");
     }
     int[] resultShape = {B, M, N};
-    double[] aData = tensor.value.toDoubleArray();
-    IDoubleTensor bTensor = (other instanceof RereDiffTensor rt) ? rt.value
+    float[] aData = tensor.value.toFloatArray();
+    IFloatTensor bTensor = (other instanceof RereDiffTensor rt) ? rt.value
         : (other instanceof IDiffTensor dt) ? dt.detach() : other;
-    double[] bData = bTensor.toDoubleArray();
-    double[] resultData = DoubleFlatGemm.flatMmulBatched(aData, bData, B, M, K, N);
+    float[] bData = bTensor.toFloatArray();
+    float[] resultData = FloatFlatGemm.flatMmulBatched(aData, bData, B, M, K, N);
 
     // Lazy transpose: only pre-allocate slices for operands that need gradients;
     // compute each slice's transpose on-the-fly in the backward closure
@@ -139,38 +141,37 @@ public static IDiffTensor bmm(RereDiffTensor tensor, IDoubleTensor other) {
     boolean aNeedsGrad = tensor.requiresGrad;
     boolean bNeedsGrad = other instanceof IDiffTensor od && od.requiresGrad();
 
-    // Dynamic inputs list
+    // Always include both operands in inputs for GPU/HPC graph serialization.
     List<RereDiffTensor> inputs = new ArrayList<>();
-    if (aNeedsGrad) inputs.add(tensor);
-    RereDiffTensor otherNode = (bNeedsGrad && other instanceof RereDiffTensor) ? (RereDiffTensor) other : null;
-    if (otherNode != null) inputs.add(otherNode);
+    inputs.add(tensor);
+    RereDiffTensor otherNode = (RereDiffTensor) other;
+    inputs.add(otherNode);
 
     int fB = B, fM = M, fK = K, fN = N;
     Consumer<RereDiffTensor> bw = self -> {
-        int idx = 0;
         int aStride = fM * fK, bStride = fK * fN, gStride = fM * fN;
         if (aNeedsGrad) {
-            RereDiffTensor inpA = self.inputs.get(idx++);
-            double[] dA = new double[fB * aStride];
-            double[] bSliceBuf = new double[bStride]; // C13: reuse buffer, avoid copyOfRange per batch
+            RereDiffTensor inpA = self.inputs.get(0);
+            float[] dA = new float[fB * aStride];
+            float[] bSliceBuf = new float[bStride]; // C13: reuse buffer, avoid copyOfRange per batch
             for (int bi = 0; bi < fB; bi++) {
                 int aOff = bi * aStride, bOff = bi * bStride, gOff = bi * gStride;
                 System.arraycopy(bData, bOff, bSliceBuf, 0, bStride);
-                double[] bT = DoubleFlatGemm.flatTranspose(bSliceBuf, fK, fN);
-                double[] dASlice = DoubleFlatGemm.flatMmul(self.grad, gOff, fM, fN, bT, 0, fK);
+                float[] bT = FloatFlatGemm.flatTranspose(bSliceBuf, fK, fN);
+                float[] dASlice = FloatFlatGemm.flatMmul(self.grad, gOff, fM, fN, bT, 0, fK);
                 System.arraycopy(dASlice, 0, dA, aOff, aStride);
             }
             inpA.accGrad(dA);
         }
         if (bNeedsGrad) {
-            RereDiffTensor inpB = self.inputs.get(idx);
-            double[] dB = new double[fB * bStride];
-            double[] aSliceBuf = new double[aStride];
+            RereDiffTensor inpB = self.inputs.get(1);
+            float[] dB = new float[fB * bStride];
+            float[] aSliceBuf = new float[aStride];
             for (int bi = 0; bi < fB; bi++) {
                 int aOff = bi * aStride, bOff = bi * bStride, gOff = bi * gStride;
                 System.arraycopy(aData, aOff, aSliceBuf, 0, aStride);
-                double[] aT = DoubleFlatGemm.flatTranspose(aSliceBuf, fM, fK);
-                double[] dBSlice = DoubleFlatGemm.flatMmul(aT, 0, fK, fM, self.grad, gOff, fN);
+                float[] aT = FloatFlatGemm.flatTranspose(aSliceBuf, fM, fK);
+                float[] dBSlice = FloatFlatGemm.flatMmul(aT, 0, fK, fM, self.grad, gOff, fN);
                 System.arraycopy(dBSlice, 0, dB, bOff, bStride);
             }
             inpB.accGrad(dB);
@@ -190,14 +191,14 @@ public static IDiffTensor bmm(RereDiffTensor tensor, IDoubleTensor other) {
     return resultBmm;
 }
 
-public static IDiffTensor einsum(RereDiffTensor tensor, String subscript, IDoubleTensor... others) {
+public static IDiffTensor einsum(RereDiffTensor tensor, String subscript, IFloatTensor... others) {
     if (others.length == 0) {
         return einsumSingle(tensor, subscript);
     }
     // Non-differentiable path: delegate to linalg einsum
     boolean otherNeedsGrad = others[0] instanceof IDiffTensor od && od.requiresGrad();
     if (!tensor.requiresGrad && !otherNeedsGrad) {
-        IDoubleTensor[] detOthers = new IDoubleTensor[others.length];
+        IFloatTensor[] detOthers = new IFloatTensor[others.length];
         for (int i = 0; i < others.length; i++) {
             detOthers[i] = (others[i] instanceof IDiffTensor dt) ? dt.detach() : others[i];
         }
@@ -207,7 +208,7 @@ public static IDiffTensor einsum(RereDiffTensor tensor, String subscript, IDoubl
     if (others[0] instanceof IDiffTensor od) {
         other = od;
     } else {
-        // Plain IDoubleTensor — wrap as constant (no gradient flows to it)
+        // Plain IFloatTensor — wrap as constant (no gradient flows to it)
         other = tensor.toNonDiff(others[0]);
     }
     if (others.length > 1) {
@@ -256,7 +257,7 @@ static IDiffTensor einsumPair(RereDiffTensor tensor, String subscript, IDiffTens
         return einsumPair(tensor, fullSub, other).sum();
     }
 
-    // Per-slice batch loop using DoubleFlatGemm for forward, custom backward for autodiff.
+    // Per-slice batch loop using FloatFlatGemm for forward, custom backward for autodiff.
     // bmm([B*keptA,1,J]@[B,J,K]) doesn't work because bmm M=1 (not keptA) and batch dims may not broadcast.
     int B = 1, keptA = 1, K = 1;
     for (char c : spec.inputLabels[0].toCharArray()) {
@@ -274,19 +275,19 @@ static IDiffTensor einsumPair(RereDiffTensor tensor, String subscript, IDiffTens
         contractSize *= spec.axisSizes.get(c);
     }
 
-    double[] aData = tensor.value.toDoubleArray();
-    IDoubleTensor bVal = (other instanceof RereDiffTensor rt) ? rt.value
+    float[] aData = tensor.value.toFloatArray();
+    IFloatTensor bVal = (other instanceof RereDiffTensor rt) ? rt.value
         : (other instanceof IDiffTensor dt) ? dt.detach() : other;
-    double[] bData = bVal.toDoubleArray();
+    float[] bData = bVal.toFloatArray();
 
     int outTotal = B * keptA * K;
-    double[] outData = new double[outTotal];
+    float[] outData = new float[outTotal];
 
     for (int bi = 0; bi < B * keptA; bi++) {
         int bj = B > 1 ? bi / keptA : 0;
-        double[] aSlice = java.util.Arrays.copyOfRange(aData, bi * contractSize, (bi + 1) * contractSize);
-        double[] bSlice = java.util.Arrays.copyOfRange(bData, bj * contractSize * K, (bj + 1) * contractSize * K);
-        double[] cSlice = com.yishape.lab.math.compute.DoubleFlatGemm.flatMmul(
+        float[] aSlice = java.util.Arrays.copyOfRange(aData, bi * contractSize, (bi + 1) * contractSize);
+        float[] bSlice = java.util.Arrays.copyOfRange(bData, bj * contractSize * K, (bj + 1) * contractSize * K);
+        float[] cSlice = com.yishape.lab.math.compute.FloatFlatGemm.flatMmul(
             aSlice, 0, 1, contractSize, bSlice, 0, K);
         System.arraycopy(cSlice, 0, outData, bi * K, K);
     }
@@ -297,31 +298,32 @@ static IDiffTensor einsumPair(RereDiffTensor tensor, String subscript, IDiffTens
     final int fB = B, fKeptA = keptA, fK = K, fContractSize = contractSize;
     java.util.List<RereDiffTensor> inputs = new java.util.ArrayList<>();
     inputs.add(tensor);
-    final RereDiffTensor fOtherNode = other instanceof IDiffTensor od && od.requiresGrad()
-        ? (RereDiffTensor) other : null;
+    // Include other in inputs for GPU/HPC graph serialization if it is a RereDiffTensor.
+    // ConstantDiffTensor (from wrapping a plain IFloatTensor) cannot be cast — skip.
+    final RereDiffTensor fOtherNode = (other instanceof RereDiffTensor rdt) ? rdt : null;
     if (fOtherNode != null) inputs.add(fOtherNode);
 
     java.util.function.Consumer<RereDiffTensor> bw = self -> {
-        double[] dC = self.grad;
-        double[] dA = new double[aData.length];
-        double[] dB = new double[bData.length];
+        float[] dC = self.grad;
+        float[] dA = new float[aData.length];
+        float[] dB = new float[bData.length];
 
         for (int bi = 0; bi < fB * fKeptA; bi++) {
             int bj = fB > 1 ? bi / fKeptA : 0;
-            double[] dCSlice = java.util.Arrays.copyOfRange(dC, bi * fK, (bi + 1) * fK);
-            double[] bSlice = java.util.Arrays.copyOfRange(bData, bj * fContractSize * fK, (bj + 1) * fContractSize * fK);
+            float[] dCSlice = java.util.Arrays.copyOfRange(dC, bi * fK, (bi + 1) * fK);
+            float[] bSlice = java.util.Arrays.copyOfRange(bData, bj * fContractSize * fK, (bj + 1) * fContractSize * fK);
 
-            double[] bT = com.yishape.lab.math.compute.DoubleFlatGemm.flatTranspose(bSlice, fContractSize, fK);
+            float[] bT = com.yishape.lab.math.compute.FloatFlatGemm.flatTranspose(bSlice, fContractSize, fK);
             // dCSlice is [1, fK]; bT is [fK, fContractSize]; dA slice = [1, fContractSize].
             // flatMmul(a, m, k, b, n): m MUST be 1 (one row), not 0 — m=0 yields an empty
             // product and ArrayIndexOutOfBounds in the arraycopy below. (Pre-existing bug
             // exposed once a differentiable operand routes backward through einsumPair.)
-            double[] dASlice = com.yishape.lab.math.compute.DoubleFlatGemm.flatMmul(dCSlice, 1, fK, bT, fContractSize);
+            float[] dASlice = com.yishape.lab.math.compute.FloatFlatGemm.flatMmul(dCSlice, 1, fK, bT, fContractSize);
             System.arraycopy(dASlice, 0, dA, bi * fContractSize, fContractSize);
 
-            double[] aSlice = java.util.Arrays.copyOfRange(aData, bi * fContractSize, (bi + 1) * fContractSize);
-            double[] aT = com.yishape.lab.math.compute.DoubleFlatGemm.flatTranspose(aSlice, 1, fContractSize);
-            double[] dBSlice = com.yishape.lab.math.compute.DoubleFlatGemm.flatMmul(aT, fContractSize, 1, dCSlice, fK);
+            float[] aSlice = java.util.Arrays.copyOfRange(aData, bi * fContractSize, (bi + 1) * fContractSize);
+            float[] aT = com.yishape.lab.math.compute.FloatFlatGemm.flatTranspose(aSlice, 1, fContractSize);
+            float[] dBSlice = com.yishape.lab.math.compute.FloatFlatGemm.flatMmul(aT, fContractSize, 1, dCSlice, fK);
             int dBOff = bj * fContractSize * fK;
             for (int i = 0; i < fContractSize * fK; i++) {
                 dB[dBOff + i] += dBSlice[i];
@@ -398,15 +400,15 @@ public static IDiffTensor einsumDiagonal(RereDiffTensor tensor,
         }
     }
     int n = shape[0];
-    double[] inData = tensor.value.toDoubleArray();
+    float[] inData = tensor.value.toFloatArray();
     // Forward: diag[k] = in[k*n + k]
-    double[] diag = new double[n];
+    float[] diag = new float[n];
     for (int k = 0; k < n; k++) diag[k] = inData[k * n + k];
 
     // Differentiable diagonal node: backward scatters g[k] to dA[k*n+k].
     java.util.function.Consumer<RereDiffTensor> bw = self -> {
-        double[] dA = new double[inData.length];
-        double[] g = self.grad;
+        float[] dA = new float[inData.length];
+        float[] g = self.grad;
         for (int k = 0; k < n; k++) dA[k * n + k] = g[k];
         tensor.accGrad(dA);
     };

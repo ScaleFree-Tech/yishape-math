@@ -33,9 +33,9 @@ public class RereOnlineAdagrad implements IOnlineOptimizer {
 
     private static final YishapeLogger log = YishapeLogger.getLogger(RereOnlineAdagrad.class);
 
-    private double learningRate = 0.01;
-    private double epsilon = 1e-8;
-    private double weightDecay = 0.0;
+    private float learningRate = 0.01f;
+    private float epsilon = 1e-8f;
+    private float weightDecay = 0.0f;
     private boolean verbose = false;
     private boolean skipGradientValidation = false;
 
@@ -46,17 +46,17 @@ public class RereOnlineAdagrad implements IOnlineOptimizer {
 
     public RereOnlineAdagrad() {}
 
-    public RereOnlineAdagrad(double learningRate) {
-        setLearningRate(learningRate);
+    public RereOnlineAdagrad(float learningRate) {
+        setLearningRate((float)learningRate);
     }
 
-    public RereOnlineAdagrad(double learningRate, double epsilon) {
-        setLearningRate(learningRate);
+    public RereOnlineAdagrad(float learningRate, float epsilon) {
+        setLearningRate((float)learningRate);
         setEpsilon(epsilon);
     }
 
-    public RereOnlineAdagrad(double learningRate, double epsilon, double weightDecay) {
-        setLearningRate(learningRate);
+    public RereOnlineAdagrad(float learningRate, float epsilon, float weightDecay) {
+        setLearningRate((float)learningRate);
         setEpsilon(epsilon);
         setWeightDecay(weightDecay);
     }
@@ -88,8 +88,8 @@ public class RereOnlineAdagrad implements IOnlineOptimizer {
         }
         if (!skipGradientValidation) {
             for (int i = 0; i < gradient.size(); i++) {
-                double val = gradient.get(i);
-                if (Double.isNaN(val) || Double.isInfinite(val)) {
+                float val = (float)gradient.get(i);
+                if (Float.isNaN(val) || Float.isInfinite(val)) {
                     throw new IllegalArgumentException("梯度包含无效值 (NaN 或 Infinity)");
                 }
             }
@@ -97,26 +97,26 @@ public class RereOnlineAdagrad implements IOnlineOptimizer {
 
         currentStep++;
 
-        double[] p = ((com.yishape.lab.math.linalg.IDoubleVector) currentParams).getData();
-        double[] GArr = ((com.yishape.lab.math.linalg.IDoubleVector) G).getData();
-        double[] g = ((com.yishape.lab.math.linalg.IDoubleVector) gradient).getData();
+        float[] p = ((com.yishape.lab.math.linalg.IFloatVector) currentParams).getData();
+        float[] GArr = ((com.yishape.lab.math.linalg.IFloatVector) G).getData();
+        float[] g = ((com.yishape.lab.math.linalg.IFloatVector) gradient).getData();
         int n = p.length;
 
-        double[] newG = new double[n];
-        double[] newP = new double[n];
-        double lr = learningRate;
-        double eps = epsilon;
-        double wd = weightDecay;
+        float[] newG = new float[n];
+        float[] newP = new float[n];
+        float lr = learningRate;
+        float eps = epsilon;
+        float wd = weightDecay;
 
         for (int i = 0; i < n; i++) {
-            double gi = g[i] + wd * p[i];
-            double newGi = GArr[i] + gi * gi;
+            float gi = g[i] + wd * p[i];
+            float newGi = GArr[i] + gi * gi;
             newG[i] = newGi;
-            newP[i] = p[i] - lr * gi / (Math.sqrt(newGi) + eps);
+            newP[i] = (float)(p[i] - lr * gi / (Math.sqrt(newGi) + eps));
         }
 
-        currentParams = com.yishape.lab.math.linalg.IDoubleVector.of(newP);
-        G = com.yishape.lab.math.linalg.IDoubleVector.of(newG);
+        currentParams = com.yishape.lab.math.linalg.IFloatVector.of(newP);
+        G = com.yishape.lab.math.linalg.IFloatVector.of(newG);
 
         if (verbose && currentStep % 1000 == 0) {
             log.debug("Adagrad step {}: lr={}", currentStep, learningRate);
@@ -126,7 +126,7 @@ public class RereOnlineAdagrad implements IOnlineOptimizer {
     }
 
     @Override
-    public IVector step(IVector gradient, double loss) {
+    public IVector step(IVector gradient, float loss) {
         return step(gradient);
     }
 
@@ -147,11 +147,11 @@ public class RereOnlineAdagrad implements IOnlineOptimizer {
     }
 
     @Override
-    public double getCurrentLearningRate() { return learningRate; }
+    public float getCurrentLearningRate() { return learningRate; }
 
     @Override
-    public void setLearningRate(double learningRate) {
-        if (learningRate <= 0.0 || Double.isNaN(learningRate) || Double.isInfinite(learningRate)) {
+    public void setLearningRate(float learningRate) {
+        if (learningRate <= 0.0 || Float.isNaN(learningRate) || Float.isInfinite(learningRate)) {
             throw new IllegalArgumentException("学习率必须大于0");
         }
         this.learningRate = learningRate;
@@ -187,15 +187,15 @@ public class RereOnlineAdagrad implements IOnlineOptimizer {
 
     // ---- getters/setters ----
 
-    public double getEpsilon() { return epsilon; }
-    public RereOnlineAdagrad setEpsilon(double epsilon) {
+    public float getEpsilon() { return epsilon; }
+    public RereOnlineAdagrad setEpsilon(float epsilon) {
         if (epsilon <= 0.0) throw new IllegalArgumentException("epsilon 必须大于0");
         this.epsilon = epsilon;
         return this;
     }
 
-    public double getWeightDecay() { return weightDecay; }
-    public RereOnlineAdagrad setWeightDecay(double weightDecay) {
+    public float getWeightDecay() { return weightDecay; }
+    public RereOnlineAdagrad setWeightDecay(float weightDecay) {
         if (weightDecay < 0.0) throw new IllegalArgumentException("权重衰减必须 >= 0");
         this.weightDecay = weightDecay;
         return this;
@@ -208,30 +208,30 @@ public class RereOnlineAdagrad implements IOnlineOptimizer {
     public RereOnlineAdagrad setSkipGradientValidation(boolean skip) { this.skipGradientValidation = skip; return this; }
 
     @Override
-    public Map<String, double[]> optimizerStateDict() {
-        Map<String, double[]> state = new LinkedHashMap<>();
+    public Map<String, float[]> optimizerStateDict() {
+        Map<String, float[]> state = new LinkedHashMap<>();
         state.put("G", toPrimitiveArray(G));
-        state.put("step", new double[]{currentStep});
+        state.put("step", new float[]{currentStep});
         return state;
     }
 
     @Override
-    public void loadOptimizerStateDict(Map<String, double[]> stateDict) {
-        double[] gData = stateDict.get("G");
-        double[] stepData = stateDict.get("step");
+    public void loadOptimizerStateDict(Map<String, float[]> stateDict) {
+        float[] gData = stateDict.get("G");
+        float[] stepData = stateDict.get("step");
         if (gData != null && G == null) G = currentParams.copy().multiplyByScalar(0.0);
         if (gData != null) setVectorData(G, gData);
         if (stepData != null && stepData.length > 0) this.currentStep = (int) stepData[0];
     }
 
-    private static double[] toPrimitiveArray(IVector vec) {
-        if (vec == null) return new double[0];
-        double[] arr = new double[vec.size()];
-        for (int i = 0; i < vec.size(); i++) arr[i] = vec.get(i);
+    private static float[] toPrimitiveArray(IVector vec) {
+        if (vec == null) return new float[0];
+        float[] arr = new float[vec.size()];
+        for (int i = 0; i < vec.size(); i++) arr[i] = (float)vec.get(i);
         return arr;
     }
 
-    private static void setVectorData(IVector vec, double[] data) {
+    private static void setVectorData(IVector vec, float[] data) {
         if (vec == null || data == null) return;
         int n = Math.min(vec.size(), data.length);
         for (int i = 0; i < n; i++) vec.set(i, data[i]);

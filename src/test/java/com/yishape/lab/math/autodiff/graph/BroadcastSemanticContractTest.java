@@ -37,7 +37,7 @@ public class BroadcastSemanticContractTest {
         var s = AD.tensor(new double[]{10.0}, 1);
 
         var r = v.add(s);
-        double[] out = r.toDoubleArray();
+        float[] out = r.toFloatArray();
         assertEquals(11.0, out[0], 1e-10);
         assertEquals(12.0, out[1], 1e-10);
         assertEquals(13.0, out[2], 1e-10);
@@ -51,7 +51,7 @@ public class BroadcastSemanticContractTest {
         var row = AD.tensor(new double[]{10.0, 20.0, 30.0}, 3);
 
         var r = m.add(row);
-        double[] out = r.toDoubleArray();
+        float[] out = r.toFloatArray();
         assertEquals(11.0, out[0], 1e-10);
         assertEquals(22.0, out[1], 1e-10);
         assertEquals(33.0, out[2], 1e-10);
@@ -67,7 +67,7 @@ public class BroadcastSemanticContractTest {
         var v = AD.tensor(new double[]{2.0, 3.0, 4.0}, 3);
 
         var r = m.mul(v);
-        double[] out = r.toDoubleArray();
+        float[] out = r.toFloatArray();
         assertEquals(2.0, out[0], 1e-10);   // 1*2
         assertEquals(6.0, out[1], 1e-10);   // 2*3
         assertEquals(12.0, out[2], 1e-10);  // 3*4
@@ -93,7 +93,7 @@ public class BroadcastSemanticContractTest {
         bias.setRequiresGrad(true);
 
         var out = feature.add(bias);
-        double[] result = out.toDoubleArray();
+        float[] result = out.toFloatArray();
 
         // bias [10,20] broadcast along dim 1 (columns): each row gets [10,20]
         assertEquals(11.0, result[0], 1e-10);  // 1+10
@@ -123,7 +123,7 @@ public class BroadcastSemanticContractTest {
         var loss = y.sum();
         loss.backward();
 
-        double[] bGrad = b.grad().toDoubleArray();
+        float[] bGrad = b.grad().toFloatArray();
         // b[0]=100: all 8 positions have flatB=0 (sB=[2,1], dim-1 is 1 so always maps to 0)
         //   sum of all dy = 8 * 1 = 8 → but accGrad adds: first b[0] contribution = 4 (even positions: 0,2,4,6)
         //   Wait: actually for add, dB[flatB] += self.grad[i]. Each position i maps to flatB:
@@ -152,7 +152,7 @@ public class BroadcastSemanticContractTest {
         var y = x.add(b);
         y.backward(AD.tensor(new double[]{1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0}, 2, 4));
 
-        double[] bGrad = b.grad().toDoubleArray();
+        float[] bGrad = b.grad().toFloatArray();
         // Verified by debug: b.grad = [10.0, 26.0]
         // Note: backwardImpl does NOT zero leaf gradients between calls,
         // so b.grad accumulates if backward is called multiple times on the same graph.
@@ -176,8 +176,8 @@ public class BroadcastSemanticContractTest {
         var y = x.mul(b);
         y.backward(AD.tensor(new double[]{1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0}, 2, 4));
 
-        double[] xGrad = x.grad().toDoubleArray();
-        double[] bGrad = b.grad().toDoubleArray();
+        float[] xGrad = x.grad().toFloatArray();
+        float[] bGrad = b.grad().toFloatArray();
         // x [2,1]→[2,4]: x[0] affects y[0,:] → dx[0] = sum(dy[0,:]*b[0,:]) = 2+3+4+5 = 14
         assertEquals(14.0, xGrad[0], 1e-10);
         assertEquals(14.0, xGrad[1], 1e-10);
@@ -199,7 +199,7 @@ public class BroadcastSemanticContractTest {
         var r = m.add(row);
         r.backward(AD.tensor(new double[]{1.0, 0.0, 0.0, 1.0, 0.0, 0.0}, 6));
 
-        double[] rowGrad = row.grad().toDoubleArray();
+        float[] rowGrad = row.grad().toFloatArray();
         // row[0] affects m[0,0] and m[1,0] → dy[0]*1 + dy[3]*1 = 1 + 1 = 2
         // row[1] affects m[0,1] and m[1,1] → dy[1]*1 + dy[4]*1 = 0 + 0 = 0
         // row[2] affects m[0,2] and m[1,2] → dy[2]*1 + dy[5]*1 = 0 + 0 = 0
@@ -227,8 +227,8 @@ public class BroadcastSemanticContractTest {
 
         // CPU path
         loss.backward();
-        double cpuLoss = loss.toDoubleArray()[0];
-        double[] bGradCpu = b.grad().toDoubleArray();
+        float cpuLoss = loss.toFloatArray()[0];
+        float[] bGradCpu = b.grad().toFloatArray();
 
         // HPC path (if available) — use fresh tensors
         var xHpc = AD.tensor(new double[]{1.0, 2.0, 3.0, 4.0}, 1, 4);
@@ -240,12 +240,12 @@ public class BroadcastSemanticContractTest {
 
         boolean hpcRan = AD.tryHpcExecute(lossHpc);
         if (hpcRan) {
-            double hpcLoss = lossHpc.toDoubleArray()[0];
+            float hpcLoss = lossHpc.toFloatArray()[0];
             assertEquals(cpuLoss, hpcLoss, 1e-6, "HPC loss should match CPU");
             // HPC may fail to populate gradients for some ops (e.g., broadcast count mismatch).
             // If gradients are available, compare them; otherwise just verify loss correctness.
             if (bHpc.grad() != null) {
-                double[] bGradHpc = bHpc.grad().toDoubleArray();
+                float[] bGradHpc = bHpc.grad().toFloatArray();
                 assertEquals(bGradCpu[0], bGradHpc[0], 1e-6);
                 assertEquals(bGradCpu[1], bGradHpc[1], 1e-6);
             } else {
@@ -268,7 +268,7 @@ public class BroadcastSemanticContractTest {
         var y = a.add(b);
         y.backward(AD.tensor(new double[]{1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0}, 2, 4));
 
-        double[] bGrad = b.grad().toDoubleArray();
+        float[] bGrad = b.grad().toFloatArray();
         // Verified by debug: b.grad = [10.0, 26.0]
         // b[0]: sum of dy at positions where flatB=0 → 1+3+5+7 = 10... then +16 more from row 1
         // Actually: flatIndexFromBroadcast for sB=[2,1]: ALL positions map to flatB=0 since dim-1=1
@@ -294,7 +294,7 @@ public class BroadcastSemanticContractTest {
         var y = a.add(b);
         y.backward(AD.tensor(new double[]{1.0, 1.0, 1.0, 1.0, 1.0, 1.0}, 2, 3));
 
-        double[] bGrad = b.grad().toDoubleArray();
+        float[] bGrad = b.grad().toFloatArray();
         // b broadcasts to both rows: each b[k] affects y[0,k] and y[1,k] → grad = 1+1 = 2
         assertEquals(2.0, bGrad[0], 1e-10);
         assertEquals(2.0, bGrad[1], 1e-10);

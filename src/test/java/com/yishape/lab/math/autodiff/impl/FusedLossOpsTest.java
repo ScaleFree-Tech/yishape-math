@@ -16,7 +16,7 @@ public class FusedLossOpsTest {
         IDiffTensor target = AD.leafTensor(new double[]{1.0, 0.0, 1.0, 0.0}, 4);
         target.setRequiresGrad(false);
         IDiffTensor loss = pred.bceLoss(target);
-        double lossVal = loss.toDoubleArray()[0];
+        double lossVal = loss.toFloatArray()[0];
         assertTrue(lossVal < 1e-5, "Perfect prediction BCE should be near 0, got " + lossVal);
     }
 
@@ -26,7 +26,7 @@ public class FusedLossOpsTest {
         IDiffTensor target = AD.leafTensor(new double[]{0.0, 0.0}, 2);
         target.setRequiresGrad(false);
         IDiffTensor loss = pred.bceLoss(target);
-        double lossVal = loss.toDoubleArray()[0];
+        double lossVal = loss.toFloatArray()[0];
         double expected = -Math.log(1.0 - 0.9);
         assertEquals(expected, lossVal, 0.01);
     }
@@ -37,7 +37,7 @@ public class FusedLossOpsTest {
         IDiffTensor target = AD.leafTensor(new double[]{1.0, 0.0}, 2);
         target.setRequiresGrad(false);
         IDiffTensor loss = pred.bceLoss(target);
-        double lossVal = loss.toDoubleArray()[0];
+        double lossVal = loss.toFloatArray()[0];
         double expected = (-Math.log(0.8) + -Math.log(0.8)) / 2.0;
         assertEquals(expected, lossVal, 0.01);
     }
@@ -50,7 +50,7 @@ public class FusedLossOpsTest {
         IDiffTensor loss = pred.bceLoss(target);
         loss.backward();
         assertNotNull(pred.grad());
-        double[] g = pred.grad().toDoubleArray();
+        float[] g = pred.grad().toFloatArray();
         assertEquals(4, g.length);
         for (int i = 0; i < 4; i++) {
             assertTrue(Double.isFinite(g[i]), "Gradient finite at " + i);
@@ -66,7 +66,7 @@ public class FusedLossOpsTest {
         IDiffTensor loss = pred.bceLoss(target);
         loss.backward();
         assertNotNull(target.grad(), "Target should receive gradient");
-        double[] tg = target.grad().toDoubleArray();
+        float[] tg = target.grad().toFloatArray();
         assertEquals(2, tg.length);
         for (double v : tg) assertTrue(Double.isFinite(v));
     }
@@ -87,7 +87,7 @@ public class FusedLossOpsTest {
         IDiffTensor loss = pred.bceLoss(target);
         loss.backward();
         assertNotNull(target.grad(), "target grad dropped by narrow requiresGrad guard (H8)");
-        double[] tg = target.grad().toDoubleArray();
+        float[] tg = target.grad().toFloatArray();
         assertEquals(2, tg.length);
         for (double v : tg) {
             assertTrue(Double.isFinite(v), "target grad finite");
@@ -100,7 +100,7 @@ public class FusedLossOpsTest {
         IDiffTensor pred = AD.constantTensor(new double[]{0.8, 0.2}, 2);
         IDiffTensor target = AD.constantTensor(new double[]{1.0, 0.0}, 2);
         IDiffTensor loss = pred.bceLoss(target);
-        assertTrue(loss.toDoubleArray()[0] > 0);
+        assertTrue(loss.toFloatArray()[0] > 0);
     }
 
     @Test
@@ -115,7 +115,7 @@ public class FusedLossOpsTest {
         }, 2, 3);
         target.setRequiresGrad(false);
         IDiffTensor loss = pred.bceLoss(target);
-        assertTrue(loss.toDoubleArray()[0] < 0.3);
+        assertTrue(loss.toFloatArray()[0] < 0.3);
         loss.backward();
         assertNotNull(pred.grad());
     }
@@ -126,11 +126,11 @@ public class FusedLossOpsTest {
         IDiffTensor target = AD.leafTensor(new double[]{1.0, 0.0, 0.5}, 3);
         target.setRequiresGrad(false);
         IDiffTensor loss = pred.bceLoss(target);
-        double lossVal = loss.toDoubleArray()[0];
+        double lossVal = loss.toFloatArray()[0];
         assertFalse(Double.isNaN(lossVal));
         assertTrue(Double.isFinite(lossVal));
         loss.backward();
-        double[] g = pred.grad().toDoubleArray();
+        float[] g = pred.grad().toFloatArray();
         for (int i = 0; i < g.length; i++) {
             assertFalse(Double.isNaN(g[i]));
             assertTrue(Double.isFinite(g[i]));
@@ -152,8 +152,8 @@ public class FusedLossOpsTest {
         IDiffTensor pred = AD.leafTensor(new double[]{0.99, 0.01, 0.99}, 3);
         IDiffTensor target = AD.leafTensor(new double[]{1.0, 0.0, 1.0}, 3);
         target.setRequiresGrad(false);
-        IDiffTensor loss = pred.focalLoss(target, 0.25, 2.0);
-        assertTrue(loss.toDoubleArray()[0] < 0.01);
+        IDiffTensor loss = pred.focalLoss(target, 0.25f, 2.0f);
+        assertTrue(loss.toFloatArray()[0] < 0.01);
     }
 
     @Test
@@ -161,9 +161,9 @@ public class FusedLossOpsTest {
         IDiffTensor pred = AD.leafTensor(new double[]{0.5}, 1);
         IDiffTensor target = AD.leafTensor(new double[]{1.0}, 1);
         target.setRequiresGrad(false);
-        IDiffTensor loss = pred.focalLoss(target, 0.25, 2.0);
+        IDiffTensor loss = pred.focalLoss(target, 0.25f, 2.0f);
         double expected = 0.25 * Math.pow(0.5, 2.0) * (-Math.log(0.5));
-        assertEquals(expected, loss.toDoubleArray()[0], 0.01);
+        assertEquals(expected, loss.toFloatArray()[0], 0.01);
     }
 
     @Test
@@ -171,8 +171,8 @@ public class FusedLossOpsTest {
         IDiffTensor pred = AD.leafTensor(new double[]{0.8}, 1);
         IDiffTensor target = AD.leafTensor(new double[]{1.0}, 1);
         target.setRequiresGrad(false);
-        IDiffTensor loss = pred.focalLoss(target, 0.5, 0.0);
-        assertEquals(0.5 * (-Math.log(0.8)), loss.toDoubleArray()[0], 0.01);
+        IDiffTensor loss = pred.focalLoss(target, 0.5f, 0.0f);
+        assertEquals(0.5 * (-Math.log(0.8)), loss.toFloatArray()[0], 0.01);
     }
 
     @Test
@@ -180,8 +180,8 @@ public class FusedLossOpsTest {
         IDiffTensor pred = AD.leafTensor(new double[]{0.5}, 1);
         IDiffTensor target = AD.leafTensor(new double[]{1.0}, 1);
         target.setRequiresGrad(false);
-        IDiffTensor loss = pred.focalLoss(target, 1.0, 2.0);
-        assertEquals(Math.pow(0.5, 2.0) * (-Math.log(0.5)), loss.toDoubleArray()[0], 0.01);
+        IDiffTensor loss = pred.focalLoss(target, 1.0f, 2.0f);
+        assertEquals(Math.pow(0.5, 2.0) * (-Math.log(0.5)), loss.toFloatArray()[0], 0.01);
     }
 
     @Test
@@ -189,10 +189,10 @@ public class FusedLossOpsTest {
         IDiffTensor pred = AD.leafTensor(new double[]{0.7, 0.3, 0.9, 0.1}, 4);
         IDiffTensor target = AD.leafTensor(new double[]{1.0, 0.0, 1.0, 0.0}, 4);
         target.setRequiresGrad(false);
-        IDiffTensor loss = pred.focalLoss(target, 0.25, 2.0);
+        IDiffTensor loss = pred.focalLoss(target, 0.25f, 2.0f);
         loss.backward();
         assertNotNull(pred.grad());
-        double[] g = pred.grad().toDoubleArray();
+        float[] g = pred.grad().toFloatArray();
         for (int i = 0; i < 4; i++) assertTrue(Double.isFinite(g[i]));
     }
 
@@ -201,10 +201,10 @@ public class FusedLossOpsTest {
         IDiffTensor pred = AD.leafTensor(new double[]{0.7, 0.3}, 2);
         IDiffTensor target = AD.leafTensor(new double[]{1.0, 0.0}, 2);
         target.setRequiresGrad(true);
-        IDiffTensor loss = pred.focalLoss(target, 0.25, 2.0);
+        IDiffTensor loss = pred.focalLoss(target, 0.25f, 2.0f);
         loss.backward();
         assertNotNull(target.grad());
-        for (double v : target.grad().toDoubleArray()) assertTrue(Double.isFinite(v));
+        for (double v : target.grad().toFloatArray()) assertTrue(Double.isFinite(v));
     }
 
     @Test
@@ -212,8 +212,8 @@ public class FusedLossOpsTest {
         IDiffTensor pred = AD.leafTensor(new double[]{0.9}, 1);
         IDiffTensor target = AD.leafTensor(new double[]{1.0}, 1);
         target.setRequiresGrad(false);
-        IDiffTensor loss = pred.focalLoss(target, 0.25, 5.0);
-        double lossVal = loss.toDoubleArray()[0];
+        IDiffTensor loss = pred.focalLoss(target, 0.25f, 5.0f);
+        double lossVal = loss.toFloatArray()[0];
         assertFalse(Double.isNaN(lossVal));
         assertTrue(lossVal < 0.01);
     }
@@ -222,7 +222,7 @@ public class FusedLossOpsTest {
     public void testFocalLossConstantTensor() {
         IDiffTensor pred = AD.constantTensor(new double[]{0.8, 0.2}, 2);
         IDiffTensor target = AD.constantTensor(new double[]{1.0, 0.0}, 2);
-        assertTrue(pred.focalLoss(target, 0.25, 2.0).toDoubleArray()[0] > 0);
+        assertTrue(pred.focalLoss(target, 0.25f, 2.0f).toFloatArray()[0] > 0);
     }
 
     @Test
@@ -236,7 +236,7 @@ public class FusedLossOpsTest {
             0.0, 1.0, 0.0
         }, 2, 3);
         target.setRequiresGrad(false);
-        assertTrue(pred.focalLoss(target, 0.25, 2.0).toDoubleArray()[0] < 0.1);
+        assertTrue(pred.focalLoss(target, 0.25f, 2.0f).toFloatArray()[0] < 0.1);
     }
 
     @Test
@@ -244,7 +244,7 @@ public class FusedLossOpsTest {
         IDiffTensor pred = AD.leafTensor(new double[]{0.5, 0.5, 0.5, 0.5}, 2, 2);
         IDiffTensor target = AD.leafTensor(new double[]{0.0, 1.0, 0.0, 1.0}, 2, 2);
         target.setRequiresGrad(false);
-        assertArrayEquals(new int[]{1}, pred.focalLoss(target, 0.25, 2.0).shape());
+        assertArrayEquals(new int[]{1}, pred.focalLoss(target, 0.25f, 2.0f).shape());
     }
 
     @Test
@@ -252,10 +252,10 @@ public class FusedLossOpsTest {
         IDiffTensor pred = AD.leafTensor(new double[]{0.9999, 0.0001, 0.5}, 3);
         IDiffTensor target = AD.leafTensor(new double[]{1.0, 0.0, 0.5}, 3);
         target.setRequiresGrad(false);
-        IDiffTensor loss = pred.focalLoss(target, 0.25, 3.0);
-        assertFalse(Double.isNaN(loss.toDoubleArray()[0]));
+        IDiffTensor loss = pred.focalLoss(target, 0.25f, 3.0f);
+        assertFalse(Double.isNaN(loss.toFloatArray()[0]));
         loss.backward();
-        for (double v : pred.grad().toDoubleArray()) {
+        for (double v : pred.grad().toFloatArray()) {
             assertFalse(Double.isNaN(v));
             assertTrue(Double.isFinite(v));
         }
@@ -266,7 +266,7 @@ public class FusedLossOpsTest {
         IDiffTensor pred = AD.leafTensor(new double[]{1.0, 0.0, 1.0, 0.0}, 4);
         IDiffTensor target = AD.leafTensor(new double[]{1.0, 0.0, 1.0, 0.0}, 4);
         target.setRequiresGrad(false);
-        assertEquals(0.0, pred.diceLoss(target, 1.0).toDoubleArray()[0], 1e-10);
+        assertEquals(0.0, pred.diceLoss(target, 1.0f).toFloatArray()[0], 1e-10);
     }
 
     @Test
@@ -274,7 +274,7 @@ public class FusedLossOpsTest {
         IDiffTensor pred = AD.leafTensor(new double[]{1.0, 1.0, 1.0, 1.0}, 4);
         IDiffTensor target = AD.leafTensor(new double[]{0.0, 0.0, 0.0, 0.0}, 4);
         target.setRequiresGrad(false);
-        assertEquals(1.0 - 1.0 / 5.0, pred.diceLoss(target, 1.0).toDoubleArray()[0], 1e-10);
+        assertEquals(1.0 - 1.0 / 5.0, pred.diceLoss(target, 1.0f).toFloatArray()[0], 1e-10);
     }
 
     @Test
@@ -282,7 +282,7 @@ public class FusedLossOpsTest {
         IDiffTensor pred = AD.leafTensor(new double[]{1.0, 0.0, 1.0, 0.0}, 4);
         IDiffTensor target = AD.leafTensor(new double[]{1.0, 0.0, 0.0, 0.0}, 4);
         target.setRequiresGrad(false);
-        assertEquals(1.0 - 2.0 / 3.0, pred.diceLoss(target, 0.0).toDoubleArray()[0], 1e-10);
+        assertEquals(1.0 - 2.0 / 3.0, pred.diceLoss(target, 0.0f).toFloatArray()[0], 1e-10);
     }
 
     @Test
@@ -290,7 +290,7 @@ public class FusedLossOpsTest {
         IDiffTensor pred = AD.leafTensor(new double[]{0.5, 0.5}, 2);
         IDiffTensor target = AD.leafTensor(new double[]{0.0, 0.0}, 2);
         target.setRequiresGrad(false);
-        double lossVal = pred.diceLoss(target, 1.0).toDoubleArray()[0];
+        double lossVal = pred.diceLoss(target, 1.0f).toFloatArray()[0];
         assertTrue(lossVal > 0);
         assertTrue(lossVal < 1.0);
     }
@@ -300,10 +300,10 @@ public class FusedLossOpsTest {
         IDiffTensor pred = AD.leafTensor(new double[]{0.8, 0.2, 0.9, 0.1}, 4);
         IDiffTensor target = AD.leafTensor(new double[]{1.0, 0.0, 1.0, 0.0}, 4);
         target.setRequiresGrad(false);
-        IDiffTensor loss = pred.diceLoss(target, 1.0);
+        IDiffTensor loss = pred.diceLoss(target, 1.0f);
         loss.backward();
         assertNotNull(pred.grad());
-        for (double v : pred.grad().toDoubleArray()) assertTrue(Double.isFinite(v));
+        for (double v : pred.grad().toFloatArray()) assertTrue(Double.isFinite(v));
     }
 
     @Test
@@ -311,17 +311,17 @@ public class FusedLossOpsTest {
         IDiffTensor pred = AD.leafTensor(new double[]{0.7, 0.3}, 2);
         IDiffTensor target = AD.leafTensor(new double[]{1.0, 0.0}, 2);
         target.setRequiresGrad(true);
-        IDiffTensor loss = pred.diceLoss(target, 1.0);
+        IDiffTensor loss = pred.diceLoss(target, 1.0f);
         loss.backward();
         assertNotNull(target.grad());
-        for (double v : target.grad().toDoubleArray()) assertTrue(Double.isFinite(v));
+        for (double v : target.grad().toFloatArray()) assertTrue(Double.isFinite(v));
     }
 
     @Test
     public void testDiceLossConstantTensor() {
         IDiffTensor pred = AD.constantTensor(new double[]{0.8, 0.2}, 2);
         IDiffTensor target = AD.constantTensor(new double[]{1.0, 0.0}, 2);
-        double lossVal = pred.diceLoss(target, 1.0).toDoubleArray()[0];
+        double lossVal = pred.diceLoss(target, 1.0f).toFloatArray()[0];
         assertTrue(lossVal >= 0 && lossVal <= 1.0);
     }
 
@@ -330,9 +330,9 @@ public class FusedLossOpsTest {
         IDiffTensor pred = AD.leafTensor(new double[]{0.9, 0.1, 0.1, 0.9}, 2, 2);
         IDiffTensor target = AD.leafTensor(new double[]{1.0, 0.0, 0.0, 1.0}, 2, 2);
         target.setRequiresGrad(false);
-        double lossVal = pred.diceLoss(target, 1.0).toDoubleArray()[0];
+        double lossVal = pred.diceLoss(target, 1.0f).toFloatArray()[0];
         assertTrue(lossVal < 0.2);
-        pred.diceLoss(target, 1.0).backward();
+        pred.diceLoss(target, 1.0f).backward();
         assertNotNull(pred.grad());
     }
 
@@ -341,7 +341,7 @@ public class FusedLossOpsTest {
         IDiffTensor pred = AD.leafTensor(new double[]{0.5, 0.5, 0.5, 0.5}, 2, 2);
         IDiffTensor target = AD.leafTensor(new double[]{0.0, 0.0, 1.0, 1.0}, 2, 2);
         target.setRequiresGrad(false);
-        assertArrayEquals(new int[]{1}, pred.diceLoss(target, 1.0).shape());
+        assertArrayEquals(new int[]{1}, pred.diceLoss(target, 1.0f).shape());
     }
 
     @Test
@@ -350,8 +350,8 @@ public class FusedLossOpsTest {
         IDiffTensor pred = AD.leafTensor(new double[]{0.7, 0.3, 0.9, 0.1}, 4);
         IDiffTensor target = AD.leafTensor(new double[]{1.0, 0.0, 1.0, 0.0}, 4);
         target.setRequiresGrad(false);
-        double bceVal = pred.bceLoss(target).toDoubleArray()[0];
-        double focalVal = pred.focalLoss(target, 0.5, 0.0).toDoubleArray()[0];
+        double bceVal = pred.bceLoss(target).toFloatArray()[0];
+        double focalVal = pred.focalLoss(target, 0.5f, 0.0f).toFloatArray()[0];
         assertEquals(bceVal * 0.5, focalVal, 1e-6);
     }
 
@@ -361,8 +361,8 @@ public class FusedLossOpsTest {
         IDiffTensor target = AD.leafTensor(new double[]{0.0, 1.0, 0.0, 1.0}, 4);
         target.setRequiresGrad(false);
         assertEquals(1, pred.bceLoss(target).totalSize());
-        assertEquals(1, pred.focalLoss(target, 0.25, 2.0).totalSize());
-        assertEquals(1, pred.diceLoss(target, 1.0).totalSize());
+        assertEquals(1, pred.focalLoss(target, 0.25f, 2.0f).totalSize());
+        assertEquals(1, pred.diceLoss(target, 1.0f).totalSize());
     }
 
     @Test
@@ -376,6 +376,6 @@ public class FusedLossOpsTest {
         target.setRequiresGrad(false);
         probs.bceLoss(target).backward();
         assertNotNull(weight.grad());
-        assertNotEquals(0.0, weight.grad().toDoubleArray()[0], 1e-12);
+        assertNotEquals(0.0, weight.grad().toFloatArray()[0], 1e-12);
     }
 }

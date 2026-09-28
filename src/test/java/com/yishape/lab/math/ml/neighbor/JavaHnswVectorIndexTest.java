@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.yishape.lab.math.vecidx.IDisMetric;
-import com.yishape.lab.math.vecidx.IFloatVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
 
 /**
  * 纯 Java HNSW 向量索引的单元测试（不依赖 Rust FFI）。
@@ -273,7 +273,7 @@ class JavaHnswVectorIndexTest {
 
         RereHnswFloatVecIdx hnsw = new RereHnswFloatVecIdx(
                 data, ids, EuclideanMetric.FLOAT, opts);
-        IFloatVecIdx brute = new com.yishape.lab.math.vecidx.impl.BruteForceFloatVecIdx(
+        IMutableFloatVecIdx brute = new com.yishape.lab.math.vecidx.impl.BruteForceFloatVecIdx(
                 data, ids, EuclideanMetric.FLOAT);
 
         // 用 10 个随机 query 测试召回率

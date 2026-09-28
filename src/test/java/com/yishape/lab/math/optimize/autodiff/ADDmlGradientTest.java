@@ -21,19 +21,19 @@ public class ADDmlGradientTest {
 
     private IDiffVector buildLdmlLoss(IDiffVector w, double[][] uData, double[] labels,
             int r, int d, double bias) {
-        IDiffMatrix L = w.reshape(r, d);
+        IDiffMatrix L = (IDiffMatrix) w.reshape(r, d);
         IDiffMatrix U = AD.matrix(uData);
         IDiffMatrix Lu = U.matmul(L.transpose());
         IDiffVector dist = Lu.square().matmul(AD.ones(r));
-        IDiffVector z = dist.rsub(bias);
+        IDiffVector z = dist.rsub((float) bias);
         IDiffVector sigZ = z.sigmoid();
         IDiffVector labelVar = AD.vector(labels);
         IDiffVector logSig = sigZ.log();
-        IDiffVector logOneMinusSig = sigZ.rsub(1.0).log();
+        IDiffVector logOneMinusSig = sigZ.rsub(1.0f).log();
         IDiffVector term1 = logSig.mul(labelVar);
-        IDiffVector term2 = logOneMinusSig.mul(labelVar.rsub(1.0));
+        IDiffVector term2 = logOneMinusSig.mul(labelVar.rsub(1.0f));
         int P = uData.length;
-        return term1.add(term2).sum().mul(-1.0 / P);
+        return term1.add(term2).sum().mul((float) (-1.0 / P));
     }
 
     @Test
@@ -70,14 +70,14 @@ public class ADDmlGradientTest {
 
     private IDiffVector buildLmnnLoss(IDiffVector w, double[][] u1Data, double[][] u2Data,
             int r, int d, double margin) {
-        IDiffMatrix L = w.reshape(r, d);
+        IDiffMatrix L = (IDiffMatrix) w.reshape(r, d);
         IDiffMatrix LT = L.transpose();
         IDiffMatrix U1 = AD.matrix(u1Data);
         IDiffMatrix U2 = AD.matrix(u2Data);
         IDiffVector ones_r = AD.ones(r);
         IDiffVector dist1 = U1.matmul(LT).square().matmul(ones_r);
         IDiffVector dist2 = U2.matmul(LT).square().matmul(ones_r);
-        return dist1.add(margin).sub(dist2).relu().mean();
+        return dist1.add((float) margin).sub(dist2).relu().mean();
     }
 
     @Test
@@ -113,11 +113,11 @@ public class ADDmlGradientTest {
     // ---- DML-eig style exp-quadratic loss ----
 
     private IDiffVector buildDmleigLoss(IDiffVector w, double[][] uData, int d, double mu) {
-        IDiffMatrix M = w.reshape(d, d);
+        IDiffMatrix M = (IDiffMatrix) w.reshape(d, d);
         IDiffMatrix U = AD.matrix(uData);
         IDiffMatrix UM = U.matmul(M);
         IDiffVector quads = UM.mul(U).matmul(AD.ones(d));
-        return quads.div(-mu).exp().mean();
+        return quads.div((float) -mu).exp().mean();
     }
 
     @Test

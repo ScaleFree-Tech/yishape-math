@@ -13,7 +13,7 @@ import com.yishape.lab.util.YishapeLogger;
  * Unified vmap dispatch facade. Detects GPU / HPC / SIMD availability and
  * delegates operations to the fastest available backend.
  *
- * <p>Pattern mirrors {@link com.yishape.lab.math.compute.DoubleVectorComputer}:
+ * <p>Pattern mirrors {@link com.yishape.lab.math.compute.FloatVectorComputer}:
  * lazy-singleton instantiation, fast-path caching, and a {@code fetchVMap} method
  * that resolves the best backend per invocation based on data size.
  *
@@ -151,35 +151,35 @@ public class VMap implements IVMap, Serializable {
     // ---- IVMap methods (delegate via fetchVMap) ----
 
     @Override
-    public double[] stack(double[][] arrays) {
+    public float[] stack(float[][] arrays) {
         long total = ((long) arrays.length) * arrays[0].length;
         return fetchVMap(total).stack(arrays);
     }
 
     @Override
-    public double[][] unstack(double[] flat, int n, int d) {
+    public float[][] unstack(float[] flat, int n, int d) {
         long total = (long) n * d;
         return fetchVMap(total).unstack(flat, n, d);
     }
 
     @Override
-    public double[] batchReduce(double[] flat, int n, int d, ReduceOperation op) {
+    public float[] batchReduce(float[] flat, int n, int d, ReduceOperation op) {
         long total = (long) n * d;
         return fetchVMap(total).batchReduce(flat, n, d, op);
     }
 
     @Override
-    public double[] binaryOperate(double[] a, double[] b, BinaryOperation op) {
+    public float[] binaryOperate(float[] a, float[] b, BinaryOperation op) {
         return fetchVMap(a.length).binaryOperate(a, b, op);
     }
 
     @Override
-    public double[] unaryOp(double[] a, UniversalOperation op, double param) {
+    public float[] unaryOp(float[] a, UniversalOperation op, float param) {
         return fetchVMap(a.length).unaryOp(a, op, param);
     }
 
     @Override
-    public double[] batchMatmul(double[] a, double[] b, int batch, int m, int k, int n) {
+    public float[] batchMatmul(float[] a, float[] b, int batch, int m, int k, int n) {
         long total = (long) batch * m * n;  // fix: use output size, not sum of input sizes
         return fetchVMap(total).batchMatmul(a, b, batch, m, k, n);
     }
@@ -187,22 +187,22 @@ public class VMap implements IVMap, Serializable {
     // ---- DL ops ----
 
     @Override
-    public double[] batchSoftmax(double[] flat, int batch, int dim) {
+    public float[] batchSoftmax(float[] flat, int batch, int dim) {
         return fetchVMap((long) batch * dim).batchSoftmax(flat, batch, dim);
     }
 
     @Override
-    public double[] batchLayerNorm(double[] x, double[] gamma, double[] beta, int batch, int dim, float eps) {
+    public float[] batchLayerNorm(float[] x, float[] gamma, float[] beta, int batch, int dim, float eps) {
         return fetchVMap((long) batch * dim).batchLayerNorm(x, gamma, beta, batch, dim, eps);
     }
 
     @Override
-    public double[] im2col(double[] input, int C, int H, int W, int kH, int kW, int stride, int pad) {
+    public float[] im2col(float[] input, int C, int H, int W, int kH, int kW, int stride, int pad) {
         return fetchVMap((long) C * H * W).im2col(input, C, H, W, kH, kW, stride, pad);
     }
 
     @Override
-    public double[] batchDropout(double[] flat, double p, long seed) {
+    public float[] batchDropout(float[] flat, float p, long seed) {
         return fetchVMap(flat.length).batchDropout(flat, p, seed);
     }
 }

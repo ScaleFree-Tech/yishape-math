@@ -35,10 +35,10 @@ public class AttentionTrace2 {
         RereDiffTensor qt = new RereDiffTensor(qArr, 1, 2, 2);
         RereDiffTensor kt = new RereDiffTensor(kArr, 1, 2, 2);
         RereDiffTensor vt = new RereDiffTensor(vArr, 1, 2, 2);
-        IDiffTensor out = qt.scaledDotProductAttention(kt, vt, null, 0.0);
-        double[] vals = out.toDoubleArray();
+        IDiffTensor out = qt.scaledDotProductAttention(kt, vt, null, 0.0f);
+        float[] vals = out.toFloatArray();
         double sum = 0;
-        for (double x : vals) sum += x;
+        for (float x : vals) sum += x;
         System.out.println(label + ": out=" + Arrays.toString(vals) + " sum=" + sum);
     }
 }

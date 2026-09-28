@@ -6,9 +6,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 import com.yishape.lab.math.autodiff.graph.ExportShapeValidator;
+import com.yishape.lab.math.linalg.tensor.IFloatTensor;
 
 /**
  * Tensor-native binary graph protocol — mirrors {@link BinaryProtocol} but operates on
@@ -87,6 +90,14 @@ public final class TensorBinaryProtocol {
     public static final int FLAG_IS_LEAF     = 1 << 4;
     /** Input shapes are included after standard node fields (for broadcast mode selection). */
     public static final int FLAG_HAS_INPUT_SHAPES = 1 << 5;
+    /** Marks a node as an output node (for forward-only inference). */
+    public static final int FLAG_IS_OUTPUT   = 1 << 6;
+    /** Marks a leaf node as a weight/parameter (Adam-updated, not input/target). Bit 10. */
+    public static final int FLAG_IS_WEIGHT   = 1 << 10;
+
+    // V2 header flags — keep in sync with Rust binary_graph.rs
+    /** Header flag: forward-only mode (skip backward pass). */
+    public static final int HEADER_FLAG_FORWARD_ONLY = 1 << 0;
 
     // ── Flag metadata registry (A2) ──
 
@@ -121,7 +132,8 @@ public final class TensorBinaryProtocol {
         FLAG_HAS_PARAM2,       new FlagMeta(2, FlagDataKind.FIXED,                8, "second scalar param (f64)"),
         FLAG_HAS_INDICES,      new FlagMeta(3, FlagDataKind.LENGTH_PREFIXED_I32,  0, "backward indices (i32[])"),
         FLAG_IS_LEAF,          new FlagMeta(4, FlagDataKind.NONE,                 0, "is leaf node"),
-        FLAG_HAS_INPUT_SHAPES, new FlagMeta(5, FlagDataKind.INPUT_SHAPES,         0, "input shapes for broadcast")
+        FLAG_HAS_INPUT_SHAPES, new FlagMeta(5, FlagDataKind.INPUT_SHAPES,         0, "input shapes for broadcast"),
+        FLAG_IS_WEIGHT,        new FlagMeta(10, FlagDataKind.NONE,                0, "weight leaf (Adam-updated)")
     );
 
     private TensorBinaryProtocol() {}
@@ -164,6 +176,151 @@ public final class TensorBinaryProtocol {
         return buf;
     }
 
+    /**
+     * Phase 1.3: Serialize graph directly to an off-heap MemorySegment, avoiding
+     * the byte[] intermediate allocation. The segment must be pre-allocated with
+     * at least {@code computeSerializedSize(order, posMap)} bytes.
+     *
+     * @param seg   pre-allocated off-heap segment (16-byte aligned recommended)
+     * @param root  graph root tensor
+     * @param order topological order of tensors
+     * @return number of bytes written
+     */
+    public static int serializeToSegment(MemorySegment seg,
+                                          RereDiffTensor root, List<RereDiffTensor> order) {
+        java.util.Map<RereDiffTensor, Integer> posMap = new java.util.HashMap<>();
+        for (int i = 0; i < order.size(); i++) posMap.put(order.get(i), i);
+
+        long off = 0;
+        // Header
+        seg.setAtIndex(ValueLayout.JAVA_INT, off / 4, MAGIC); off += 4;
+        seg.setAtIndex(ValueLayout.JAVA_INT, off / 4, WIRE_VERSION); off += 4;
+        seg.setAtIndex(ValueLayout.JAVA_INT, off / 4, order.size()); off += 4;
+
+        // Nodes
+        for (RereDiffTensor v : order) {
+            off = writeNodeToSegment(seg, off, v, posMap);
+        }
+        return (int) off;
+    }
+
+    /**
+     * Compute exact byte size needed for serializeToSegment.
+     */
+    public static int computeSerializedSize(List<RereDiffTensor> order,
+                                             java.util.Map<RereDiffTensor, Integer> posMap) {
+        int size = 12; // header
+        for (RereDiffTensor v : order) {
+            size += nodeSize(v, posMap);
+        }
+        return size;
+    }
+
+    /**
+     * Write a single node directly to a MemorySegment at the given offset.
+     * Returns the new offset after writing.
+     */
+    private static long writeNodeToSegment(MemorySegment seg, long off,
+                                            RereDiffTensor v,
+                                            java.util.Map<RereDiffTensor, Integer> posMap) {
+        byte[] opBytes = opTag(v).getBytes(StandardCharsets.UTF_8);
+        int[] shape = v.serializationShape();
+
+        boolean hasInputShapes = false;
+        if (v.inputs() != null) {
+            for (RereDiffTensor inp : v.inputs()) {
+                if (posMap.containsKey(inp)) {
+                    if (!java.util.Arrays.equals(inp.shape(), shape)) {
+                        hasInputShapes = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        int flags = (v.isLeaf() ? FLAG_IS_LEAF : 0)
+                  | (v.isLeaf() ? FLAG_HAS_DATA : 0)
+                  | (!Double.isNaN(v.scalarParam()) ? FLAG_HAS_SCALAR : 0)
+                  | (!Double.isNaN(v.scalarParam2()) ? FLAG_HAS_PARAM2 : 0)
+                  | (v.backwardIndices() != null && v.backwardIndices().length > 0 ? FLAG_HAS_INDICES : 0)
+                  | (hasInputShapes ? FLAG_HAS_INPUT_SHAPES : 0);
+
+        int inputCount = 0;
+        if (v.inputs() != null) {
+            for (RereDiffTensor inp : v.inputs()) {
+                if (posMap.containsKey(inp)) { inputCount++; }
+            }
+        }
+
+        seg.setAtIndex(ValueLayout.JAVA_SHORT, off / 2, (short) flags); off += 2;
+        seg.setAtIndex(ValueLayout.JAVA_SHORT, off / 2, (short) opBytes.length); off += 2;
+        seg.setAtIndex(ValueLayout.JAVA_INT, off / 4, posMap.getOrDefault(v, -1)); off += 4;
+        seg.asSlice(off, opBytes.length).copyFrom(MemorySegment.ofArray(opBytes));
+        off += opBytes.length;
+        seg.setAtIndex(ValueLayout.JAVA_SHORT, off / 2, (short) shape.length); off += 2;
+        for (int d : shape) { seg.setAtIndex(ValueLayout.JAVA_INT, off / 4, d); off += 4; }
+
+        // Input references
+        if (v.inputs() != null && !v.inputs().isEmpty()) {
+            seg.setAtIndex(ValueLayout.JAVA_SHORT, off / 2, (short) inputCount); off += 2;
+            for (RereDiffTensor inp : v.inputs()) {
+                if (posMap.containsKey(inp)) {
+                    seg.setAtIndex(ValueLayout.JAVA_INT, off / 4, posMap.get(inp)); off += 4;
+                }
+            }
+        } else {
+            seg.setAtIndex(ValueLayout.JAVA_SHORT, off / 2, (short) 0); off += 2;
+        }
+
+        // Input shapes (broadcast)
+        if (hasInputShapes) {
+            int shapeCount = 0;
+            if (v.inputs() != null) {
+                for (RereDiffTensor inp : v.inputs()) {
+                    if (posMap.containsKey(inp)) shapeCount++;
+                }
+            }
+            seg.setAtIndex(ValueLayout.JAVA_SHORT, off / 2, (short) shapeCount); off += 2;
+            if (v.inputs() != null) {
+                for (RereDiffTensor inp : v.inputs()) {
+                    if (posMap.containsKey(inp)) {
+                        int[] inShape = inp.shape();
+                        seg.setAtIndex(ValueLayout.JAVA_SHORT, off / 2, (short) inShape.length); off += 2;
+                        for (int d : inShape) { seg.setAtIndex(ValueLayout.JAVA_INT, off / 4, d); off += 4; }
+                    }
+                }
+            }
+        }
+
+        // Scalar params
+        if (!Double.isNaN(v.scalarParam())) {
+            seg.setAtIndex(ValueLayout.JAVA_DOUBLE, off / 8, v.scalarParam()); off += 8;
+        }
+        if (!Double.isNaN(v.scalarParam2())) {
+            seg.setAtIndex(ValueLayout.JAVA_DOUBLE, off / 8, v.scalarParam2()); off += 8;
+        }
+
+        // Leaf data — bulk copy via MemorySegment.asSlice().copyFrom() (single FFM call)
+        if (v.isLeaf()) {
+            double[] data = leafDataToDouble(v);
+            seg.setAtIndex(ValueLayout.JAVA_INT, off / 4, data.length); off += 4;
+            seg.asSlice(off, (long) data.length * 8).copyFrom(
+                MemorySegment.ofArray(data));
+            off += (long) data.length * 8;
+        }
+
+        // Backward indices
+        if (v.backwardIndices() != null && v.backwardIndices().length > 0) {
+            int[] idx = v.backwardIndices();
+            seg.setAtIndex(ValueLayout.JAVA_INT, off / 4, idx.length); off += 4;
+            for (int i : idx) {
+                seg.setAtIndex(ValueLayout.JAVA_INT, off / 4, i); off += 4;
+            }
+        }
+
+        return off;
+    }
+
     // ── Result Serialization (shared with BinaryProtocol) ──
 
     /**
@@ -196,27 +353,27 @@ public final class TensorBinaryProtocol {
         buf.order(ByteOrder.LITTLE_ENDIAN);
         // M1: bound-check before any allocation (see BinaryProtocol.deserializeResult).
         if (buf.remaining() < 12) {
-            return new BinaryProtocol.GraphResult(Double.NaN, List.of());
+            return new BinaryProtocol.GraphResult(Float.NaN, List.of(), null);
         }
-        double loss = buf.getDouble();
+        float loss = buf.getFloat();
         int numGrads = buf.getInt();
         if (numGrads < 0 || (long) numGrads * 4L > buf.remaining()) {
-            return new BinaryProtocol.GraphResult(Double.NaN, List.of());
+            return new BinaryProtocol.GraphResult(Float.NaN, List.of(), null);
         }
-        List<double[]> grads = new ArrayList<>(Math.min(numGrads, 1024));
+        List<float[]> grads = new ArrayList<>(Math.min(numGrads, 1024));
         for (int i = 0; i < numGrads; i++) {
             if (buf.remaining() < 4) {
-                return new BinaryProtocol.GraphResult(Double.NaN, List.of());
+                return new BinaryProtocol.GraphResult(Float.NaN, List.of(), null);
             }
             int len = buf.getInt();
             if (len < 0 || (long) len * 8L > buf.remaining()) {
-                return new BinaryProtocol.GraphResult(Double.NaN, List.of());
+                return new BinaryProtocol.GraphResult(Float.NaN, List.of(), null);
             }
-            double[] g = new double[len];
-            for (int j = 0; j < len; j++) g[j] = buf.getDouble();
+            float[] g = new float[len];
+            for (int j = 0; j < len; j++) g[j] = buf.getFloat();
             grads.add(g);
         }
-        return new BinaryProtocol.GraphResult(loss, grads);
+        return new BinaryProtocol.GraphResult(loss, grads, null);
     }
 
     // ── Header validation ──
@@ -405,7 +562,7 @@ public final class TensorBinaryProtocol {
         if ((flags & FLAG_HAS_SCALAR) != 0) { buf.putDouble(v.scalarParam()); }
         if ((flags & FLAG_HAS_PARAM2) != 0) { buf.putDouble(v.scalarParam2()); }
         if ((flags & FLAG_HAS_DATA) != 0) {
-            double[] data = v.value().toDoubleArray();
+            double[] data = leafDataToDouble(v);
             buf.putInt(data.length);
             bulkPutDoubles(buf, data);
         }
@@ -459,7 +616,7 @@ public final class TensorBinaryProtocol {
                         throw new IllegalStateException(
                             "CachedGraph leaf count mismatch: graph has more leaves than cached skeleton");
                     }
-                    double[] data = v.value().toDoubleArray();
+                    double[] data = leafDataToDouble(v);
                     int off = dataOffsets[leafIdx++];
                     int dataEnd = off + 4 + data.length * 8;
                     if (dataEnd > buf.length) {
@@ -481,6 +638,38 @@ public final class TensorBinaryProtocol {
                 }
             }
             return buf;
+        }
+
+        /**
+         * Phase 1.3: Overwrite leaf data directly in a pre-allocated off-heap MemorySegment.
+         * Avoids the skeleton clone + byte[] allocation entirely.
+         *
+         * @param seg   off-heap segment containing the skeleton (written by serializeToSegment)
+         * @param order topological order (must match the order used during serialization)
+         * @return number of bytes written (should equal seg.byteSize())
+         */
+        public int updateLeafDataToSegment(MemorySegment seg,
+                                            java.util.List<RereDiffTensor> order) {
+            int leafIdx = 0;
+            for (RereDiffTensor v : order) {
+                if (v.isLeaf()) {
+                    if (leafIdx >= dataOffsets.length) {
+                        throw new IllegalStateException("CachedGraph leaf count mismatch");
+                    }
+                    double[] data = leafDataToDouble(v);
+                    int off = dataOffsets[leafIdx++];
+                    int dataEnd = off + 4 + data.length * 8;
+                    if (dataEnd > seg.byteSize()) {
+                        throw new IllegalStateException("CachedGraph segment overflow");
+                    }
+                    // Write data_len (u32 LE)
+                    seg.setAtIndex(ValueLayout.JAVA_INT, off / 4, data.length);
+                    // Write double data — bulk copy (single FFM call)
+                    seg.asSlice(off + 4, (long) data.length * 8).copyFrom(
+                        MemorySegment.ofArray(data));
+                }
+            }
+            return (int) seg.byteSize();
         }
     }
 
@@ -610,6 +799,20 @@ public final class TensorBinaryProtocol {
      * @return byte[] ready to send to the native runtime (little-endian YSGP)
      */
     public static byte[] serializeFromTrace(com.yishape.lab.math.autodiff.graph.trace.GraphTrace trace) {
+        return serializeFromTrace(trace, trace.weightLeafIndices());
+    }
+
+    /**
+     * Serialize a trace to binary graph format with explicit weight leaf marking.
+     * Weight leaves get FLAG_IS_WEIGHT so Rust can correctly classify them
+     * (instead of relying on the positional heuristic [input, weights..., target]).
+     *
+     * @param trace the recorded trace
+     * @param weightLeafIndices set of leaf indices that are weights (null = use trace's info, or none)
+     * @return byte[] ready to send to the native runtime (little-endian YSGP)
+     */
+    public static byte[] serializeFromTrace(com.yishape.lab.math.autodiff.graph.trace.GraphTrace trace,
+                                             java.util.List<Integer> weightLeafIndices) {
         com.yishape.lab.math.autodiff.graph.trace.TapeOp[] ops = trace.ops();
         java.util.List<RereDiffTensor> leaves = trace.leaves();
 
@@ -632,12 +835,331 @@ public final class TensorBinaryProtocol {
         leafIdx = 0;
         for (int i = 0; i < ops.length; i++) {
             RereDiffTensor leaf = (ops[i].isLeaf() && leafIdx < leaves.size()) ? leaves.get(leafIdx) : null;
+            boolean isWeight = ops[i].isLeaf() && weightLeafIndices != null && weightLeafIndices.contains(leafIdx);
             if (ops[i].isLeaf()) leafIdx++;
-            writeTraceNode(buf, ops[i], i, leaf);
+            writeTraceNode(buf, ops[i], i, leaf, isWeight);
         }
 
         buf.flip();
         return toByteArray(buf);
+    }
+
+    /**
+     * Build a skeleton binary from a trace (topology + shape info, leaf data zeroed)
+     * and record the byte offset of each leaf's data_len field. On subsequent calls,
+     * the caller can clone the skeleton and overwrite leaf data at the cached offsets
+     * (~0.1ms) instead of full re-serialization (~30ms).
+     *
+     * @param trace the graph trace
+     * @return [skeleton bytes, data_offsets array] — data_offsets[i] is the byte offset
+     *         of leaf i's data_len field in the skeleton
+     */
+    public static byte[][] buildTraceSkeleton(com.yishape.lab.math.autodiff.graph.trace.GraphTrace trace) {
+        com.yishape.lab.math.autodiff.graph.trace.TapeOp[] ops = trace.ops();
+        java.util.List<RereDiffTensor> leaves = trace.leaves();
+
+        // Build set of op indices that are weight leaves (FLAG_IS_WEIGHT).
+        // This is critical for GPU Adam: without FLAG_IS_WEIGHT, the Rust side
+        // classifies ALL leaves as input, re-uploading weight data from Java
+        // every step and overwriting GPU Adam's updates.
+        java.util.Set<Integer> weightOpIndices = new java.util.HashSet<>();
+        java.util.List<Integer> weightLeafIdxList = trace.weightLeafIndices();
+        if (weightLeafIdxList != null) {
+            // Map leaf indices to op indices
+            int leafCount = 0;
+            for (int i = 0; i < ops.length; i++) {
+                if (ops[i].isLeaf()) {
+                    if (weightLeafIdxList.contains(leafCount)) {
+                        weightOpIndices.add(i);
+                    }
+                    leafCount++;
+                }
+            }
+        }
+
+        // Count leaves and compute total size with leaf data zeroed
+        int leafCount = 0;
+        int size = 12; // header
+        for (int i = 0; i < ops.length; i++) {
+            RereDiffTensor leaf = (ops[i].isLeaf() && leafCount < leaves.size()) ? leaves.get(leafCount) : null;
+            if (ops[i].isLeaf()) leafCount++;
+            size += traceNodeSize(ops[i], leaf);
+        }
+
+        // Build skeleton: same as serializeFromTrace but leaf data is zeroed
+        int[] dataOffsets = new int[leafCount];
+        ByteBuffer buf = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN);
+        buf.putInt(MAGIC);
+        buf.putInt(WIRE_VERSION);
+        buf.putInt(ops.length);
+
+        int leafIdx = 0;
+        for (int i = 0; i < ops.length; i++) {
+            RereDiffTensor leaf = (ops[i].isLeaf() && leafIdx < leaves.size()) ? leaves.get(leafIdx) : null;
+            boolean isWeight = weightOpIndices.contains(i);
+            if (ops[i].isLeaf()) {
+                writeTraceNodeSkeleton(buf, ops[i], i, leaf, isWeight);
+                leafIdx++;
+            } else {
+                writeTraceNodeSkeleton(buf, ops[i], i, null, false);
+            }
+        }
+
+        buf.flip();
+        byte[] skeleton = toByteArray(buf);
+
+        // Second pass: find the data_len offsets by scanning the skeleton
+        // Re-serialize to find exact offsets
+        ByteBuffer scan = ByteBuffer.wrap(skeleton).order(ByteOrder.LITTLE_ENDIAN);
+        scan.getInt(); // magic
+        scan.getInt(); // version
+        int nodeCount = scan.getInt();
+        leafIdx = 0;
+        for (int i = 0; i < nodeCount; i++) {
+            int flags = scan.getShort() & 0xFFFF;
+            int opLen = scan.getShort() & 0xFFFF;
+            scan.getInt(); // id
+            scan.position(scan.position() + opLen); // skip op tag
+            int numDims = scan.getShort() & 0xFFFF;
+            scan.position(scan.position() + numDims * 4); // skip shape
+            int numInputs = scan.getShort() & 0xFFFF;
+            scan.position(scan.position() + numInputs * 4); // skip inputs
+            if ((flags & FLAG_HAS_INPUT_SHAPES) != 0) {
+                int count = scan.getShort() & 0xFFFF;
+                for (int j = 0; j < count; j++) {
+                    int slen = scan.getShort() & 0xFFFF;
+                    scan.position(scan.position() + slen * 4);
+                }
+            }
+            if ((flags & FLAG_HAS_SCALAR) != 0) scan.getDouble();
+            if ((flags & FLAG_HAS_PARAM2) != 0) scan.getDouble();
+            if ((flags & FLAG_HAS_DATA) != 0) {
+                dataOffsets[leafIdx++] = scan.position(); // offset of data_len field
+                int dataLen = scan.getInt() & 0xFFFFFFFF;
+                scan.position(scan.position() + dataLen * 8); // skip data
+            }
+            if ((flags & FLAG_HAS_INDICES) != 0) {
+                int idxLen = scan.getInt();
+                scan.position(scan.position() + idxLen * 4);
+            }
+        }
+
+        return new byte[][] { skeleton, intArrayToByteArray(dataOffsets) };
+    }
+
+    /**
+     * Build a forward-only skeleton for GPU inference. Same as {@link #buildTraceSkeleton}
+     * but uses v2 header format with {@code HEADER_FLAG_FORWARD_ONLY} flag and marks
+     * the root node with {@code FLAG_IS_OUTPUT}.
+     *
+     * <p>The v2 header adds a {@code header_flags} field after {@code num_nodes}:
+     * <pre>
+     * V1: magic(u32) version(u32) num_nodes(u32)
+     * V2: magic(u32) version(u32) num_nodes(u32) header_flags(u32)
+     * </pre>
+     *
+     * @return same format as {@link #buildTraceSkeleton}: {@code [skeleton, dataOffsets]}
+     */
+    public static byte[][] buildTraceSkeletonForwardOnly(com.yishape.lab.math.autodiff.graph.trace.GraphTrace trace) {
+        com.yishape.lab.math.autodiff.graph.trace.TapeOp[] ops = trace.ops();
+        java.util.List<RereDiffTensor> leaves = trace.leaves();
+
+        // Build set of op indices that are weight leaves
+        java.util.Set<Integer> weightOpIndices = new java.util.HashSet<>();
+        java.util.List<Integer> weightLeafIdxList = trace.weightLeafIndices();
+        if (weightLeafIdxList != null) {
+            int lc = 0;
+            for (int i = 0; i < ops.length; i++) {
+                if (ops[i].isLeaf()) {
+                    if (weightLeafIdxList.contains(lc)) weightOpIndices.add(i);
+                    lc++;
+                }
+            }
+        }
+
+        // Count leaves and compute total size
+        int leafCount = 0;
+        int size = 16; // v2 header: magic(4) + version(4) + num_nodes(4) + header_flags(4)
+        for (int i = 0; i < ops.length; i++) {
+            RereDiffTensor leaf = (ops[i].isLeaf() && leafCount < leaves.size()) ? leaves.get(leafCount) : null;
+            if (ops[i].isLeaf()) leafCount++;
+            size += traceNodeSize(ops[i], leaf);
+        }
+
+        int[] dataOffsets = new int[leafCount];
+        // V2 wire version (Rust accepts v1, v2, v3)
+        final int V2_WIRE_VERSION = 2;
+        ByteBuffer buf = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN);
+        buf.putInt(MAGIC);
+        buf.putInt(V2_WIRE_VERSION);
+        buf.putInt(ops.length);
+        buf.putInt(HEADER_FLAG_FORWARD_ONLY); // v2 header_flags
+
+        int leafIdx = 0;
+        for (int i = 0; i < ops.length; i++) {
+            RereDiffTensor leaf = (ops[i].isLeaf() && leafIdx < leaves.size()) ? leaves.get(leafIdx) : null;
+            boolean isWeight = weightOpIndices.contains(i);
+            if (ops[i].isLeaf()) {
+                writeTraceNodeSkeletonForwardOnly(buf, ops[i], i, leaf, false, isWeight);
+                leafIdx++;
+            } else {
+                // Mark the last non-leaf node (root/output) with FLAG_IS_OUTPUT
+                boolean isRoot = (i == ops.length - 1);
+                writeTraceNodeSkeletonForwardOnly(buf, ops[i], i, null, isRoot, false);
+            }
+        }
+
+        buf.flip();
+        byte[] skeleton = toByteArray(buf);
+
+        // Second pass: find the data_len offsets
+        ByteBuffer scan = ByteBuffer.wrap(skeleton).order(ByteOrder.LITTLE_ENDIAN);
+        scan.getInt(); // magic
+        scan.getInt(); // version
+        int nodeCount = scan.getInt();
+        scan.getInt(); // header_flags (v2)
+        leafIdx = 0;
+        for (int i = 0; i < nodeCount; i++) {
+            int flags = scan.getShort() & 0xFFFF;
+            int opLen = scan.getShort() & 0xFFFF;
+            scan.getInt(); // id
+            scan.position(scan.position() + opLen);
+            int numDims = scan.getShort() & 0xFFFF;
+            scan.position(scan.position() + numDims * 4);
+            int numInputs = scan.getShort() & 0xFFFF;
+            scan.position(scan.position() + numInputs * 4);
+            if ((flags & FLAG_HAS_INPUT_SHAPES) != 0) {
+                int count = scan.getShort() & 0xFFFF;
+                for (int j = 0; j < count; j++) {
+                    int slen = scan.getShort() & 0xFFFF;
+                    scan.position(scan.position() + slen * 4);
+                }
+            }
+            if ((flags & FLAG_HAS_SCALAR) != 0) scan.getDouble();
+            if ((flags & FLAG_HAS_PARAM2) != 0) scan.getDouble();
+            if ((flags & FLAG_HAS_DATA) != 0) {
+                dataOffsets[leafIdx++] = scan.position();
+                int dataLen = scan.getInt() & 0xFFFFFFFF;
+                scan.position(scan.position() + dataLen * 8);
+            }
+            if ((flags & FLAG_HAS_INDICES) != 0) {
+                int idxLen = scan.getInt();
+                scan.position(scan.position() + idxLen * 4);
+            }
+        }
+
+        return new byte[][] { skeleton, intArrayToByteArray(dataOffsets) };
+    }
+
+    /** Write one node for forward-only skeleton, with optional FLAG_IS_OUTPUT. */
+    private static void writeTraceNodeSkeletonForwardOnly(ByteBuffer buf,
+                                                            com.yishape.lab.math.autodiff.graph.trace.TapeOp op,
+                                                            int id, RereDiffTensor leaf, boolean isOutput, boolean isWeight) {
+        byte[] opBytes = op.opTag().getBytes(StandardCharsets.UTF_8);
+        int[] shape = op.shape();
+        int[] inputSlots = op.inputs();
+
+        int flags = (op.isLeaf() ? FLAG_IS_LEAF : 0)
+                  | (op.isLeaf() ? FLAG_HAS_DATA : 0)
+                  | (isWeight ? FLAG_IS_WEIGHT : 0)
+                  | (!Double.isNaN(op.scalar()) ? FLAG_HAS_SCALAR : 0)
+                  | (!Double.isNaN(op.scalar2()) ? FLAG_HAS_PARAM2 : 0)
+                  | (op.indices() != null && op.indices().length > 0 ? FLAG_HAS_INDICES : 0)
+                  | (op.hasInputShapes() ? FLAG_HAS_INPUT_SHAPES : 0)
+                  | (isOutput ? FLAG_IS_OUTPUT : 0);
+
+        buf.putShort((short) flags);
+        buf.putShort((short) opBytes.length);
+        buf.putInt(id);
+        buf.put(opBytes);
+        buf.putShort((short) shape.length);
+        for (int d : shape) buf.putInt(d);
+
+        buf.putShort((short) inputSlots.length);
+        for (int slot : inputSlots) buf.putInt(slot);
+
+        if (op.hasInputShapes()) {
+            buf.putShort((short) inputSlots.length);
+            for (int[] inShape : op.inputShapes()) {
+                buf.putShort((short) inShape.length);
+                for (int d : inShape) buf.putInt(d);
+            }
+        }
+
+        if (!Double.isNaN(op.scalar())) buf.putDouble(op.scalar());
+        if (!Double.isNaN(op.scalar2())) buf.putDouble(op.scalar2());
+        if (op.isLeaf()) {
+            // Zero leaf data in skeleton — actual data will be overwritten later
+            int dataLen = (int) leaf.totalSize();
+            buf.putInt(dataLen);
+            for (int j = 0; j < dataLen; j++) buf.putDouble(0.0);
+        }
+        if (op.indices() != null && op.indices().length > 0) {
+            buf.putInt(op.indices().length);
+            for (int idx : op.indices()) buf.putInt(idx);
+        }
+    }
+
+    /** Write one node from its TapeOp, zeroing leaf data (for skeleton building). */
+    private static void writeTraceNodeSkeleton(ByteBuffer buf,
+                                                com.yishape.lab.math.autodiff.graph.trace.TapeOp op,
+                                                int id, RereDiffTensor leaf, boolean isWeight) {
+        byte[] opBytes = op.opTag().getBytes(StandardCharsets.UTF_8);
+        int[] shape = op.shape();
+        int[] inputSlots = op.inputs();
+
+        int flags = (op.isLeaf() ? FLAG_IS_LEAF : 0)
+                  | (op.isLeaf() ? FLAG_HAS_DATA : 0)
+                  | (isWeight ? FLAG_IS_WEIGHT : 0)
+                  | (!Double.isNaN(op.scalar()) ? FLAG_HAS_SCALAR : 0)
+                  | (!Double.isNaN(op.scalar2()) ? FLAG_HAS_PARAM2 : 0)
+                  | (op.indices() != null && op.indices().length > 0 ? FLAG_HAS_INDICES : 0)
+                  | (op.hasInputShapes() ? FLAG_HAS_INPUT_SHAPES : 0);
+
+        buf.putShort((short) flags);
+        buf.putShort((short) opBytes.length);
+        buf.putInt(id);
+        buf.put(opBytes);
+        buf.putShort((short) shape.length);
+        for (int d : shape) buf.putInt(d);
+
+        buf.putShort((short) inputSlots.length);
+        for (int slot : inputSlots) buf.putInt(slot);
+
+        if (op.hasInputShapes()) {
+            buf.putShort((short) inputSlots.length);
+            for (int[] inShape : op.inputShapes()) {
+                buf.putShort((short) inShape.length);
+                for (int d : inShape) buf.putInt(d);
+            }
+        }
+
+        if (!Double.isNaN(op.scalar())) buf.putDouble(op.scalar());
+        if (!Double.isNaN(op.scalar2())) buf.putDouble(op.scalar2());
+        if (op.isLeaf()) {
+            // Zero leaf data in skeleton — actual data will be overwritten later
+            int dataLen = (int) leaf.totalSize();
+            buf.putInt(dataLen);
+            for (int j = 0; j < dataLen; j++) buf.putDouble(0.0);
+        }
+        if (op.indices() != null && op.indices().length > 0) {
+            buf.putInt(op.indices().length);
+            for (int idx : op.indices()) buf.putInt(idx);
+        }
+    }
+
+    private static byte[] intArrayToByteArray(int[] arr) {
+        byte[] result = new byte[arr.length * 4];
+        ByteBuffer.wrap(result).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().put(arr);
+        return result;
+    }
+
+    /** Convert IFloatTensor leaf data to double[] for binary protocol serialization (f64 wire format). */
+    private static double[] leafDataToDouble(RereDiffTensor v) {
+        float[] f = v.value().toFloatArray();
+        double[] d = new double[f.length];
+        for (int i = 0; i < f.length; i++) d[i] = f[i];
+        return d;
     }
 
     /** Size of one node serialized from its TapeOp (+ leaf data, if a leaf). */
@@ -674,12 +1196,19 @@ public final class TensorBinaryProtocol {
     private static void writeTraceNode(ByteBuffer buf,
                                         com.yishape.lab.math.autodiff.graph.trace.TapeOp op,
                                         int id, RereDiffTensor leaf) {
+        writeTraceNode(buf, op, id, leaf, false);
+    }
+
+    private static void writeTraceNode(ByteBuffer buf,
+                                        com.yishape.lab.math.autodiff.graph.trace.TapeOp op,
+                                        int id, RereDiffTensor leaf, boolean isWeight) {
         byte[] opBytes = op.opTag().getBytes(StandardCharsets.UTF_8);
         int[] shape = op.shape();
         int[] inputSlots = op.inputs();
 
         int flags = (op.isLeaf() ? FLAG_IS_LEAF : 0)
                   | (op.isLeaf() ? FLAG_HAS_DATA : 0)
+                  | (isWeight ? FLAG_IS_WEIGHT : 0)
                   | (!Double.isNaN(op.scalar()) ? FLAG_HAS_SCALAR : 0)
                   | (!Double.isNaN(op.scalar2()) ? FLAG_HAS_PARAM2 : 0)
                   | (op.indices() != null && op.indices().length > 0 ? FLAG_HAS_INDICES : 0)
@@ -706,7 +1235,7 @@ public final class TensorBinaryProtocol {
         if ((flags & FLAG_HAS_SCALAR) != 0) buf.putDouble(op.scalar());
         if ((flags & FLAG_HAS_PARAM2) != 0) buf.putDouble(op.scalar2());
         if ((flags & FLAG_HAS_DATA) != 0) {
-            double[] data = leaf.value().toDoubleArray();
+            double[] data = leafDataToDouble(leaf);
             buf.putInt(data.length);
             bulkPutDoubles(buf, data);
         }

@@ -1,5 +1,6 @@
 package com.yishape.lab.math.ml.dml.dmleig;
 
+import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.IMatrix;
 import com.yishape.lab.math.linalg.IVector;
 import com.yishape.lab.math.linalg.Linalg;
@@ -19,6 +20,7 @@ import java.util.Objects;
 import com.yishape.lab.math.ml.dml.ISupervisedDml;
 import com.yishape.lab.math.autodiff.IDiffVector;
 import com.yishape.lab.math.autodiff.IDiffMatrix;
+import com.yishape.lab.math.autodiff.IDiffTensor;
 
 /**
  * DML-eig：通过广义特征值优化学习马氏度量。
@@ -310,22 +312,25 @@ public final class DmleigDml implements ISupervisedDml {
         }
 
         private IDiffVector buildLoss(IDiffVector w) {
-            IDiffMatrix M = w.reshape(d, d);
-            IDiffMatrix U = AD.matrix(uData);
-            IDiffMatrix UM = U.matmul(M);
-            IDiffVector quads = UM.mul(U).matmul(AD.ones(d));
-            return quads.div(-mu).exp().mean();
+            IDiffTensor M = w.asTensor(d, d);
+            int P = uData.length;
+            double[] uFlat = new double[P * d];
+            for (int p = 0; p < P; p++) System.arraycopy(uData[p], 0, uFlat, p * d, d);
+            IDiffTensor U = AD.tensor(uFlat, P, d);
+            IDiffTensor UM = U.mmul(M);
+            IDiffTensor quads = UM.mul(U).mmul(AD.onesTensor(d));
+            return quads.flattenValue().div((float)(-mu)).exp().mean();
         }
 
         @Override
         public double computeObjective(IVector xv) {
-            IDiffVector var = new RereDiffVector((com.yishape.lab.math.linalg.IDoubleVector) xv);
+            IDiffVector var = new RereDiffVector((IFloatVector) xv);
             return buildLoss(var).getValue().get(0);
         }
 
         @Override
         public IVector computeGradient(IVector xv) {
-            IDiffVector var = new RereDiffVector((com.yishape.lab.math.linalg.IDoubleVector) xv);
+            IDiffVector var = new RereDiffVector((IFloatVector) xv);
             IDiffVector loss = buildLoss(var);
             loss.backward();
             return var.getGradient();

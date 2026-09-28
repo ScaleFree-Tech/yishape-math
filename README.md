@@ -36,7 +36,7 @@
 ### 📊 数据可视化 / Data Visualization
 - **基础图表** / **Basic Charts**: 线图、散点图、饼图、柱状图、直方图、箱线图、K线图、小提琴图、回归图、核密度曲线图、配对图、联合图、热力图、漏斗图、桑基图、旭日图、热力图、雷达图等 / Line, scatter, pie, bar, histogram charts, boxplot, candlestick charts, violinplot, regplot, kde, pairplot, jointplot heatmap, funnel, sankey, sunburst, heatmap, radar charts.
 - **统一样式系统** / **Unified Style System**: matplotlib风格样式表达式、流式API、主题管理 / matplotlib-style expressions, fluent API, theme management
-- **三种后端实现** / **Three plotting providers**: JavaFx、Echarts、SVG三种后端实现，适用于不同场景 / JavaFx、Echarts、SVG, three kinds of ploting providers for difference applications
+- **三种后端实现** / **Three plotting providers**: SVG（内置）、JavaFx、Echarts三种后端实现，适用于不同场景 / SVG (built-in), JavaFx, Echarts, three kinds of plotting providers for different applications
 
 
 ### 🧠 机器学习算法 / Machine Learning Algorithms
@@ -164,6 +164,29 @@ Add wgpu shader acceleration for GPU execution of autodiff compute graphs:
   <version>0.5.0</version>
 </dependency>
 ```
+
+**绘图扩展 / Plot Extensions（可选 / Optional）：**
+
+添加 ECharts 和 JavaFX 绘图后端（SVG 后端已内置，无需额外依赖）：
+
+Add ECharts and JavaFX plotting backends (SVG backend is built-in, no extra dependency needed):
+
+```xml
+<repositories>
+  <repository>
+    <id>github-plot</id>
+    <url>https://maven.pkg.github.com/ScaleFree-Tech/yishape-plot-ext</url>
+  </repository>
+</repositories>
+
+<dependency>
+  <groupId>com.yishape.lab</groupId>
+  <artifactId>yishape-plot-ext</artifactId>
+  <version>0.5.0</version>
+</dependency>
+```
+
+> **注意**：`yishape-plot-ext` 使用 Java SPI 自动注册，添加依赖后即可直接使用 `Plots.ofEcharts()` 和 `Plots.ofJavaFx()`，无需手动配置。
 
 #### 方式二：源码构建 / Build from Source
 
@@ -329,6 +352,16 @@ double correlation = Stats.corr(x, y);  // 皮尔逊相关系数 / Pearson corre
 
 #### 数据可视化 / Data Visualization
 ```java
+// 后端选择 / Backend selection
+// SVG 后端（内置，无需额外依赖）/ SVG backend (built-in, no extra dependency)
+Plots.ofSvg().line(x, y).show();
+
+// ECharts 后端（需要 yishape-plot-ext 依赖）/ ECharts backend (requires yishape-plot-ext)
+Plots.ofEcharts().line(x, y).show();
+
+// JavaFX 后端（需要 yishape-plot-ext 依赖）/ JavaFX backend (requires yishape-plot-ext)
+Plots.ofJavaFx().line(x, y).show();
+
 // 基础线图 / Basic line chart
 var x = Linalg.vector(new double[]{1, 2, 3, 4, 5});
 var y = Linalg.vector(new double[]{10, 20, 15, 30, 25});

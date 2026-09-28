@@ -10,20 +10,19 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.Predicate;
 import com.yishape.lab.math.vecidx.IDisMetric;
-import com.yishape.lab.math.vecidx.IFloatVecIdx;
-import com.yishape.lab.math.vecidx.IDoubleVecIdx;
-import com.yishape.lab.math.vecidx.IMutableVecIdx;
+import com.yishape.lab.math.vecidx.IMutableDoubleVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
 
 /**
  * 为 {@code *DoubleVectorIndex} 消除重复的 double→float 转换与委托骨架。
  *
- * <p>子类仅需提供构造器（调用父类构造器传入已构建好的内部 {@link IFloatVecIdx} 实现），
- * 所有 {@link IDoubleVecIdx} / {@link IMutableVecIdx} 方法由本类统一委托。</p>
+ * <p>子类仅需提供构造器（调用父类构造器传入已构建好的内部 {@link IMutableFloatVecIdx} 实现），
+ * 所有 {@link IMutableDoubleVecIdx} / {@link IMutableVecIdx} 方法由本类统一委托。</p>
  *
- * @param <T> 内部单精度索引类型，须同时实现 {@link IFloatVecIdx} 和 {@link IMutableVecIdx}
+ * @param <T> 内部单精度索引类型，须实现 {@link IMutableFloatVecIdx}
  */
-public abstract class AbstractDoubleVecIdx<T extends IFloatVecIdx & IMutableVecIdx<Float>>
-        implements IDoubleVecIdx, IMutableVecIdx<Double> {
+public abstract class AbstractDoubleVecIdx<T extends IMutableFloatVecIdx>
+        implements IMutableDoubleVecIdx {
 
     private static final long serialVersionUID = 1L;
 
@@ -39,7 +38,7 @@ public abstract class AbstractDoubleVecIdx<T extends IFloatVecIdx & IMutableVecI
 
     // ==================== 静态工具 ====================
 
-    protected static float[] toFloat(double[] d) {
+    public static float[] toFloat(double[] d) {
         float[] f = new float[d.length];
         for (int i = 0; i < d.length; i++) {
             f[i] = (float) d[i];
@@ -47,7 +46,7 @@ public abstract class AbstractDoubleVecIdx<T extends IFloatVecIdx & IMutableVecI
         return f;
     }
 
-    protected static float[][] toFloat(double[][] data) {
+    public static float[][] toFloat(double[][] data) {
         float[][] f = new float[data.length][];
         for (int i = 0; i < data.length; i++) {
             f[i] = toFloat(data[i]);
@@ -81,7 +80,7 @@ public abstract class AbstractDoubleVecIdx<T extends IFloatVecIdx & IMutableVecI
         return d;
     }
 
-    protected static IDisMetric<Float> floatMetric(IDisMetric<Double> metric) {
+    public static IDisMetric<Float> floatMetric(IDisMetric<Double> metric) {
         MetricType mt = metric.type();
         if (mt != null) {
             return new IDisMetric<>() {

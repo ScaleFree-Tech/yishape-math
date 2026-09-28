@@ -19,14 +19,14 @@ public class TensorGraphExportTest {
         IDiffTensor s = r.sum();
         s.backward();
 
-        double[] g = x.gradData();
+        float[] g = x.gradData();
         assertNotNull(g);
-        assertEquals(1.0, g[0], 1e-12);
-        assertEquals(0.0, g[1], 1e-12);
-        assertEquals(1.0, g[2], 1e-12);
-        assertEquals(0.0, g[3], 1e-12);
-        assertEquals(1.0, g[4], 1e-12);
-        assertEquals(0.0, g[5], 1e-12);
+        assertEquals(1.0, g[0], 1e-6);
+        assertEquals(0.0, g[1], 1e-6);
+        assertEquals(1.0, g[2], 1e-6);
+        assertEquals(0.0, g[3], 1e-6);
+        assertEquals(1.0, g[4], 1e-6);
+        assertEquals(0.0, g[5], 1e-6);
     }
 
     @Test
@@ -45,10 +45,10 @@ public class TensorGraphExportTest {
             double si = 1.0 / (1.0 + Math.exp(-xd[i]));
             expected[i] = si * (1 - si);
         }
-        double[] g = x.gradData();
+        float[] g = x.gradData();
         assertNotNull(g);
         for (int i = 0; i < 4; i++) {
-            assertEquals(expected[i], g[i], 1e-10);
+            assertEquals((float) expected[i], g[i], 1e-6f);
         }
     }
 
@@ -82,8 +82,8 @@ public class TensorGraphExportTest {
         s.backward();
 
         // d/dx_i (x_i + y_i) = 1
-        assertArrayEquals(new double[]{1, 1, 1}, a.gradData(), 1e-12);
-        assertArrayEquals(new double[]{1, 1, 1}, b.gradData(), 1e-12);
+        assertArrayEquals(new float[]{1f, 1f, 1f}, a.gradData(), 1e-6f);
+        assertArrayEquals(new float[]{1f, 1f, 1f}, b.gradData(), 1e-6f);
     }
 
     @Test
@@ -98,8 +98,8 @@ public class TensorGraphExportTest {
         s.backward();
 
         // d/dx_i (x_i * y_i) = y_i
-        assertArrayEquals(new double[]{4, 5, 6}, a.gradData(), 1e-12);
-        assertArrayEquals(new double[]{1, 2, 3}, b.gradData(), 1e-12);
+        assertArrayEquals(new float[]{4f, 5f, 6f}, a.gradData(), 1e-6f);
+        assertArrayEquals(new float[]{1f, 2f, 3f}, b.gradData(), 1e-6f);
     }
 
     @Test
@@ -115,7 +115,7 @@ public class TensorGraphExportTest {
         s.backward();
 
         // d/db_i = sum over broadcast dimension (rows): each b_i contributes to 2 rows
-        assertArrayEquals(new double[]{1, 1, 1, 1, 1, 1}, a.gradData(), 1e-12);
-        assertArrayEquals(new double[]{2, 2, 2}, b.gradData(), 1e-12);
+        assertArrayEquals(new float[]{1f, 1f, 1f, 1f, 1f, 1f}, a.gradData(), 1e-6f);
+        assertArrayEquals(new float[]{2f, 2f, 2f}, b.gradData(), 1e-6f);
     }
 }

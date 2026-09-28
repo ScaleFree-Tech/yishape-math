@@ -2,6 +2,7 @@ package com.yishape.lab.math.ml.clf.svm;
 
 import com.yishape.lab.math.linalg.IDoubleMatrix;
 import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.IMatrix;
 import com.yishape.lab.math.linalg.IVector;
 import com.yishape.lab.math.linalg.Linalg;
@@ -297,9 +298,10 @@ public class RereLinearSVM implements IClassifier {
 
         IVector w0 = IVector.zeros(d + 1);
         var res = AD.optimize(w0, w -> {
-            IDiffVector margin = yc.mul(Xc.matmul(w));
-            IDiffVector hinge = margin.rsub(1.0).relu();
-            return hinge.square().mean().mul(Cparam).add(w.square().sum().mul(0.5));
+            IDiffVector Xw = Xc.matmul(w);
+            IDiffVector margin = yc.mul(Xw);
+            IDiffVector hinge = margin.rsub(1.0f).relu();
+            return hinge.square().mean().mul((float) Cparam).add(w.square().sum().mul(0.5f));
         }, this.optimizer);
 
         return res.getOptimalPoint().toDoubleArray().clone();

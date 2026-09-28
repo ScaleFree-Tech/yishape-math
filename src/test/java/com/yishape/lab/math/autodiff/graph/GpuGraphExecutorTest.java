@@ -31,6 +31,7 @@ public class GpuGraphExecutorTest {
     @BeforeAll
     static void detect() {
         System.setProperty("yishape.gpu.minElements", "0");
+        System.setProperty("yishape.gpu.minAvgNodeElems", "0");
         gpuPresent = GpuOptionalRuntime.isGpuAvailable();
         GpuGraphExecutor.resetCooldown();
     }
@@ -83,10 +84,10 @@ public class GpuGraphExecutorTest {
         if (gpuPresent) {
             assertFalse(Double.isNaN(result), "GPU execution should succeed for add+sum");
             assertEquals(21.0, result, 1e-5);
-            double[] gradA = a.getGradient().getData();
-            double[] gradB = b.getGradient().getData();
-            assertArrayEquals(new double[]{1, 1, 1}, gradA, 1e-4);
-            assertArrayEquals(new double[]{1, 1, 1}, gradB, 1e-4);
+            float[] gradA = a.getGradient().getData();
+            float[] gradB = b.getGradient().getData();
+            assertArrayEquals(new float[]{1f, 1f, 1f}, gradA, 1e-4f);
+            assertArrayEquals(new float[]{1f, 1f, 1f}, gradB, 1e-4f);
         } else {
             assertTrue(Double.isNaN(result));
         }
@@ -104,10 +105,10 @@ public class GpuGraphExecutorTest {
         if (gpuPresent) {
             assertFalse(Double.isNaN(result));
             assertEquals(32.0, result, 1e-5);
-            double[] gradA = a.getGradient().getData();
-            double[] gradB = b.getGradient().getData();
-            assertArrayEquals(new double[]{4, 5, 6}, gradA, 1e-4);
-            assertArrayEquals(new double[]{1, 2, 3}, gradB, 1e-4);
+            float[] gradA = a.getGradient().getData();
+            float[] gradB = b.getGradient().getData();
+            assertArrayEquals(new float[]{4f, 5f, 6f}, gradA, 1e-4f);
+            assertArrayEquals(new float[]{1f, 2f, 3f}, gradB, 1e-4f);
         } else {
             assertTrue(Double.isNaN(result));
         }
@@ -175,7 +176,7 @@ public class GpuGraphExecutorTest {
         if (gpuPresent) {
             assertFalse(Double.isNaN(result), "exp+add(0)+sum should work on GPU, json=" + json);
             assertEquals(Math.exp(0) + Math.exp(1) + Math.exp(2), result, 1e-3);
-            double[] grad = x.getGradient().getData();
+            float[] grad = x.getGradient().getData();
             assertNotNull(grad);
             assertEquals(Math.exp(0), grad[0], 1e-3);
             assertEquals(Math.exp(1), grad[1], 1e-3);
@@ -196,8 +197,8 @@ public class GpuGraphExecutorTest {
         if (gpuPresent) {
             assertFalse(Double.isNaN(result));
             assertEquals(14.0, result, 1e-5); // 1+4+9
-            double[] grad = x.getGradient().getData();
-            assertArrayEquals(new double[]{2, 4, 6}, grad, 1e-4);
+            float[] grad = x.getGradient().getData();
+            assertArrayEquals(new float[]{2f, 4f, 6f}, grad, 1e-4f);
         } else {
             assertTrue(Double.isNaN(result));
         }
@@ -213,8 +214,8 @@ public class GpuGraphExecutorTest {
         if (gpuPresent) {
             assertFalse(Double.isNaN(result));
             assertEquals(-6.0, result, 1e-5);
-            double[] grad = x.getGradient().getData();
-            assertArrayEquals(new double[]{-1, -1, -1}, grad, 1e-5);
+            float[] grad = x.getGradient().getData();
+            assertArrayEquals(new float[]{-1f, -1f, -1f}, grad, 1e-5f);
         } else {
             assertTrue(Double.isNaN(result));
         }
@@ -230,8 +231,8 @@ public class GpuGraphExecutorTest {
         if (gpuPresent) {
             assertFalse(Double.isNaN(result));
             assertEquals(6.0, result, 1e-5);
-            double[] grad = x.getGradient().getData();
-            assertArrayEquals(new double[]{-1, -1, 1, 1}, grad, 1e-5);
+            float[] grad = x.getGradient().getData();
+            assertArrayEquals(new float[]{-1f, -1f, 1f, 1f}, grad, 1e-5f);
         } else {
             assertTrue(Double.isNaN(result));
         }
@@ -247,7 +248,7 @@ public class GpuGraphExecutorTest {
         if (gpuPresent) {
             assertFalse(Double.isNaN(result));
             assertEquals(6.0, result, 1e-5); // 1+2+3
-            double[] grad = x.getGradient().getData();
+            float[] grad = x.getGradient().getData();
             // d/dx sqrt(x) = 0.5/sqrt(x)
             assertEquals(0.5, grad[0], 1e-4);
             assertEquals(0.25, grad[1], 1e-4);
@@ -269,8 +270,8 @@ public class GpuGraphExecutorTest {
         if (gpuPresent) {
             assertFalse(Double.isNaN(result));
             assertEquals(3.0, result, 1e-5);
-            double[] grad = x.getGradient().getData();
-            assertArrayEquals(new double[]{0, 0, 0, 1, 1}, grad, 1e-4);
+            float[] grad = x.getGradient().getData();
+            assertArrayEquals(new float[]{0f, 0f, 0f, 1f, 1f}, grad, 1e-4f);
         } else {
             assertTrue(Double.isNaN(result));
         }
@@ -285,7 +286,7 @@ public class GpuGraphExecutorTest {
 
         if (gpuPresent) {
             assertFalse(Double.isNaN(result));
-            double[] grad = x.getGradient().getData();
+            float[] grad = x.getGradient().getData();
             assertEquals(0.25, grad[0], 1e-4);
             assertEquals(0.1966, grad[1], 1e-3);
         } else {
@@ -302,7 +303,7 @@ public class GpuGraphExecutorTest {
 
         if (gpuPresent) {
             assertFalse(Double.isNaN(result));
-            double[] grad = x.getGradient().getData();
+            float[] grad = x.getGradient().getData();
             assertEquals(1.0, grad[0], 1e-4);
             assertEquals(1 - Math.pow(Math.tanh(1), 2), grad[1], 1e-3);
         } else {
@@ -326,7 +327,7 @@ public class GpuGraphExecutorTest {
             // sum(gelu([0, gelu(1)])) with gelu(0)=0, gelu(1)≈0.8413
             assertEquals(0.84119, result, 1e-4, "gelu sum loss");
             // gelu'(0) = 0.5, gelu'(1) ≈ 1.083 (silu approx, sigmoid≈0.731, derivative≈1.083)
-            double[] grad = x.getGradient().getData();
+            float[] grad = x.getGradient().getData();
             assertEquals(0.5, grad[0], 1e-3);
             assertTrue(grad[1] > 0.5, "gelu'(1) should be > 0.5, got " + grad[1]);
         } else {
@@ -336,15 +337,17 @@ public class GpuGraphExecutorTest {
 
     @Test
     void testGeluSumFusionFallsBack() {
-        // gelu().sum() is fused to geluSum by the AD system. The Rust GPU backend
-        // now implements geluSum, so GPU should execute it and return the correct result.
+        // gelu().sum() is fused to geluSum by the AD system. Now implemented in Rust GPU.
         if (!gpuPresent) return;
         IDiffVector x = AD.vector(new double[]{0, 1});
         RereDiffVector loss = (RereDiffVector) x.gelu().sum();
         double result = GpuGraphExecutor.tryExecute(loss);
-        assertFalse(Double.isNaN(result), "geluSum should execute on GPU");
-        // gelu(0)=0, gelu(1)≈0.841191, sum≈0.841191
-        assertEquals(0.841191, result, 1e-4);
+        assertFalse(Double.isNaN(result), "geluSum should now execute on GPU");
+        // gelu(x) = 0.5 * x * (1 + tanh(sqrt(2/PI) * (x + 0.044715 * x^3)))
+        double c = Math.sqrt(2.0 / Math.PI);
+        double gelu0 = 0.5 * 0.0 * (1 + Math.tanh(c * (0 + 0.044715 * 0)));
+        double gelu1 = 0.5 * 1.0 * (1 + Math.tanh(c * (1 + 0.044715 * 1)));
+        assertEquals(gelu0 + gelu1, result, 1e-4, "GPU geluSum result");
     }
 
     // ==================== Scalar Ops ====================
@@ -352,15 +355,15 @@ public class GpuGraphExecutorTest {
     @Test
     void testAddScalarGrad() {
         IDiffVector x = AD.vector(new double[]{1, 2, 3});
-        RereDiffVector loss = (RereDiffVector) x.add(10.0).sum();
+        RereDiffVector loss = (RereDiffVector) x.add(10.0f).sum();
 
         double result = GpuGraphExecutor.tryExecute(loss);
 
         if (gpuPresent) {
             assertFalse(Double.isNaN(result));
             assertEquals(36.0, result, 1e-5);
-            double[] grad = x.getGradient().getData();
-            assertArrayEquals(new double[]{1, 1, 1}, grad, 1e-5);
+            float[] grad = x.getGradient().getData();
+            assertArrayEquals(new float[]{1f, 1f, 1f}, grad, 1e-5f);
         } else {
             assertTrue(Double.isNaN(result));
         }
@@ -369,15 +372,15 @@ public class GpuGraphExecutorTest {
     @Test
     void testMulScalarGrad() {
         IDiffVector x = AD.vector(new double[]{1, 2, 3});
-        RereDiffVector loss = (RereDiffVector) x.mul(3.0).sum();
+        RereDiffVector loss = (RereDiffVector) x.mul(3.0f).sum();
 
         double result = GpuGraphExecutor.tryExecute(loss);
 
         if (gpuPresent) {
             assertFalse(Double.isNaN(result));
             assertEquals(18.0, result, 1e-5);
-            double[] grad = x.getGradient().getData();
-            assertArrayEquals(new double[]{3, 3, 3}, grad, 1e-5);
+            float[] grad = x.getGradient().getData();
+            assertArrayEquals(new float[]{3f, 3f, 3f}, grad, 1e-5f);
         } else {
             assertTrue(Double.isNaN(result));
         }
@@ -395,8 +398,8 @@ public class GpuGraphExecutorTest {
         if (gpuPresent) {
             assertFalse(Double.isNaN(result));
             assertEquals(10.0, result, 1e-5);
-            double[] grad = x.getGradient().getData();
-            assertArrayEquals(new double[]{1, 1, 1, 1}, grad, 1e-5);
+            float[] grad = x.getGradient().getData();
+            assertArrayEquals(new float[]{1f, 1f, 1f, 1f}, grad, 1e-5f);
         } else {
             assertTrue(Double.isNaN(result));
         }
@@ -412,8 +415,8 @@ public class GpuGraphExecutorTest {
         if (gpuPresent) {
             assertFalse(Double.isNaN(result));
             assertEquals(5.0, result, 1e-5);
-            double[] grad = x.getGradient().getData();
-            assertArrayEquals(new double[]{0.25, 0.25, 0.25, 0.25}, grad, 1e-5);
+            float[] grad = x.getGradient().getData();
+            assertArrayEquals(new float[]{0.25f, 0.25f, 0.25f, 0.25f}, grad, 1e-5f);
         } else {
             assertTrue(Double.isNaN(result));
         }
@@ -432,8 +435,8 @@ public class GpuGraphExecutorTest {
         if (gpuPresent) {
             assertFalse(Double.isNaN(result));
             assertEquals(6.0, result, 1e-3);
-            double[] grad = x.getGradient().getData();
-            assertArrayEquals(new double[]{1, 1, 1}, grad, 1e-3);
+            float[] grad = x.getGradient().getData();
+            assertArrayEquals(new float[]{1f, 1f, 1f}, grad, 1e-3f);
         } else {
             assertTrue(Double.isNaN(result));
         }
@@ -572,7 +575,7 @@ public class GpuGraphExecutorTest {
     @Test
     void testSingleNodeGraph() {
         RereDiffVector leaf = new RereDiffVector(
-            com.yishape.lab.math.linalg.IDoubleVector.of(new double[]{42}));
+            com.yishape.lab.math.linalg.IFloatVector.of(new double[]{42}));
         double result = GpuGraphExecutor.tryExecute(leaf);
         // Single leaf: GPU may return NaN (no op) or a valid value — either is acceptable
         // The important thing is no exception is thrown
@@ -627,7 +630,7 @@ public class GpuGraphExecutorTest {
         GpuSwitch.disable();
         try {
             IDiffVector x = AD.vector(new double[]{1, 2, 3});
-            RereDiffVector loss = (RereDiffVector) x.add(1.0).sum();
+            RereDiffVector loss = (RereDiffVector) x.add(1.0f).sum();
             double result = GpuGraphExecutor.tryExecute(loss);
             assertTrue(Double.isNaN(result), "GPU disabled should return NaN");
         } finally {

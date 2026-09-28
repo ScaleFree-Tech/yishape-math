@@ -25,9 +25,12 @@ public class AttentionTrace {
             RereDiffTensor vt = new RereDiffTensor(vArr, 1, 2, 2);
 
             // Step 2: Extract data (same as attention method does)
-            double[] qd = qt.toDoubleArray();
-            double[] kd = kt.toDoubleArray();
-            double[] vd = vt.toDoubleArray();
+            float[] qdF = qt.toFloatArray();
+            float[] kdF = kt.toFloatArray();
+            float[] vdF = vt.toFloatArray();
+            double[] qd = toDouble(qdF);
+            double[] kd = toDouble(kdF);
+            double[] vd = toDouble(vdF);
             System.out.println("  qd=" + Arrays.toString(qd));
             System.out.println("  kd=" + Arrays.toString(kd));
             System.out.println("  vd=" + Arrays.toString(vd));
@@ -100,12 +103,19 @@ public class AttentionTrace {
             System.out.println("  outCorrect=" + Arrays.toString(outCorrect) + " sum=" + sumCorrect);
 
             // Step 9: What does the ACTUAL method return?
-            IDiffTensor actual = qt.scaledDotProductAttention(kt, vt, null, 0.0);
-            double[] actualArr = actual.toDoubleArray();
+            IDiffTensor actual = qt.scaledDotProductAttention(kt, vt, null, 0.0f);
+            float[] actualArrF = actual.toFloatArray();
+            double[] actualArr = toDouble(actualArrF);
             double actualSum = 0;
             for (double v : actualArr) actualSum += v;
             System.out.println("  ACTUAL=" + Arrays.toString(actualArr) + " sum=" + actualSum);
             System.out.println();
         }
+    }
+
+    private static double[] toDouble(float[] f) {
+        double[] d = new double[f.length];
+        for (int i = 0; i < f.length; i++) d[i] = f[i];
+        return d;
     }
 }

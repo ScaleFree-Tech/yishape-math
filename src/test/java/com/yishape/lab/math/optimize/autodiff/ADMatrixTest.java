@@ -19,7 +19,7 @@ import com.yishape.lab.math.optimize.Opts;
 
 public class ADMatrixTest {
 
-    private static final double TOL = 1e-10;
+    private static final float TOL = 1e-10f;
 
     // ---- matrix multiply gradient ----
 
@@ -35,14 +35,14 @@ public class ADMatrixTest {
         assertEquals(134.0, loss.getValue().get(0, 0), TOL);
 
         // d(sum(Z))/dA = ones(2,2) @ B^T = [[1,1],[1,1]] @ [[5,7],[6,8]] = [[11,15],[11,15]]
-        double[][] gradA = A.getGradient().getData();
+        float[][] gradA = A.getGradient().getData();
         assertEquals(11.0, gradA[0][0], TOL);
         assertEquals(15.0, gradA[0][1], TOL);
         assertEquals(11.0, gradA[1][0], TOL);
         assertEquals(15.0, gradA[1][1], TOL);
 
         // d(sum(Z))/dB = A^T @ ones(2,2) = [[1,3],[2,4]] @ [[1,1],[1,1]] = [[4,4],[6,6]]
-        double[][] gradB = B.getGradient().getData();
+        float[][] gradB = B.getGradient().getData();
         assertEquals(4.0, gradB[0][0], TOL);
         assertEquals(4.0, gradB[0][1], TOL);
         assertEquals(6.0, gradB[1][0], TOL);
@@ -101,7 +101,7 @@ public class ADMatrixTest {
         assertEquals(46.0, loss.getValue().get(0), TOL);
 
         // dL/dA = gradOut outer x = 1 * [1,2,3]^T = outer([1,1], [1,2,3])
-        double[][] gradA = A.getGradient().getData();
+        float[][] gradA = A.getGradient().getData();
         assertEquals(1.0, gradA[0][0], TOL);
         assertEquals(2.0, gradA[0][1], TOL);
         assertEquals(3.0, gradA[0][2], TOL);
@@ -110,8 +110,8 @@ public class ADMatrixTest {
         assertEquals(3.0, gradA[1][2], TOL);
 
         // dL/dx = A^T @ gradOut = [1,4; 2,5; 3,6]^T @ [1,1] = [1+4, 2+5, 3+6]
-        double[] gradX = x.getGradient().getData();
-        assertArrayEquals(new double[] { 5, 7, 9 }, gradX, TOL);
+        float[] gradX = x.getGradient().getData();
+        assertArrayEquals(new float[] { 5f, 7f, 9f }, gradX, TOL);
     }
 
     // ---- transpose ----
@@ -123,7 +123,7 @@ public class ADMatrixTest {
         IDiffMatrix loss = Z.sum();
         loss.backward();
 
-        double[][] gradA = A.getGradient().getData();
+        float[][] gradA = A.getGradient().getData();
         assertEquals(2, gradA.length);
         assertEquals(3, gradA[0].length);
         for (int i = 0; i < 2; i++) {
@@ -158,14 +158,14 @@ public class ADMatrixTest {
         Z.backward();
 
         // d(sum(A⊙B))/dA = ones ⊙ B = [[1,2],[3,4]]
-        double[][] gradA = A.getGradient().getData();
+        float[][] gradA = A.getGradient().getData();
         assertEquals(1.0, gradA[0][0], TOL);
         assertEquals(2.0, gradA[0][1], TOL);
         assertEquals(3.0, gradA[1][0], TOL);
         assertEquals(4.0, gradA[1][1], TOL);
 
         // d(sum(A⊙B))/dB = A ⊙ ones = [[2,3],[4,5]]
-        double[][] gradB = B.getGradient().getData();
+        float[][] gradB = B.getGradient().getData();
         assertEquals(2.0, gradB[0][0], TOL);
         assertEquals(3.0, gradB[0][1], TOL);
         assertEquals(4.0, gradB[1][0], TOL);
@@ -178,7 +178,7 @@ public class ADMatrixTest {
         IDiffMatrix Z = A.mul(2).add(1).sum();
         Z.backward();
 
-        double[][] gradA = A.getGradient().getData();
+        float[][] gradA = A.getGradient().getData();
         assertEquals(2.0, gradA[0][0], TOL);
         assertEquals(2.0, gradA[0][1], TOL);
         assertEquals(2.0, gradA[1][0], TOL);
@@ -191,7 +191,7 @@ public class ADMatrixTest {
         IDiffMatrix Z = A.sigmoid().sum();
         Z.backward();
 
-        double[][] gradA = A.getGradient().getData();
+        float[][] gradA = A.getGradient().getData();
         for (int i = 0; i < 2; i++) {
             for (int j = 0; j < 2; j++) {
                 double v = (i == 0 ? (j == 0 ? 0 : (j == 1 ? 1 : 0)) : (j == 0 ? -1 : 2));
@@ -215,7 +215,7 @@ public class ADMatrixTest {
         IDiffMatrix Z = A.relu().sum();
         Z.backward();
 
-        double[][] gradA = A.getGradient().getData();
+        float[][] gradA = A.getGradient().getData();
         assertEquals(0.0, gradA[0][0], TOL);
         assertEquals(0.0, gradA[0][1], TOL);
         assertEquals(1.0, gradA[1][0], TOL);
@@ -228,7 +228,7 @@ public class ADMatrixTest {
         IDiffMatrix Z = A.mean();
         Z.backward();
 
-        double[][] gradA = A.getGradient().getData();
+        float[][] gradA = A.getGradient().getData();
         assertEquals(0.25, gradA[0][0], TOL);
         assertEquals(0.25, gradA[0][1], TOL);
         assertEquals(0.25, gradA[1][0], TOL);
@@ -244,7 +244,7 @@ public class ADMatrixTest {
         IDiffVector loss = v.sum();
         loss.backward();
 
-        double[][] gradA = A.getGradient().getData();
+        float[][] gradA = A.getGradient().getData();
         assertEquals(1.0, gradA[0][0], TOL);
         assertEquals(1.0, gradA[0][1], TOL);
         assertEquals(1.0, gradA[1][0], TOL);
@@ -261,16 +261,16 @@ public class ADMatrixTest {
 
         // grad() wraps the gradient as a new leaf variable
         IDiffVector gradX = x.grad();
-        assertArrayEquals(new double[] { 2, 4, 6 }, gradX.getValue().getData(), TOL);
+        assertArrayEquals(new float[] { 2f, 4f, 6f }, gradX.getValue().getData(), TOL);
         assertTrue(gradX.isLeaf());
 
         // Can run autodiff on the wrapped gradient independently
         IDiffVector gradSum = gradX.sum();
         gradSum.backward();
-        assertArrayEquals(new double[] { 1, 1, 1 }, gradX.getGradient().getData(), TOL);
+        assertArrayEquals(new float[] { 1f, 1f, 1f }, gradX.getGradient().getData(), TOL);
 
         // Original x gradient is unchanged
-        assertArrayEquals(new double[] { 2, 4, 6 }, x.getGradient().getData(), TOL);
+        assertArrayEquals(new float[] { 2f, 4f, 6f }, x.getGradient().getData(), TOL);
     }
 
     // ---- isLeaf ----
@@ -300,7 +300,7 @@ public class ADMatrixTest {
     @Test
     void testReshapeForwardShape() {
         IDiffVector v = AD.vector(new double[] { 1, 2, 3, 4, 5, 6 });
-        IDiffMatrix M = v.reshape(2, 3);
+        IDiffMatrix M = (IDiffMatrix) v.reshape(2, 3);
         assertEquals(2, M.getValue().rows());
         assertEquals(3, M.getValue().cols());
         assertEquals(1.0, M.get(0, 0), TOL);
@@ -312,23 +312,23 @@ public class ADMatrixTest {
     @Test
     void testReshapeGradient() {
         IDiffVector v = AD.vector(new double[] { 1, 2, 3, 4 });
-        IDiffMatrix M = v.reshape(2, 2);
+        IDiffMatrix M = (IDiffMatrix) v.reshape(2, 2);
         IDiffMatrix loss = M.sum();
         loss.backward();
-        double[] grad = v.getGradient().getData();
-        assertArrayEquals(new double[] { 1, 1, 1, 1 }, grad, TOL);
+        float[] grad = v.getGradient().getData();
+        assertArrayEquals(new float[] { 1f, 1f, 1f, 1f }, grad, TOL);
     }
 
     @Test
     void testReshapeFlattenRoundtrip() {
         IDiffMatrix A = AD.matrix(new double[][] { { 1, 2 }, { 3, 4 }, { 5, 6 } });
         IDiffVector flat = A.flatten();
-        IDiffMatrix B = flat.reshape(3, 2);
+        IDiffMatrix B = (IDiffMatrix) flat.reshape(3, 2);
         assertEquals(A.getValue().get(0, 0), B.getValue().get(0, 0), TOL);
         assertEquals(A.getValue().get(2, 1), B.getValue().get(2, 1), TOL);
         IDiffMatrix loss = B.sum();
         loss.backward();
-        double[][] gradA = A.getGradient().getData();
+        float[][] gradA = A.getGradient().getData();
         for (int i = 0; i < 3; i++) {
             for (int j = 0; j < 2; j++) {
                 assertEquals(1.0, gradA[i][j], TOL);
@@ -350,16 +350,16 @@ public class ADMatrixTest {
             double[] dataFp = origData.clone();
             dataFp[i] += eps;
             IDiffVector vFp = AD.vector(dataFp);
-            double fp = vFp.reshape(2, 3).sum().getValue().get(0, 0);
+            double fp = ((IDiffMatrix) vFp.reshape(2, 3)).sum().getValue().get(0, 0);
 
             double[] dataFm = origData.clone();
             dataFm[i] -= eps;
             IDiffVector vFm = AD.vector(dataFm);
-            double fm = vFm.reshape(2, 3).sum().getValue().get(0, 0);
+            double fm = ((IDiffMatrix) vFm.reshape(2, 3)).sum().getValue().get(0, 0);
 
             double numGrad = (fp - fm) / (2 * eps);
             IDiffVector v = AD.vector(origData);
-            v.reshape(2, 3).sum().backward();
+            ((IDiffMatrix) v.reshape(2, 3)).sum().backward();
             assertEquals(numGrad, v.getGradient().get(i), 1e-5);
         }
     }
@@ -367,7 +367,7 @@ public class ADMatrixTest {
     @Test
     void testReshapeWithMatmulGradient() {
         IDiffVector w = AD.vector(new double[] { 1, 2, 3, 4, 5, 6 });
-        IDiffMatrix L = w.reshape(2, 3);
+        IDiffMatrix L = (IDiffMatrix) w.reshape(2, 3);
         IDiffMatrix X = AD.matrix(new double[][] { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 }, { 1, 1, 0 } });
         IDiffVector y = X.matmul(L.transpose()).square().matmul(AD.ones(2));
         IDiffVector loss = y.sum();
@@ -379,14 +379,14 @@ public class ADMatrixTest {
             double[] wp = wArr.clone();
             wp[i] += eps;
             IDiffVector vp = AD.vector(wp);
-            IDiffMatrix Lp = vp.reshape(2, 3);
+            IDiffMatrix Lp = (IDiffMatrix) vp.reshape(2, 3);
             IDiffVector yp = X.matmul(Lp.transpose()).square().matmul(AD.ones(2));
             double fp = yp.sum().getValue().get(0);
 
             double[] wm = wArr.clone();
             wm[i] -= eps;
             IDiffVector vm = AD.vector(wm);
-            IDiffMatrix Lm = vm.reshape(2, 3);
+            IDiffMatrix Lm = (IDiffMatrix) vm.reshape(2, 3);
             IDiffVector ym = X.matmul(Lm.transpose()).square().matmul(AD.ones(2));
             double fm = ym.sum().getValue().get(0);
 
@@ -438,10 +438,10 @@ public class ADMatrixTest {
 
         IDiffVector w0 = AD.vector(wInit);
         var result = AD.checkGradientDetailed(w -> {
-            IDiffMatrix Wa = w.reshape(k, d + 1);
+            IDiffMatrix Wa = (IDiffMatrix) w.reshape(k, d + 1);
             IDiffMatrix Z = Xa.matmul(Wa.transpose());
             IDiffVector ceLoss = Z.softmaxCrossEntropy(Ya);
-            return ceLoss.add(w.pow(2).sum().mul(lambda2 / 2.0));
+            return ceLoss.add(w.pow(2).sum().mul((float)(lambda2 / 2.0)));
         }, w0, 1e-4);
 
         assertTrue(result.passed(),

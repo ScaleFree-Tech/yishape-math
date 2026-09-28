@@ -130,35 +130,157 @@ public final class BinaryProtocol {
     public static GraphResult deserializeResult(ByteBuffer buf) {
         buf.order(ByteOrder.LITTLE_ENDIAN);
         // M1: bound-check before any allocation. A malformed/hostile buffer (or a
-        // truncated native result) must not trigger OOM via new double[hugeLen] nor
+        // truncated native result) must not trigger OOM via new float[hugeLen] nor
         // throw a raw BufferUnderflowException. Minimum valid payload = loss(8)+numGrads(4).
         // On any violation return a NaN-loss empty result so callers' NaN fallback fires.
         if (buf.remaining() < 12) {
-            return new GraphResult(Double.NaN, List.of());
+            return new GraphResult(Float.NaN, List.of(), null);
         }
-        double loss = buf.getDouble();
+        float loss = buf.getFloat();
         int numGrads = buf.getInt();
         if (numGrads < 0 || (long) numGrads * 4L > buf.remaining()) {
             // Each grad needs at least its 4-byte length field; reject absurd counts.
-            return new GraphResult(Double.NaN, List.of());
+            return new GraphResult(Float.NaN, List.of(), null);
         }
-        List<double[]> grads = new ArrayList<>(Math.min(numGrads, 1024));
+        List<float[]> grads = new ArrayList<>(Math.min(numGrads, 1024));
         for (int i = 0; i < numGrads; i++) {
             if (buf.remaining() < 4) {
-                return new GraphResult(Double.NaN, List.of());
+                return new GraphResult(Float.NaN, List.of(), null);
             }
             int len = buf.getInt();
             if (len < 0 || (long) len * 8L > buf.remaining()) {
-                return new GraphResult(Double.NaN, List.of());
+                return new GraphResult(Float.NaN, List.of(), null);
             }
-            double[] g = new double[len];
-            for (int j = 0; j < len; j++) g[j] = buf.getDouble();
+            float[] g = new float[len];
+            for (int j = 0; j < len; j++) g[j] = buf.getFloat();
             grads.add(g);
         }
-        return new GraphResult(loss, grads);
+        return new GraphResult(loss, grads, null);
     }
 
-    public record GraphResult(double loss, List<double[]> grads) {}
+    /**
+     * Parses a binary result buffer into loss + gradients + optional GPU buffer IDs.
+     *
+     * <p>Supports two formats:
+     * <ul>
+     *   <li>Standard: [loss_f64][num_grads_u32][grad_len_u32 grad_data...]...</li>
+     *   <li>Extended: [loss_f64][num_grads_u32][has_buf_ids_u8=1][grad_len_u32 grad_data... buf_id_u64]...</li>
+     * </ul>
+     *
+     * <p>The extended format is returned when the GPU has persistent weight buffers.
+     * The buffer IDs allow Java to call {@code gpu_update_leaf_buffers} after the
+     * optimizer step, avoiding full graph re-serialization.</p>
+     */
+    public static GraphResult deserializeResultExtended(ByteBuffer buf) {
+        buf.order(ByteOrder.LITTLE_ENDIAN);
+        if (buf.remaining() < 12) {
+            return new GraphResult(Float.NaN, List.of(), null);
+        }
+        float loss = buf.getFloat();
+        int numGrads = buf.getInt();
+        if (numGrads < 0 || (long) numGrads * 4L > buf.remaining()) {
+            return new GraphResult(Float.NaN, List.of(), null);
+        }
+
+        // Check for extended format: has_buf_ids flag after num_grads
+        boolean hasBufIds = false;
+        if (buf.remaining() > 0 && buf.get(buf.position()) == 1) {
+            hasBufIds = true;
+            buf.get(); // consume the has_buf_ids byte
+        }
+
+        List<float[]> grads = new ArrayList<>(Math.min(numGrads, 1024));
+        long[] bufIds = hasBufIds ? new long[numGrads] : null;
+
+        for (int i = 0; i < numGrads; i++) {
+            if (buf.remaining() < 4) {
+                return new GraphResult(Float.NaN, List.of(), null);
+            }
+            int len = buf.getInt();
+            if (len < 0 || (long) len * 8L > buf.remaining()) {
+                return new GraphResult(Float.NaN, List.of(), null);
+            }
+            float[] g = new float[len];
+            for (int j = 0; j < len; j++) g[j] = buf.getFloat();
+            grads.add(g);
+
+            // Read buffer ID in extended format
+            if (hasBufIds) {
+                if (buf.remaining() < 8) {
+                    return new GraphResult(loss, grads, null); // partial: no buf IDs
+                }
+                bufIds[i] = buf.getLong();
+            }
+        }
+        return new GraphResult(loss, grads, bufIds);
+    }
+
+    /**
+     * Result of graph execution: loss value, per-leaf gradients, and optional
+     * GPU buffer IDs for weight leaves (when persistent weight optimization is active).
+     *
+     * @param loss   the scalar loss value
+     * @param grads  per-leaf gradient arrays (aligned with graph leaves)
+     * @param bufIds GPU buffer IDs for weight leaves, or null if not available.
+     *               When non-null, length equals {@code grads.size()}.
+     *               Java uses these to call {@code gpu_update_leaf_buffers} after
+     *               the optimizer step, avoiding full graph re-serialization.
+     */
+    public record GraphResult(float loss, List<float[]> grads, long[] bufIds) {}
+
+    // ── Forward-Only Result Deserialization ──
+
+    /**
+     * Result of forward-only graph execution (inference).
+     * Contains only the output tensor data — no loss, no gradients.
+     *
+     * <p>Wire format (all little-endian):
+     * <pre>
+     *   u32 num_outputs
+     *   for each output:
+     *     u32 node_id
+     *     u32 data_len
+     *     [data_len × f64] data
+     * </pre>
+     *
+     * @param outputData the flattened output tensor data
+     * @param outputShape the output tensor shape (set by caller based on model knowledge)
+     */
+    public record ForwardResult(float[] outputData, int[] outputShape) {}
+
+    /**
+     * Parses a forward-only result buffer from GPU execution.
+     *
+     * <p>The forward-only format is different from the training format:
+     * <ul>
+     *   <li>Training: {@code f64 loss, u32 num_grads, [u32 grad_len, f64[] grad]...}</li>
+     *   <li>Forward-only: {@code u32 num_outputs, [u32 node_id, u32 len, f64[] data]...}</li>
+     * </ul>
+     *
+     * @param resultBytes raw bytes from GPU execution
+     * @return parsed result, or {@code null} on malformed data
+     */
+    public static ForwardResult deserializeForwardResult(byte[] resultBytes) {
+        if (resultBytes == null || resultBytes.length < 4) {
+            return null;
+        }
+        ByteBuffer buf = ByteBuffer.wrap(resultBytes).order(ByteOrder.LITTLE_ENDIAN);
+        if (buf.remaining() < 4) return null;
+        int numOutputs = buf.getInt();
+        if (numOutputs <= 0 || numOutputs > 1024) return null;
+
+        // Read the first output (the model output node)
+        if (buf.remaining() < 8) return null; // nodeId(4) + len(4)
+        int nodeId = buf.getInt();
+        int dataLen = buf.getInt();
+        if (dataLen <= 0 || (long) dataLen * 8L > buf.remaining()) return null;
+
+        float[] data = new float[dataLen];
+        for (int i = 0; i < dataLen; i++) {
+            data[i] = buf.getFloat();
+        }
+        return new ForwardResult(data, null);
+    }
 
     // ── Helpers for Rust FFI compatibility ──
 

@@ -76,6 +76,13 @@ public class ProtocolContractTest {
         return d;
     }
 
+    /** Convert float[] to double[]. */
+    private static double[] f2d(float[] f) {
+        double[] d = new double[f.length];
+        for (int i = 0; i < f.length; i++) d[i] = f[i];
+        return d;
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // Comparison engine
     // ═══════════════════════════════════════════════════════════════
@@ -90,7 +97,7 @@ public class ProtocolContractTest {
         RereDiffVector loss = (RereDiffVector) fn.build(leaves);
         loss.backward();
         double[][] grads = new double[leaves.length][];
-        for (int i = 0; i < leaves.length; i++) grads[i] = leaves[i].getGradient().getData().clone();
+        for (int i = 0; i < leaves.length; i++) grads[i] = f2d(leaves[i].getGradient().getData());
         return new CpuResult(loss.getValue().get(0), grads);
     }
 
@@ -103,7 +110,7 @@ public class ProtocolContractTest {
         double gpuLoss = GpuGraphExecutor.tryExecute(loss);
         if (Double.isNaN(gpuLoss)) return new GpuResult(Double.NaN, null);
         double[][] grads = new double[leaves.length][];
-        for (int i = 0; i < leaves.length; i++) grads[i] = leaves[i].getGradient().getData().clone();
+        for (int i = 0; i < leaves.length; i++) grads[i] = f2d(leaves[i].getGradient().getData());
         return new GpuResult(gpuLoss, grads);
     }
 
@@ -114,8 +121,8 @@ public class ProtocolContractTest {
         RereDiffTensor loss = (RereDiffTensor) fn.build(leaves);
         loss.backward();
         double[][] grads = new double[leaves.length][];
-        for (int i = 0; i < leaves.length; i++) grads[i] = leaves[i].gradData().clone();
-        return new CpuResult(loss.value().toDoubleArray()[0], grads);
+        for (int i = 0; i < leaves.length; i++) grads[i] = f2d(leaves[i].gradData());
+        return new CpuResult(loss.value().toFloatArray()[0], grads);
     }
 
     /** GPU execution for tensor-based graphs. */
@@ -127,7 +134,7 @@ public class ProtocolContractTest {
         double gpuLoss = GpuGraphExecutor.tryExecute(loss);
         if (Double.isNaN(gpuLoss)) return new GpuResult(Double.NaN, null);
         double[][] grads = new double[leaves.length][];
-        for (int i = 0; i < leaves.length; i++) grads[i] = leaves[i].gradData().clone();
+        for (int i = 0; i < leaves.length; i++) grads[i] = f2d(leaves[i].gradData());
         return new GpuResult(gpuLoss, grads);
     }
 
@@ -254,11 +261,11 @@ public class ProtocolContractTest {
     // Scalar ops
     // ═══════════════════════════════════════════════════════════════
 
-    @Test void testAddScalar()  { testScalar("addScalar",  l -> l[0].add(3.5).sum()); }
-    @Test void testSubScalar()  { testScalar("subScalar",  l -> l[0].sub(3.5).sum()); }
-    @Test void testMulScalar()  { testScalar("mulScalar",  l -> l[0].mul(3.0).abs().sum()); }
-    @Test void testDivScalar()  { testScalar("divScalar",  l -> l[0].div(3.0).abs().sum()); }
-    @Test void testRsubScalar() { testScalar("rsubScalar", l -> l[0].rsub(3.5).sum()); }
+    @Test void testAddScalar()  { testScalar("addScalar",  l -> l[0].add(3.5f).sum()); }
+    @Test void testSubScalar()  { testScalar("subScalar",  l -> l[0].sub(3.5f).sum()); }
+    @Test void testMulScalar()  { testScalar("mulScalar",  l -> l[0].mul(3.0f).abs().sum()); }
+    @Test void testDivScalar()  { testScalar("divScalar",  l -> l[0].div(3.0f).abs().sum()); }
+    @Test void testRsubScalar() { testScalar("rsubScalar", l -> l[0].rsub(3.5f).sum()); }
 
     private void testScalar(String op, VecGraph fn) {
         double[] a = rand(120);
@@ -293,7 +300,7 @@ public class ProtocolContractTest {
         // Use values in [0.1, 2.0] so x^3 ≤ 8 — f32 sum stays within LOSS_TOL (1e-3)
         double[] a = new double[120];
         for (int i = 0; i < 120; i++) a[i] = RNG.nextDouble() * 1.9 + 0.1;
-        testUnary("pow", l -> l[0].pow(3.0).sum(), a);
+        testUnary("pow", l -> l[0].pow(3.0f).sum(), a);
     }
 
     private void testUnary(String op, VecGraph fn, double[] data) {
@@ -320,7 +327,7 @@ public class ProtocolContractTest {
     // Fused elementwise + reduce ops
     // ═══════════════════════════════════════════════════════════════
 
-    @Test void testPowSum()    { testFused("powSum",    l -> l[0].pow(2.0).sum()); }
+    @Test void testPowSum()    { testFused("powSum",    l -> l[0].pow(2.0f).sum()); }
     @Test void testExpSum()    { testFused("expSum",    l -> l[0].exp().sum()); }
     @Test void testSquareSum() { testFused("squareSum", l -> l[0].square().sum()); }
     @Test void testAbsMean()   { testFused("absMean",   l -> l[0].abs().mean()); }
@@ -409,7 +416,7 @@ public class ProtocolContractTest {
         RereDiffTensor x = (RereDiffTensor) AD.tensor(data, 10, 5);
         x.setRequiresGrad(true);
         // pow(2.0) sets scalarParam=2.0 (FLAG_HAS_SCALAR)
-        RereDiffTensor root = (RereDiffTensor) x.pow(2.0).sum();
+        RereDiffTensor root = (RereDiffTensor) x.pow(2.0f).sum();
 
         List<RereDiffTensor> order = new ArrayList<>();
         HashSet<RereDiffTensor> visited = new HashSet<>();
@@ -443,7 +450,7 @@ public class ProtocolContractTest {
 
         // Complex graph: ((x1 * x2) + x3).pow(2.0).sum()
         // Exercises: FLAG_HAS_INPUT_SHAPES (mul, add), FLAG_HAS_SCALAR (pow)
-        RereDiffTensor root = (RereDiffTensor) x1.mul(x2).add(x3).pow(2.0).sum();
+        RereDiffTensor root = (RereDiffTensor) x1.mul(x2).add(x3).pow(2.0f).sum();
 
         List<RereDiffTensor> order = new ArrayList<>();
         HashSet<RereDiffTensor> visited = new HashSet<>();
@@ -659,7 +666,7 @@ public class ProtocolContractTest {
         b.setRequiresGrad(true);
 
         // add([2,3], [3]) → pow(2.0) → sum → scalar
-        RereDiffTensor root = (RereDiffTensor) a.add(b).pow(2.0).sum();
+        RereDiffTensor root = (RereDiffTensor) a.add(b).pow(2.0f).sum();
 
         ArrayList<RereDiffTensor> order = new ArrayList<>();
         HashSet<RereDiffTensor> visited = new HashSet<>();
@@ -742,7 +749,7 @@ public class ProtocolContractTest {
 
         // Chain: a + b → pow(2) → sum
         RereDiffTensor ab = (RereDiffTensor) a.add(b);
-        RereDiffTensor pow = (RereDiffTensor) ab.pow(2.0);
+        RereDiffTensor pow = (RereDiffTensor) ab.pow(2.0f);
         RereDiffTensor loss = (RereDiffTensor) pow.sum();
 
         // Build topology
@@ -850,9 +857,9 @@ public class ProtocolContractTest {
         RereDiffTensor b = (RereDiffTensor) AD.leafTensor(d2, B);
         RereDiffTensor loss = (RereDiffTensor) a.add(b).sum();
         loss.backward();
-        double cpuLoss = loss.value().toDoubleArray()[0];
-        double[] cpuGradA = a.gradData().clone();
-        double[] cpuGradB = b.gradData().clone();
+        double cpuLoss = loss.value().toFloatArray()[0];
+        double[] cpuGradA = f2d(a.gradData());
+        double[] cpuGradB = f2d(b.gradData());
 
         if (!gpuPresent) return;
         RereDiffTensor a2 = (RereDiffTensor) AD.leafTensor(d1, B, C);
@@ -878,8 +885,8 @@ public class ProtocolContractTest {
         RereDiffTensor a = (RereDiffTensor) AD.leafTensor(d, 3, 4);
         RereDiffTensor loss = (RereDiffTensor) a.unsqueeze(0).expand(2, 3, 4).sum();
         loss.backward();
-        double cpuLoss = loss.value().toDoubleArray()[0];
-        double[] cpuGrad = a.gradData().clone();
+        double cpuLoss = loss.value().toFloatArray()[0];
+        double[] cpuGrad = f2d(a.gradData());
 
         if (!gpuPresent) return;
         RereDiffTensor a2 = (RereDiffTensor) AD.leafTensor(d, 3, 4);
@@ -909,9 +916,9 @@ public class ProtocolContractTest {
         RereDiffTensor b = (RereDiffTensor) AD.leafTensor(d2, B);
         RereDiffTensor cpuLoss = (RereDiffTensor) a.add(b).sum();
         cpuLoss.backward();
-        double cpuL = cpuLoss.value().toDoubleArray()[0];
-        double[] cpuGa = a.gradData().clone();
-        double[] cpuGb = b.gradData().clone();
+        double cpuL = cpuLoss.value().toFloatArray()[0];
+        double[] cpuGa = f2d(a.gradData());
+        double[] cpuGb = f2d(b.gradData());
 
         if (!gpuPresent) return;
 
@@ -923,8 +930,8 @@ public class ProtocolContractTest {
         assertFalse(Double.isNaN(gpuL), "GPU broadcast-add execution failed");
         assertEquals(cpuL, gpuL, LOSS_TOL, "loss mismatch");
 
-        double[] gpuGa = a2.gradData().clone();
-        double[] gpuGb = b2.gradData().clone();
+        double[] gpuGa = f2d(a2.gradData());
+        double[] gpuGb = f2d(b2.gradData());
 
         // Grad a: [B,C] — sum of each row should be 1 (grad of add w.r.t. a)
         for (int j = 0; j < B * C; j++) {

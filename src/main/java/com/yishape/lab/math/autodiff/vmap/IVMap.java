@@ -2,7 +2,7 @@ package com.yishape.lab.math.autodiff.vmap;
 
 import java.io.Serializable;
 
-import com.yishape.lab.math.compute.IDoubleVectorComputer;
+import com.yishape.lab.math.compute.IFloatVectorComputer;
 import com.yishape.lab.math.compute.ops.BinaryOperation;
 import com.yishape.lab.math.compute.ops.ReduceOperation;
 import com.yishape.lab.math.compute.ops.UniversalOperation;
@@ -17,7 +17,7 @@ import com.yishape.lab.math.compute.ops.UniversalOperation;
  *
  * <p>Names follow two conventions: generic compute primitives use
  * {@code unaryOp}/{@code binaryOperate}/{@code batchReduce} matching
- * {@link IDoubleVectorComputer}, while DL-specific operations use
+ * {@link IFloatVectorComputer}, while DL-specific operations use
  * descriptive names ({@code batchSoftmax}, {@code batchLayerNorm},
  * {@code im2col}, {@code batchDropout}).
  *
@@ -35,7 +35,7 @@ public interface IVMap extends Serializable {
      * @return flat stacked array of length N*D
      * @throws IllegalArgumentException if arrays is null, empty, or sub-arrays differ in length
      */
-    double[] stack(double[][] arrays);
+    float[] stack(float[][] arrays);
 
     /**
      * Split a flat stacked array of length N*D back into N arrays of length D.
@@ -43,9 +43,9 @@ public interface IVMap extends Serializable {
      * @param flat flat array of length N*D
      * @param n    number of samples (outer dimension)
      * @param d    elements per sample (inner dimension)
-     * @return double[n][d]
+     * @return float[n][d]
      */
-    double[][] unstack(double[] flat, int n, int d);
+    float[][] unstack(float[] flat, int n, int d);
 
     // ---- Generic compute primitives ----
 
@@ -58,9 +58,9 @@ public interface IVMap extends Serializable {
      * @param n    number of samples (outer dimension)
      * @param d    elements per sample (inner dimension)
      * @param op   reduction operation
-     * @return double[n] with one result per sample
+     * @return float[n] with one result per sample
      */
-    double[] batchReduce(double[] flat, int n, int d, ReduceOperation op);
+    float[] batchReduce(float[] flat, int n, int d, ReduceOperation op);
 
     /**
      * Element-wise binary operation on flat arrays. Shape-agnostic.
@@ -70,7 +70,7 @@ public interface IVMap extends Serializable {
      * @param op binary operation
      * @return result array, same length
      */
-    double[] binaryOperate(double[] a, double[] b, BinaryOperation op);
+    float[] binaryOperate(float[] a, float[] b, BinaryOperation op);
 
     /**
      * Element-wise binary operation on flat arrays. Shape-agnostic.
@@ -80,11 +80,11 @@ public interface IVMap extends Serializable {
      * @param op binary operation
      * @return result array, same length
      */
-    default double[] elementwiseBinary(double[] a, double[] b, BinaryOperation op){
+    default float[] elementwiseBinary(float[] a, float[] b, BinaryOperation op){
        return this.binaryOperate(a, b, op);
     }
 
-    
+
     /**
      * Element-wise unary operation on a flat array. Shape-agnostic.
      * Covers activation functions (relu, gelu, sigmoid, tanh) and
@@ -92,15 +92,15 @@ public interface IVMap extends Serializable {
      *
      * @param a     input array
      * @param op    unary operation
-     * @param param additional parameter (e.g. power for POW); 0.0 if unused
+     * @param param additional parameter (e.g. power for POW); 0.0f if unused
      * @return result array, same length
      */
-    double[] unaryOp(double[] a, UniversalOperation op, double param);
+    float[] unaryOp(float[] a, UniversalOperation op, float param);
 
     /**
      * Batched flat row-major matrix multiply.
      * For b in 0..batch-1: C_b[m×n] = A_b[m×k] × B_b[k×n].
-     * Dispatches through {@code DoubleFlatGemm.flatMmulBatched} (GPU → HPC → SIMD → scalar).
+     * Dispatches through {@code FloatFlatGemm.flatMmulBatched} (GPU → HPC → SIMD → scalar).
      *
      * @param a     flat array of length batch * m * k
      * @param b     flat array of length batch * k * n
@@ -110,7 +110,7 @@ public interface IVMap extends Serializable {
      * @param n     cols per output
      * @return flat array of length batch * m * n
      */
-    double[] batchMatmul(double[] a, double[] b, int batch, int m, int k, int n);
+    float[] batchMatmul(float[] a, float[] b, int batch, int m, int k, int n);
 
     // ---- DL operations ----
 
@@ -123,7 +123,7 @@ public interface IVMap extends Serializable {
      * @param dim   elements per sample D
      * @return flat array of length N*D with per-sample softmax applied
      */
-    double[] batchSoftmax(double[] flat, int batch, int dim);
+    float[] batchSoftmax(float[] flat, int batch, int dim);
 
     /**
      * Batched layer normalization: for each of N samples of dimension D,
@@ -138,7 +138,7 @@ public interface IVMap extends Serializable {
      * @param eps   epsilon for numerical stability
      * @return flat array of length N*D with per-sample layer norm applied
      */
-    double[] batchLayerNorm(double[] x, double[] gamma, double[] beta, int batch, int dim, float eps);
+    float[] batchLayerNorm(float[] x, float[] gamma, float[] beta, int batch, int dim, float eps);
 
     /**
      * Unfold image patches into a column matrix (im2col).
@@ -155,7 +155,7 @@ public interface IVMap extends Serializable {
      * @param pad    zero-padding size
      * @return column matrix of shape C*kH*kW × outH*outW, row-major flat
      */
-    double[] im2col(double[] input, int C, int H, int W, int kH, int kW, int stride, int pad);
+    float[] im2col(float[] input, int C, int H, int W, int kH, int kW, int stride, int pad);
 
     /**
      * Batched dropout: for each element, randomly sets it to zero with
@@ -168,5 +168,5 @@ public interface IVMap extends Serializable {
      * @param seed random seed for reproducible mask generation
      * @return array of same length with dropout mask applied
      */
-    double[] batchDropout(double[] flat, double p, long seed);
+    float[] batchDropout(float[] flat, float p, long seed);
 }

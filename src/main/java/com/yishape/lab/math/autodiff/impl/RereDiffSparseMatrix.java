@@ -9,6 +9,7 @@ import java.util.function.Function;
 
 import com.yishape.lab.math.linalg.IVector;
 import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.sparse.ISparseMatrix;
 import com.yishape.lab.math.autodiff.IDiffTensor;
 import com.yishape.lab.math.autodiff.IDiffVector;
@@ -145,17 +146,19 @@ public class RereDiffSparseMatrix implements IDiffSparseMatrix {
         int rows = value.rows();
         int cols = value.cols();
         double[][] dense = value.toDenseArray();
-        double[] flat = new double[rows * cols];
+        float[] flat = new float[rows * cols];
         for (int i = 0; i < rows; i++)
-            System.arraycopy(dense[i], 0, flat, i * cols, cols);
+            for (int j = 0; j < cols; j++)
+                flat[i * cols + j] = (float) dense[i][j];
 
         RereDiffSparseMatrix self = this;
         Consumer<RereDiffTensor> bw = t -> {
-            double[] gradData = t.gradData();
+            float[] gradData = t.gradData();
             if (gradData == null) return;
             double[][] sparseGrad = new double[rows][cols];
             for (int i = 0; i < rows; i++)
-                System.arraycopy(gradData, i * cols, sparseGrad[i], 0, cols);
+                for (int j = 0; j < cols; j++)
+                    sparseGrad[i][j] = gradData[i * cols + j];
             self.accGrad(ISparseMatrix.fromDense(sparseGrad));
             self.propagateGradient();
         };
@@ -197,10 +200,10 @@ public class RereDiffSparseMatrix implements IDiffSparseMatrix {
         for (int i = 0; i < r; i++)
             for (int j = 0; j < c; j++)
                 s += dense[i][j];
-        IDoubleVector resultVal = IDoubleVector.of(s);
+        IFloatVector resultVal = IFloatVector.of((float) s);
         RereDiffSparseMatrix self = this;
-        Consumer<IDoubleVector> backwardFn = (gradOut) -> {
-            double g = gradOut.get(0);
+        Consumer<IFloatVector> backwardFn = (gradOut) -> {
+            float g = (float) gradOut.get(0);
             double[][] grad = new double[r][c];
             for (int i = 0; i < r; i++)
                 for (int j = 0; j < c; j++)
@@ -223,12 +226,12 @@ public class RereDiffSparseMatrix implements IDiffSparseMatrix {
         for (int i = 0; i < r; i++)
             for (int j = 0; j < c; j++)
                 s += dense[i][j];
-        double m = s / (r * c);
-        IDoubleVector resultVal = IDoubleVector.of(m);
-        int totalElements = r * c;
+        double m = s / ((double) r * c);
+        IFloatVector resultVal = IFloatVector.of((float) m);
+        int totalElements = (int) Math.min((long) r * c, Integer.MAX_VALUE);
         RereDiffSparseMatrix self = this;
-        Consumer<IDoubleVector> backwardFn = (gradOut) -> {
-            double g = gradOut.get(0) / totalElements;
+        Consumer<IFloatVector> backwardFn = (gradOut) -> {
+            float g = (float) gradOut.get(0) / totalElements;
             double[][] grad = new double[r][c];
             for (int i = 0; i < r; i++)
                 for (int j = 0; j < c; j++)
@@ -250,13 +253,15 @@ public class RereDiffSparseMatrix implements IDiffSparseMatrix {
     @Override
     public IDiffVector matmul(IDiffVector vector) {
         RereDiffVector v = (RereDiffVector) vector;
-        IVector result = value.multiply(v.getValue());
+        // ISparseMatrix.multiply requires IVector<Double>, bridge via IDoubleVector
+        IDoubleVector vDouble = IDoubleVector.of(v.getValue().getData());
+        IVector<Double> result = value.multiply(vDouble);
         ISparseMatrix aVal = value.copy();
-        IDoubleVector xVal = v.getValue().copy();
+        IFloatVector xVal = v.getValue().copy();
         RereDiffSparseMatrix self = this;
-        Consumer<IDoubleVector> backwardFn = (gradOut) -> {
-            double[] gd = gradOut.getData();
-            double[] xd = xVal.getData();
+        Consumer<IFloatVector> backwardFn = (gradOut) -> {
+            float[] gd = gradOut.getData();
+            float[] xd = xVal.getData();
             int rows = aVal.rows();
             int cols = aVal.cols();
             double[][] outerData = new double[rows][cols];
@@ -267,9 +272,15 @@ public class RereDiffSparseMatrix implements IDiffSparseMatrix {
             }
             self.accGrad(ISparseMatrix.fromDense(outerData));
             self.propagateGradient();
-            v.accGrad((IDoubleVector) aVal.transpose().multiply(gradOut));
+            IDoubleVector gradOutDouble = IDoubleVector.of(gradOut.getData());
+            IVector<Double> transpTimesGrad = aVal.transpose().multiply(gradOutDouble);
+            float[] resultFloat = new float[transpTimesGrad.length()];
+            for (int i = 0; i < resultFloat.length; i++) resultFloat[i] = (float) transpTimesGrad.get(i);
+            v.accGrad(IFloatVector.of(resultFloat));
         };
-        RereDiffVector node = RereDiffVector.createNonLeaf(((IDoubleVector) result).getData(), List.of(), backwardFn);
+        float[] resultFloat = new float[result.length()];
+        for (int i = 0; i < resultFloat.length; i++) resultFloat[i] = (float) result.get(i);
+        RereDiffVector node = RereDiffVector.createNonLeaf(resultFloat, List.of(), backwardFn);
         node.tensor.setOpTag("matmul");
         return node;
     }
@@ -289,10 +300,12 @@ public class RereDiffSparseMatrix implements IDiffSparseMatrix {
         int[] rowPtr = value.csrRowPtr();
         int[] colInd = value.csrColInd();
         double[] aVals = value.csrValues();
-        double[] hData = h.value.toDoubleArray();  // [N*K] row-major
+        float[] hDataF = h.value.toFloatArray();  // [N*K] row-major
+        double[] hData = new double[hDataF.length];
+        for (int i = 0; i < hDataF.length; i++) hData[i] = hDataF[i];
 
         // Forward: out[i,k] = sum_j A[i,j] * H[j,k]
-        double[] outData = new double[M * K];
+        float[] outData = new float[M * K];
         for (int i = 0; i < M; i++) {
             for (int p = rowPtr[i]; p < rowPtr[i + 1]; p++) {
                 int j = colInd[p];
@@ -300,14 +313,16 @@ public class RereDiffSparseMatrix implements IDiffSparseMatrix {
                 int hRowOff = j * K;
                 int outRowOff = i * K;
                 for (int k = 0; k < K; k++) {
-                    outData[outRowOff + k] += a * hData[hRowOff + k];
+                    outData[outRowOff + k] += (float) (a * hData[hRowOff + k]);
                 }
             }
         }
 
         RereDiffSparseMatrix self = this;
         Consumer<RereDiffTensor> bw = gradOutNode -> {
-            double[] gOut = gradOutNode.gradData();  // [M*K]
+            float[] gOutF = gradOutNode.gradData();  // [M*K]
+            double[] gOut = new double[gOutF.length];
+            for (int i = 0; i < gOutF.length; i++) gOut[i] = gOutF[i];
             // dH[j,k] = sum_{i: A[i,j]!=0} A[i,j] * gradOut[i,k]
             //   = sum over nonzeros (i,j,aVal): dH[j,k] += aVal * gOut[i,k]
             // Build A-transpose CSR implicitly: iterate A's nonzeros

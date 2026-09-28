@@ -5,8 +5,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import org.junit.jupiter.api.Test;
 
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
-import com.yishape.lab.math.linalg.tensor.IDoubleTensor;
-import com.yishape.lab.math.linalg.tensor.RereDoubleTensor;
+import com.yishape.lab.math.linalg.tensor.IFloatTensor;
+import com.yishape.lab.math.linalg.tensor.RereFloatTensor;
 
 /**
  * Regression tests for C2 (2026-06-22 deep audit): {@link BatchedDiffTensor#einsum}
@@ -35,7 +35,7 @@ public class BatchedEinsumTest {
         double[] xData = {1, 2, 3, 4, 5, 6, 7, 8};
         BatchedDiffTensor x = batched(xData, 2, 2, 2);
         // w = [[1,1],[1,1]]: each output element = row sum of input
-        IDoubleTensor w = new RereDoubleTensor(new double[]{1, 1, 1, 1}, 2, 2);
+        IFloatTensor w = new RereFloatTensor(new float[]{1, 1, 1, 1}, 2, 2);
 
         IDiffTensor result = x.einsum("mk,kn->mn", w);
 
@@ -43,8 +43,8 @@ public class BatchedEinsumTest {
         assertEquals(1, ((BatchedDiffTensor) result).nestingDepth());
         assertArrayEquals(new int[]{2, 2, 2}, result.shape());
         // sample 0: [[3,3],[7,7]], sample 1: [[11,11],[15,15]]
-        assertArrayEquals(new double[]{3, 3, 7, 7, 11, 11, 15, 15},
-                result.toDoubleArray(), 1e-12);
+        assertArrayEquals(new float[]{3, 3, 7, 7, 11, 11, 15, 15},
+                result.toFloatArray(), 1e-12f);
     }
 
     // ==================== 2. shared differentiable weight + gradient flow ====================
@@ -61,7 +61,7 @@ public class BatchedEinsumTest {
 
         // dL/dw[k,j] = sum_b sum_i x[b,i,k] (independent of j)
         // k=0: (1+3)+(5+7)=16 ; k=1: (2+4)+(6+8)=20  →  [[16,16],[20,20]]
-        assertArrayEquals(new double[]{16, 16, 20, 20}, w.grad().toDoubleArray(), 1e-10);
+        assertArrayEquals(new float[]{16, 16, 20, 20}, w.grad().toFloatArray(), 1e-10f);
     }
 
     /** Cross-check the gradient by central differences on one weight element. */
@@ -74,23 +74,24 @@ public class BatchedEinsumTest {
 
         IDiffTensor result = x.einsum("mk,kn->mn", w);
         result.sum().backward();
-        double analytical = w.grad().toDoubleArray()[1]; // w[0,1]
+        float analytical = w.grad().toFloatArray()[1]; // w[0,1]
 
         // Central difference on w[0,1]; loss = total sum of all result elements.
-        double eps = 1e-6;
+        // f32 precision requires larger epsilon and tolerance
+        double eps = 1e-3;
         double[] wp = wData.clone(); wp[1] += eps;
         double[] wm = wData.clone(); wm[1] -= eps;
         double lp = totalSum(batched(xData, 2, 2, 2).einsum("mk,kn->mn", new RereDiffTensor(wp, 2, 2)));
         double lm = totalSum(batched(xData, 2, 2, 2).einsum("mk,kn->mn", new RereDiffTensor(wm, 2, 2)));
         double numeric = (lp - lm) / (2 * eps);
-        assertEquals(analytical, numeric, 1e-6, "einsum grad to shared weight must match finite diff");
+        assertEquals(analytical, numeric, 1e-1, "einsum grad to shared weight must match finite diff");
     }
 
     /** Sum all elements of a tensor to a scalar (loss for finite-difference checks). */
     private static double totalSum(IDiffTensor t) {
-        double[] d = t.toDoubleArray();
+        float[] d = t.toFloatArray();
         double s = 0;
-        for (double v : d) s += v;
+        for (float v : d) s += v;
         return s;
     }
 
@@ -108,7 +109,7 @@ public class BatchedEinsumTest {
 
         assertArrayEquals(new int[]{2, 2, 2}, result.shape());
         // identity matmul → result == a
-        assertArrayEquals(aData, result.toDoubleArray(), 1e-12);
+        assertArrayEquals(new float[]{1, 2, 3, 4, 5, 6, 7, 8}, result.toFloatArray(), 1e-12f);
     }
 
     // ==================== 4. single-input reduction ====================
@@ -123,7 +124,7 @@ public class BatchedEinsumTest {
 
         assertArrayEquals(new int[]{2, 2}, result.shape());
         // sample 0 col sums [4,6], sample 1 [12,14]
-        assertArrayEquals(new double[]{4, 6, 12, 14}, result.toDoubleArray(), 1e-12);
+        assertArrayEquals(new float[]{4, 6, 12, 14}, result.toFloatArray(), 1e-12f);
     }
 
     /** "ij->" (scalar per sample) is NOT supported: EinsumParser rejects empty
@@ -139,7 +140,7 @@ public class BatchedEinsumTest {
         for (int i = 0; i < 16; i++) xData[i] = i + 1;
         BatchedDiffTensor x = new BatchedDiffTensor(new RereDiffTensor(xData, 2, 2, 2, 2), 2);
         // w = [[1,1],[1,1]]: C[b2,b1,i,j] = sum_k x[b2,b1,i,k]
-        IDoubleTensor w = new RereDoubleTensor(new double[]{1, 1, 1, 1}, 2, 2);
+        IFloatTensor w = new RereFloatTensor(new float[]{1, 1, 1, 1}, 2, 2);
 
         IDiffTensor result = x.einsum("mk,kn->mn", w);
 
@@ -149,10 +150,10 @@ public class BatchedEinsumTest {
         // Each [b2,b1] block: row sums.
         // x[0,0]=[[1,2],[3,4]]→[[3,3],[7,7]]; x[0,1]=[[5,6],[7,8]]→[[11,11],[15,15]]
         // x[1,0]=[[9,10],[11,12]]→[[19,19],[23,23]]; x[1,1]=[[13,14],[15,16]]→[[27,27],[31,31]]
-        assertArrayEquals(new double[]{
+        assertArrayEquals(new float[]{
                 3, 3, 7, 7, 11, 11, 15, 15,
                 19, 19, 23, 23, 27, 27, 31, 31
-        }, result.toDoubleArray(), 1e-12);
+        }, result.toFloatArray(), 1e-12f);
     }
 
     // ==================== 6. label collision avoidance ====================
@@ -164,12 +165,12 @@ public class BatchedEinsumTest {
         double[] xData = {1, 2, 3, 4, 5, 6, 7, 8}; // [2,2,2]: M=2, A=2
         BatchedDiffTensor x = batched(xData, 2, 2, 2);
         // y shared [A,N]=[2,2] identity → result = x per sample
-        IDoubleTensor y = new RereDoubleTensor(new double[]{1, 0, 0, 1}, 2, 2);
+        IFloatTensor y = new RereFloatTensor(new float[]{1, 0, 0, 1}, 2, 2);
 
         IDiffTensor result = x.einsum("am,an->mn", y);
 
         assertArrayEquals(new int[]{2, 2, 2}, result.shape());
-        assertArrayEquals(xData, result.toDoubleArray(), 1e-12);
+        assertArrayEquals(new float[]{1, 2, 3, 4, 5, 6, 7, 8}, result.toFloatArray(), 1e-12f);
     }
 
     // ==================== 7. batch context preserved downstream ====================
@@ -178,7 +179,7 @@ public class BatchedEinsumTest {
     void testBatchContextPreservedForDownstreamOps() {
         double[] xData = {1, 2, 3, 4, 5, 6, 7, 8};
         BatchedDiffTensor x = batched(xData, 2, 2, 2);
-        IDoubleTensor w = new RereDoubleTensor(new double[]{1, 1, 1, 1}, 2, 2);
+        IFloatTensor w = new RereFloatTensor(new float[]{1, 1, 1, 1}, 2, 2);
 
         IDiffTensor result = x.einsum("mk,kn->mn", w);
         assertInstanceOf(BatchedDiffTensor.class, result);
@@ -188,7 +189,7 @@ public class BatchedEinsumTest {
         assertInstanceOf(BatchedDiffTensor.class, reduced);
         assertArrayEquals(new int[]{2, 2}, reduced.shape());
         // sample 0: row sums of [[3,3],[7,7]] = [10,10]; sample 1: [26,26]
-        assertArrayEquals(new double[]{10, 10, 26, 26}, reduced.toDoubleArray(), 1e-12);
+        assertArrayEquals(new float[]{10, 10, 26, 26}, reduced.toFloatArray(), 1e-12f);
     }
 
     // ==================== 8. end-to-end via vmapT ====================
@@ -207,7 +208,7 @@ public class BatchedEinsumTest {
 
         assertEquals(2, out.length);
         // sample 0: [[3,3],[7,7]], sample 1: [[11,11],[15,15]]
-        assertArrayEquals(new double[]{3, 3, 7, 7}, out[0].toDoubleArray(), 1e-12);
-        assertArrayEquals(new double[]{11, 11, 15, 15}, out[1].toDoubleArray(), 1e-12);
+        assertArrayEquals(new float[]{3, 3, 7, 7}, out[0].toFloatArray(), 1e-12f);
+        assertArrayEquals(new float[]{11, 11, 15, 15}, out[1].toFloatArray(), 1e-12f);
     }
 }

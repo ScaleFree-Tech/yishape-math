@@ -99,9 +99,9 @@ public class XGBoostResult extends ClfResult {
         this.lossHistory = lossHistory;
     }
     
-    public void setLossHistory(List<Double> lossHistory) {
+    public void setLossHistory(List<Float> lossHistory) {
         if (lossHistory != null) {
-            this.lossHistory = lossHistory.stream().mapToDouble(Double::doubleValue).toArray();
+            this.lossHistory = lossHistory.stream().mapToDouble(Float::doubleValue).toArray();
         }
     }
     

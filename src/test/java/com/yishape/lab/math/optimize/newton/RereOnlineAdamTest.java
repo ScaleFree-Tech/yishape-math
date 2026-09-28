@@ -21,32 +21,32 @@ class RereOnlineAdamTest {
 
     @Test
     void constructor_withLR() {
-        RereOnlineAdam adam = new RereOnlineAdam(0.01);
+        RereOnlineAdam adam = new RereOnlineAdam(0.01f);
         assertEquals(0.01, adam.getCurrentLearningRate(), 1e-10);
     }
 
     @Test
     void constructor_fullParams() {
-        RereOnlineAdam adam = new RereOnlineAdam(0.001, 0.9, 0.999);
+        RereOnlineAdam adam = new RereOnlineAdam(0.001f, 0.9f, 0.999f);
         assertNotNull(adam);
     }
 
     @Test
     void initialize() {
         RereOnlineAdam adam = new RereOnlineAdam();
-        IVector<Double> params = Linalg.vector(new double[]{1.0, 2.0, 3.0});
+        IVector<Float> params = Linalg.vector(new float[]{1.0f, 2.0f, 3.0f});
         adam.initialize(params);
         assertTrue(adam.isInitialized());
     }
 
     @Test
     void step_updatesParams() {
-        RereOnlineAdam adam = new RereOnlineAdam(0.01);
-        IVector<Double> params = Linalg.vector(new double[]{1.0, 2.0});
+        RereOnlineAdam adam = new RereOnlineAdam(0.01f);
+        IVector<Float> params = Linalg.vector(new float[]{1.0f, 2.0f});
         adam.initialize(params);
 
-        IVector<Double> grad = Linalg.vector(new double[]{0.5, 0.3});
-        IVector<Double> newParams = adam.step(grad);
+        IVector<Float> grad = Linalg.vector(new float[]{0.5f, 0.3f});
+        IVector<Float> newParams = adam.step(grad);
 
         assertNotNull(newParams);
         assertEquals(1, adam.getCurrentStep());
@@ -55,9 +55,9 @@ class RereOnlineAdamTest {
     @Test
     void reset() {
         RereOnlineAdam adam = new RereOnlineAdam();
-        IVector<Double> params = Linalg.vector(new double[]{1.0, 2.0});
+        IVector<Float> params = Linalg.vector(new float[]{1.0f, 2.0f});
         adam.initialize(params);
-        adam.step(Linalg.vector(new double[]{0.1, 0.1}));
+        adam.step(Linalg.vector(new float[]{0.1f, 0.1f}));
 
         adam.reset();
         assertEquals(0, adam.getCurrentStep());
@@ -67,9 +67,9 @@ class RereOnlineAdamTest {
     @Test
     void clone_createsDeepCopy() {
         RereOnlineAdam adam = new RereOnlineAdam();
-        IVector<Double> params = Linalg.vector(new double[]{1.0, 2.0});
+        IVector<Float> params = Linalg.vector(new float[]{1.0f, 2.0f});
         adam.initialize(params);
-        adam.step(Linalg.vector(new double[]{0.1, 0.1}));
+        adam.step(Linalg.vector(new float[]{0.1f, 0.1f}));
 
         var clone = adam.clone();
         assertEquals(adam.getCurrentStep(), clone.getCurrentStep());
@@ -80,46 +80,46 @@ class RereOnlineAdamTest {
     void amsgrad() {
         RereOnlineAdam adam = new RereOnlineAdam();
         adam.setAmsgrad(true);
-        IVector<Double> params = Linalg.vector(new double[]{1.0, 2.0});
+        IVector<Float> params = Linalg.vector(new float[]{1.0f, 2.0f});
         adam.initialize(params);
 
-        IVector<Double> grad = Linalg.vector(new double[]{0.5, 0.3});
-        IVector<Double> result = adam.step(grad);
+        IVector<Float> grad = Linalg.vector(new float[]{0.5f, 0.3f});
+        IVector<Float> result = adam.step(grad);
         assertNotNull(result);
     }
 
     @Test
     void setBeta1Beta2() {
         RereOnlineAdam adam = new RereOnlineAdam();
-        adam.setBeta1(0.8).setBeta2(0.99);
+        adam.setBeta1(0.8f).setBeta2(0.99f);
         assertNotNull(adam);
     }
 
     @Test
     void convergenceOnSimpleFunction() {
         // Minimize f(x) = x^2, gradient = 2x
-        RereOnlineAdam adam = new RereOnlineAdam(0.01);
-        IVector<Double> params = Linalg.vector(new double[]{5.0});
+        RereOnlineAdam adam = new RereOnlineAdam(0.01f);
+        IVector<Float> params = Linalg.vector(new float[]{5.0f});
         adam.initialize(params);
 
         for (int i = 0; i < 1000; i++) {
-            IVector<Double> p = adam.getCurrentParams();
-            IVector<Double> grad = Linalg.vector(new double[]{2 * p.get(0)});
+            IVector<Float> p = adam.getCurrentParams();
+            IVector<Float> grad = Linalg.vector(new float[]{2f * (float)p.get(0)});
             adam.step(grad);
         }
 
-        IVector<Double> finalParams = adam.getCurrentParams();
+        IVector<Float> finalParams = adam.getCurrentParams();
         assertEquals(0.0, finalParams.get(0), 0.5);
     }
 
     @Test
     void stateDict() {
         RereOnlineAdam adam = new RereOnlineAdam();
-        IVector<Double> params = Linalg.vector(new double[]{1.0, 2.0});
+        IVector<Float> params = Linalg.vector(new float[]{1.0f, 2.0f});
         adam.initialize(params);
-        adam.step(Linalg.vector(new double[]{0.1, 0.1}));
+        adam.step(Linalg.vector(new float[]{0.1f, 0.1f}));
 
-        java.util.Map<String, double[]> state = adam.optimizerStateDict();
+        java.util.Map<String, float[]> state = adam.optimizerStateDict();
         assertNotNull(state);
         assertTrue(state.containsKey("step"));
     }
@@ -127,11 +127,11 @@ class RereOnlineAdamTest {
     @Test
     void setters_returnThis() {
         RereOnlineAdam adam = new RereOnlineAdam();
-        RereOnlineAdam result = adam.setEpsilon(1e-6)
-            .setWeightDecay(0.001)
+        RereOnlineAdam result = adam.setEpsilon(1e-6f)
+            .setWeightDecay(0.001f)
             .setVerbose(false)
             .setSkipGradientValidation(true)
-            .setLrDecayRate(0.01)
+            .setLrDecayRate(0.01f)
             .setLrDecayStep(100);
         assertSame(adam, result);
     }

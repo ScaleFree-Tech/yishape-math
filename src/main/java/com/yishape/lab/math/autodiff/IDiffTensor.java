@@ -1,7 +1,7 @@
 package com.yishape.lab.math.autodiff;
 
-import com.yishape.lab.math.linalg.IDoubleVector;
-import com.yishape.lab.math.linalg.tensor.IDoubleTensor;
+import com.yishape.lab.math.linalg.IFloatVector;
+import com.yishape.lab.math.linalg.tensor.IFloatTensor;
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 import com.yishape.lab.math.autodiff.IDiffVector;
 
@@ -14,23 +14,23 @@ import com.yishape.lab.math.autodiff.IDiffVector;
  * 典型用途：Parameter.asLeafTensor() → 在 forward 中使用维度 API →
  * loss.backward() → flattenGrad() 供优化器 step.
  */
-public interface IDiffTensor extends IDoubleTensor {
+public interface IDiffTensor extends IFloatTensor {
 
     // ==================== 可微运算 ====================
 
-    @Override IDiffTensor add(IDoubleTensor other);
-    @Override IDiffTensor sub(IDoubleTensor other);
-    @Override IDiffTensor mul(IDoubleTensor other);
-    @Override IDiffTensor div(IDoubleTensor other);
-    @Override IDiffTensor add(double scalar);
-    @Override IDiffTensor sub(double scalar);
-    @Override IDiffTensor mul(double scalar);
-    @Override IDiffTensor div(double scalar);
+    @Override IDiffTensor add(IFloatTensor other);
+    @Override IDiffTensor sub(IFloatTensor other);
+    @Override IDiffTensor mul(IFloatTensor other);
+    @Override IDiffTensor div(IFloatTensor other);
+    @Override IDiffTensor add(float scalar);
+    @Override IDiffTensor sub(float scalar);
+    @Override IDiffTensor mul(float scalar);
+    @Override IDiffTensor div(float scalar);
 
     /** Reverse-subtract: scalar - this. */
-    IDiffTensor rsub(double scalar);
+    IDiffTensor rsub(float scalar);
     /** Reverse-divide: scalar / this. */
-    IDiffTensor rdiv(double scalar);
+    IDiffTensor rdiv(float scalar);
     /** Element-wise reciprocal (1/x). */
     IDiffTensor reciprocal();
 
@@ -42,8 +42,8 @@ public interface IDiffTensor extends IDoubleTensor {
     @Override IDiffTensor sigmoid();
     @Override IDiffTensor relu();
     @Override IDiffTensor square();
-    @Override IDiffTensor pow(double n);
-    @Override IDiffTensor clamp(double min, double max);
+    @Override IDiffTensor pow(float n);
+    @Override IDiffTensor clamp(float min, float max);
 
     @Override IDiffTensor sin();
     @Override IDiffTensor cos();
@@ -64,17 +64,17 @@ public interface IDiffTensor extends IDoubleTensor {
     default IDiffTensor cosh() {
         throw new UnsupportedOperationException("cosh not supported on " + getClass().getSimpleName());
     }
-    default IDiffTensor remainder(double value) {
+    default IDiffTensor remainder(float value) {
         throw new UnsupportedOperationException("remainder not supported on " + getClass().getSimpleName());
     }
 
     IDiffTensor tanh();
     IDiffTensor silu();
     IDiffTensor gelu();
-    IDiffTensor softplus(double beta);
+    IDiffTensor softplus(float beta);
     IDiffTensor mish();
-    IDiffTensor elu(double alpha);
-    IDiffTensor leakyRelu(double alpha);
+    IDiffTensor elu(float alpha);
+    IDiffTensor leakyRelu(float alpha);
     IDiffTensor selu();
 
     @Override IDiffTensor erf();
@@ -82,8 +82,8 @@ public interface IDiffTensor extends IDoubleTensor {
     @Override IDiffTensor floor();
     @Override IDiffTensor ceil();
     @Override IDiffTensor sign();
-    IDiffTensor hardtanh(double minVal, double maxVal);
-    IDiffTensor dropout(double p);
+    IDiffTensor hardtanh(float minVal, float maxVal);
+    IDiffTensor dropout(float p);
 
     @Override IDiffTensor sum(int dim, boolean keepdim);
 
@@ -126,7 +126,7 @@ facades delegate here rather than reimplementing mean.
 
     @Override IDiffTensor softmax(int dim);
     @Override IDiffTensor logSoftmax(int dim);
-    IDiffTensor softmaxCrossEntropy(IDoubleTensor labels, int dim);
+    IDiffTensor softmaxCrossEntropy(IFloatTensor labels, int dim);
 
     /**
      * Fused softmax + cross-entropy with sparse integer labels (class indices).
@@ -140,13 +140,13 @@ facades delegate here rather than reimplementing mean.
     // ==================== Loss Functions ====================
 
     /** Mean Squared Error loss: mean((this - target)^2). Returns scalar tensor [1]. */
-    default IDiffTensor mseLoss(IDoubleTensor target) {
+    default IDiffTensor mseLoss(IFloatTensor target) {
         IDiffTensor diff = this.sub(target).square();
         return diff.sum().div(diff.totalSize());
     }
 
     /** L1 Loss: mean(|this - target|). Returns scalar tensor [1]. */
-    default IDiffTensor l1Loss(IDoubleTensor target) {
+    default IDiffTensor l1Loss(IFloatTensor target) {
         IDiffTensor diff = this.sub(target).abs();
         return diff.sum().div(diff.totalSize());
     }
@@ -155,7 +155,7 @@ facades delegate here rather than reimplementing mean.
      * Smooth L1 / Huber loss: 0.5*(diff^2)/beta if |diff|<=beta, |diff|-0.5*beta otherwise.
      * Returns scalar tensor [1].
      */
-    IDiffTensor smoothL1Loss(IDiffTensor target, double beta);
+    IDiffTensor smoothL1Loss(IDiffTensor target, float beta);
 
     /**
      * Binary Cross Entropy loss (fused single-node).
@@ -176,7 +176,7 @@ facades delegate here rather than reimplementing mean.
      * @param gamma focusing parameter (γ ≥ 0)
      * @return scalar tensor [1]
      */
-    IDiffTensor focalLoss(IDiffTensor target, double alpha, double gamma);
+    IDiffTensor focalLoss(IDiffTensor target, float alpha, float gamma);
 
     /**
      * Dice Loss for segmentation — fused single-node.
@@ -185,7 +185,7 @@ facades delegate here rather than reimplementing mean.
      * @param smooth Laplace smoothing constant (prevents division by zero)
      * @return scalar tensor [1]
      */
-    IDiffTensor diceLoss(IDiffTensor target, double smooth);
+    IDiffTensor diceLoss(IDiffTensor target, float smooth);
 
     /**
      * Binary Cross Entropy with Logits Loss (numerically stable).
@@ -196,7 +196,7 @@ facades delegate here rather than reimplementing mean.
     default IDiffTensor bceWithLogitsLoss(IDiffTensor target) {
         // Numerically stable: max(x,0) - x*target + log(1+exp(-|x|))
         IDiffTensor posPart = this.relu();
-        IDiffTensor negAbs = this.abs().neg().exp().add(1.0).log();
+        IDiffTensor negAbs = this.abs().neg().exp().add(1.0f).log();
         IDiffTensor loss = posPart.sub(this.mul(target)).add(negAbs);
         return loss.sum().div(loss.totalSize());
     }
@@ -218,7 +218,7 @@ facades delegate here rather than reimplementing mean.
      */
     default IDiffTensor klDivLoss(IDiffTensor target) {
         // target * (log(target) - this); target is prob dist, this is log-prob
-        IDiffTensor logTarget = target.add(1e-12).log(); // epsilon for numerical stability
+        IDiffTensor logTarget = target.add(1e-12f).log(); // epsilon for numerical stability
         return target.mul(logTarget.sub(this)).sum();
     }
 
@@ -263,7 +263,7 @@ facades delegate here rather than reimplementing mean.
      * @param eps   small constant for numerical stability
      * @return cosine similarity, shape = input shape with dim reduced
      */
-    default IDiffTensor cosineSimilarity(IDiffTensor other, int dim, double eps) {
+    default IDiffTensor cosineSimilarity(IDiffTensor other, int dim, float eps) {
         IDiffTensor dot = this.mul(other).sum(dim, true);
         IDiffTensor normX = this.square().sum(dim, true).add(eps).sqrt();
         IDiffTensor normY = other.square().sum(dim, true).add(eps).sqrt();
@@ -290,7 +290,7 @@ facades delegate here rather than reimplementing mean.
      * @param beta  scalar multiplier for this @ mat1
      * @return result = alpha*this + beta*(this @ mat1)
      */
-    default IDiffTensor addmm(IDiffTensor mat1, double alpha, double beta) {
+    default IDiffTensor addmm(IDiffTensor mat1, float alpha, float beta) {
         return this.mul(alpha).add(this.mmul(mat1).mul(beta));
     }
 
@@ -301,7 +301,7 @@ facades delegate here rather than reimplementing mean.
      * @param beta   scalar multiplier for batch1 @ batch2
      * @return result = alpha*this + beta*(this @ batch1) via bmm
      */
-    default IDiffTensor baddbmm(IDiffTensor batch1, double alpha, double beta) {
+    default IDiffTensor baddbmm(IDiffTensor batch1, float alpha, float beta) {
         return this.mul(alpha).add(this.bmm(batch1).mul(beta));
     }
 
@@ -315,7 +315,7 @@ facades delegate here rather than reimplementing mean.
      * @param eps   small constant for numerical stability
      * @return normalized output with the same shape as input
      */
-    IDiffTensor instanceNorm(IDiffTensor gamma, IDiffTensor beta, double eps);
+    IDiffTensor instanceNorm(IDiffTensor gamma, IDiffTensor beta, float eps);
 
     // ==================== Matrix Ops — Tier 3 ====================
 
@@ -367,12 +367,34 @@ facades delegate here rather than reimplementing mean.
      * Input (this): log-probabilities of shape [T, N, C] where
      * T = time steps, N = batch size, C = number of classes.
      * Uses GPU→HPC→SIMD→SISD fallback chain.
+     * Blank index defaults to 0.
      * @param targets       target label sequences [N, S] (padded with 0)
      * @param inputLengths  lengths of each input sequence [N] (max T)
      * @param targetLengths lengths of each target sequence [N] (max S)
      * @return scalar tensor [1] containing the CTC loss
      */
     IDiffTensor ctcLoss(IDiffTensor targets, IDiffTensor inputLengths, IDiffTensor targetLengths);
+
+    /**
+     * CTC (Connectionist Temporal Classification) loss with explicit blank index.
+     * Input (this): log-probabilities of shape [T, N, C] where
+     * T = time steps, N = batch size, C = number of classes.
+     * Uses GPU→HPC→SIMD→SISD fallback chain.
+     * @param targets       target label sequences [N, S] (padded with 0)
+     * @param inputLengths  lengths of each input sequence [N] (max T)
+     * @param targetLengths lengths of each target sequence [N] (max S)
+     * @param blank         index of the blank class (0-based)
+     * @return scalar tensor [1] containing the CTC loss
+     */
+    default IDiffTensor ctcLoss(IDiffTensor targets, IDiffTensor inputLengths, IDiffTensor targetLengths, int blank) {
+        // Default implementation: delegates to 3-arg version (which assumes blank=0).
+        // Subclasses should override when blank != 0 to remap classes.
+        if (blank != 0) {
+            throw new UnsupportedOperationException(
+                "ctcLoss with blank=" + blank + " requires override; default only supports blank=0");
+        }
+        return ctcLoss(targets, inputLengths, targetLengths);
+    }
 
     /**
      * Cross product of 3D vectors: a × b.
@@ -412,7 +434,7 @@ facades delegate here rather than reimplementing mean.
      * During training, each channel is dropped independently.
      * Input shape: [N, C, H, W].
      */
-    IDiffTensor dropout2d(double p);
+    IDiffTensor dropout2d(float p);
 
     // ==================== Convolution — Tier 3 ====================
 
@@ -434,7 +456,7 @@ facades delegate here rather than reimplementing mean.
      * @param mode        "bilinear" or "nearest"
      * @return interpolated output [N, C, floor(H*scale), floor(W*scale)]
      */
-    IDiffTensor interpolate(double scaleFactor, String mode);
+    IDiffTensor interpolate(float scaleFactor, String mode);
 
     /**
      * 2D Convolution (im2col + gemm).
@@ -467,7 +489,7 @@ facades delegate here rather than reimplementing mean.
      * @return attention output [batch, seqQ, d_v]
      */
     IDiffTensor scaledDotProductAttention(IDiffTensor key, IDiffTensor vTensor,
-                                           IDiffTensor mask, double dropout);
+                                           IDiffTensor mask, float dropout);
 
     /**
      * Fused Layer Normalization: y = gamma * (x - mean) / sqrt(var + eps) + beta.
@@ -477,7 +499,7 @@ facades delegate here rather than reimplementing mean.
      * @param eps   small constant for numerical stability
      * @return normalized tensor with the same shape as input
      */
-    IDiffTensor layerNorm(IDiffTensor gamma, IDiffTensor beta, double eps);
+    IDiffTensor layerNorm(IDiffTensor gamma, IDiffTensor beta, float eps);
 
     /**
      * Fused Batch Normalization (training mode).
@@ -488,7 +510,7 @@ facades delegate here rather than reimplementing mean.
      * @param eps   small constant for numerical stability
      * @return normalized output with the same shape as input
      */
-    IDiffTensor batchNorm(IDiffTensor gamma, IDiffTensor beta, double eps);
+    IDiffTensor batchNorm(IDiffTensor gamma, IDiffTensor beta, float eps);
 
     /**
      * RMS Normalization (LLaMA-style). Normalizes over the last dimension.
@@ -497,7 +519,7 @@ facades delegate here rather than reimplementing mean.
      * @param eps   small constant for numerical stability
      * @return normalized output with the same shape as input
      */
-    IDiffTensor rmsNorm(IDiffTensor gamma, double eps);
+    IDiffTensor rmsNorm(IDiffTensor gamma, float eps);
 
     /**
      * Rotary Position Embedding (RoPE). Applies rotation to pairs of elements.
@@ -506,7 +528,7 @@ facades delegate here rather than reimplementing mean.
      * @param base   base for frequency computation (default 10000.0)
      * @return tensor with RoPE applied (same shape)
      */
-    IDiffTensor rope(int dim, int maxLen, double base);
+    IDiffTensor rope(int dim, int maxLen, float base);
 
     /**
      * Group Normalization. Divides channels into groups, normalizes each group independently.
@@ -518,7 +540,7 @@ facades delegate here rather than reimplementing mean.
      * @param eps       small constant for numerical stability
      * @return normalized output with the same shape as input
      */
-    IDiffTensor groupNorm(int numGroups, IDiffTensor gamma, IDiffTensor beta, double eps);
+    IDiffTensor groupNorm(int numGroups, IDiffTensor gamma, IDiffTensor beta, float eps);
 
     /**
      * Reverse the order of elements along specified dimensions.
@@ -587,9 +609,9 @@ facades delegate here rather than reimplementing mean.
      */
     IDiffTensor embedding(IDiffTensor indices);
 
-    @Override IDiffTensor mmul(IDoubleTensor other);
-    @Override IDiffTensor bmm(IDoubleTensor other);
-    @Override IDiffTensor einsum(String subscript, IDoubleTensor... others);
+    @Override IDiffTensor mmul(IFloatTensor other);
+    @Override IDiffTensor bmm(IFloatTensor other);
+    @Override IDiffTensor einsum(String subscript, IFloatTensor... others);
 
     @Override IDiffTensor reshape(int... newShape);
     @Override IDiffTensor permute(int... dims);
@@ -607,14 +629,14 @@ facades delegate here rather than reimplementing mean.
     @Override IDiffTensor broadcastTo(int... shape);
     @Override IDiffTensor clone();
 
-    @Override IDiffTensor gather(int dim, IDoubleTensor index);
-    @Override IDiffTensor indexSelect(int dim, IDoubleTensor index);
+    @Override IDiffTensor gather(int dim, IFloatTensor index);
+    @Override IDiffTensor indexSelect(int dim, IFloatTensor index);
     @Override IDiffTensor argsort(int dim, boolean descending);
-    @Override IDiffTensor scatter(int dim, IDoubleTensor index, IDoubleTensor source);
-    @Override IDiffTensor scatterAdd(int dim, IDoubleTensor index, IDoubleTensor source);
-    @Override IDiffTensor where(IDoubleTensor condition, IDoubleTensor other);
+    @Override IDiffTensor scatter(int dim, IFloatTensor index, IFloatTensor source);
+    @Override IDiffTensor scatterAdd(int dim, IFloatTensor index, IFloatTensor source);
+    @Override IDiffTensor where(IFloatTensor condition, IFloatTensor other);
     @Override IDiffTensor topk(int k, int dim, boolean largest);
-    @Override IDiffTensor pad(int[][] padding, String mode, double value);
+    @Override IDiffTensor pad(int[][] padding, String mode, float value);
     @Override IDiffTensor tril(int diagonal);
     /** Upper triangular view (mirrors tril). Elements below diagonal are zeroed. */
     IDiffTensor triu(int diagonal);
@@ -626,10 +648,10 @@ facades delegate here rather than reimplementing mean.
     IDiffTensor trace();
     @Override IDiffTensor unfold(int dim, int size, int stride, int dilation);
     @Override IDiffTensor nonzero();
-    @Override IDiffTensor maskedSelect(IDoubleTensor mask);
-    @Override IDiffTensor maskedFill(IDoubleTensor mask, double value);
-    @Override IDiffTensor cat(int dim, IDoubleTensor... others);
-    @Override IDiffTensor stack(int dim, IDoubleTensor... others);
+    @Override IDiffTensor maskedSelect(IFloatTensor mask);
+    @Override IDiffTensor maskedFill(IFloatTensor mask, float value);
+    @Override IDiffTensor cat(int dim, IFloatTensor... others);
+    @Override IDiffTensor stack(int dim, IFloatTensor... others);
 
     /** Split tensor into sections of size splitSize along dim. Last section may be smaller. */
     IDiffTensor[] split(int splitSize, int dim);
@@ -639,14 +661,14 @@ facades delegate here rather than reimplementing mean.
     IDiffTensor[] chunk(int chunks, int dim);
     /** Unbind tensor along dim (remove dim, return array of slices). */
     IDiffTensor[] unbind(int dim);
-    @Override IDiffTensor normalize(double p, int dim);
+    @Override IDiffTensor normalize(float p, int dim);
 
-    @Override IDiffTensor add_(IDoubleTensor other);
-    @Override IDiffTensor sub_(IDoubleTensor other);
-    @Override IDiffTensor mul_(IDoubleTensor other);
-    @Override IDiffTensor div_(IDoubleTensor other);
-    @Override IDiffTensor fill_(double value);
-    @Override IDiffTensor copy_(IDoubleTensor src);
+    @Override IDiffTensor add_(IFloatTensor other);
+    @Override IDiffTensor sub_(IFloatTensor other);
+    @Override IDiffTensor mul_(IFloatTensor other);
+    @Override IDiffTensor div_(IFloatTensor other);
+    @Override IDiffTensor fill_(float value);
+    @Override IDiffTensor copy_(IFloatTensor src);
 
     // ==================== 内存 ====================
 
@@ -656,7 +678,7 @@ facades delegate here rather than reimplementing mean.
      * Default: {@code totalSize() * 8} (double-precision).
      */
     default long activationBytes() {
-        return totalSize() * 8L;
+        return totalSize() * 4L;
     }
 
     // ==================== 梯度裁剪 ====================
@@ -667,7 +689,7 @@ facades delegate here rather than reimplementing mean.
      * No-op if grad is null or requiresGrad is false.
      * Uses GPU→HPC→SIMD→SISD fallback chain for norm computation.
      */
-    void clipGradNorm(double maxNorm);
+    void clipGradNorm(float maxNorm);
 
     /**
      * Clip this tensor's gradient by value (in-place, element-wise).
@@ -675,7 +697,7 @@ facades delegate here rather than reimplementing mean.
      * No-op if grad is null or requiresGrad is false.
      * Uses GPU→HPC→SIMD→SISD fallback chain for min/max operations.
      */
-    void clipGradValue(double maxValue);
+    void clipGradValue(float maxValue);
 
     // ==================== 梯度方法 ====================
 
@@ -696,12 +718,12 @@ facades delegate here rather than reimplementing mean.
     }
 
     /** 使用指定梯度执行反向传播 */
-    void backward(IDoubleTensor gradient);
+    void backward(IFloatTensor gradient);
 
     /**
      * 使用指定梯度执行反向传播，可选择是否保留计算图。
      */
-    default void backward(IDoubleTensor gradient, boolean retainGraph) {
+    default void backward(IFloatTensor gradient, boolean retainGraph) {
         if (!retainGraph) { backward(gradient); return; }
         throw new UnsupportedOperationException(
             "backward(gradient, retainGraph=true) not supported on " + this.getClass().getSimpleName());
@@ -743,7 +765,7 @@ facades delegate here rather than reimplementing mean.
     IDiffTensor setRequiresGrad(boolean requiresGrad);
 
     /** 当前累积梯度 */
-    IDoubleTensor grad();
+    IFloatTensor grad();
 
     // ==================== Batch 契约查询 ====================
 
@@ -825,11 +847,11 @@ facades delegate here rather than reimplementing mean.
                 return new com.yishape.lab.math.autodiff.BatchedDiffTensor(reshaped, 1);
             }
             // Fallback: detach to a constant tensor (loses AD graph, but avoids throwing)
-            double[] data = bdv.getValue().getData();
+            float[] data = bdv.getValue().getData();
             return new com.yishape.lab.math.autodiff.BatchedDiffTensor(
                 constantTensor(data, fullShape), 1);
         }
-        IDoubleVector val = vec.getValue();
+        IFloatVector val = vec.getValue();
         if (val == null) {
             throw new IllegalArgumentException("vec.getValue() returned null — cannot create tensor from null vector");
         }
@@ -840,16 +862,16 @@ facades delegate here rather than reimplementing mean.
             + " — only RereDiffVector is supported. Use AD.leafTensor() for detached tensors.");
     }
 
-    /** 从 IDoubleTensor + requiresGrad 创建可微张量（注：不会追踪前序梯度） */
-    static IDiffTensor fromTensor(IDoubleTensor tensor, boolean requiresGrad) {
-        RereDiffTensor t = new RereDiffTensor(tensor.toDoubleArray(), tensor.shape());
+    /** 从 IFloatTensor + requiresGrad 创建可微张量（注：不会追踪前序梯度） */
+    static IDiffTensor fromTensor(IFloatTensor tensor, boolean requiresGrad) {
+        RereDiffTensor t = new RereDiffTensor(tensor.toFloatArray(), tensor.shape());
         return t.setRequiresGrad(requiresGrad);
     }
 
     /**
      * 创建不可微常量张量：不会构建 AD 计算图。
      */
-    static IDiffTensor constantTensor(double[] data, int... shape) {
+    static IDiffTensor constantTensor(float[] data, int... shape) {
         RereDiffTensor t = new RereDiffTensor(data, shape);
         t.setRequiresGrad(false);
         return t;

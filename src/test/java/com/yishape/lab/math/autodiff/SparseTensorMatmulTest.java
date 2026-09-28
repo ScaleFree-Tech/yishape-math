@@ -15,12 +15,12 @@ public class SparseTensorMatmulTest {
         IDiffTensor H = AD.tensor(new double[]{1,4, 3,2}, 2, 2);
         IDiffTensor result = A.matmul(H);
         assertArrayEquals(new int[]{2, 2}, result.shape());
-        double[] vals = result.flattenValue().getData();
+        float[] vals = result.flattenValue().getData();
         // result[0] = 2*3=6, result[1]=2*2=4, result[2]=0, result[3]=0
-        assertEquals(6.0, vals[0], 1e-12);
-        assertEquals(4.0, vals[1], 1e-12);
-        assertEquals(0.0, vals[2], 1e-12);
-        assertEquals(0.0, vals[3], 1e-12);
+        assertEquals(6.0f, vals[0], 1e-12f);
+        assertEquals(4.0f, vals[1], 1e-12f);
+        assertEquals(0.0f, vals[2], 1e-12f);
+        assertEquals(0.0f, vals[3], 1e-12f);
     }
 
     @Test void matmulSparseTimesDenseBackwardGradToDense() {
@@ -32,7 +32,7 @@ public class SparseTensorMatmulTest {
         IDiffTensor H = AD.tensor(new double[]{1,4, 3,2}, 2, 2);
         IDiffTensor result = A.matmul(H);
         result.flattenValue().sum().backward();
-        double[] hGrad = H.grad().toDoubleArray();
+        float[] hGrad = H.grad().toFloatArray();
         // dH[0]=0, dH[1]=0, dH[2]=2, dH[3]=2
         assertEquals(0.0, hGrad[0], 1e-12);
         assertEquals(0.0, hGrad[1], 1e-12);
@@ -48,10 +48,10 @@ public class SparseTensorMatmulTest {
         IDiffTensor H = AD.tensor(new double[]{1,2,3, 4,5,6}, 2, 3);
         IDiffTensor result = A.matmul(H);
         assertArrayEquals(new int[]{2, 3}, result.shape());
-        double[] vals = result.flattenValue().getData();
-        assertEquals(4.0, vals[0], 1e-12);
-        assertEquals(5.0, vals[1], 1e-12);
-        assertEquals(6.0, vals[2], 1e-12);
+        float[] vals = result.flattenValue().getData();
+        assertEquals(4.0f, vals[0], 1e-12f);
+        assertEquals(5.0f, vals[1], 1e-12f);
+        assertEquals(6.0f, vals[2], 1e-12f);
     }
 
     @Test void matmulSparseGradientToSparse() {
@@ -79,7 +79,7 @@ public class SparseTensorMatmulTest {
         IDiffTensor H = AD.tensor(new double[]{1, 3, 2, 4}, 2, 2);
         IDiffTensor out = A.matmul(H);
         out.flattenValue().sum().backward();
-        double[] analyticalGrad = H.grad().toDoubleArray();
+        float[] analyticalGrad = H.grad().toFloatArray();
         // dH = Aᵀ @ ones = [[0,1],[0.5,0]] @ [[1,1],[1,1]] = [[1,1],[0.5,0.5]]
         assertEquals(1.0, analyticalGrad[0], 1e-10);  // dH[0,0]
         assertEquals(1.0, analyticalGrad[1], 1e-10);  // dH[0,1]

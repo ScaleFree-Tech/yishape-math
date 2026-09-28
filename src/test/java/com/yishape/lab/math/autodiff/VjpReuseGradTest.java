@@ -33,7 +33,7 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 public class VjpReuseGradTest {
 
-    private static final double TOL = 1e-12;
+    private static final float TOL = 1e-12f;
 
     private static RereDiffTensor leaf(double... data) {
         RereDiffTensor x = new RereDiffTensor(data, data.length);
@@ -48,11 +48,11 @@ public class VjpReuseGradTest {
         IDiffTensor f = x.square().sum();
 
         f.backward(true);
-        assertArrayEquals(new double[]{2.0, 4.0, 6.0, 8.0}, x.gradData(), TOL);
+        assertArrayEquals(new float[]{2.0f, 4.0f, 6.0f, 8.0f}, x.gradData(), TOL);
 
-        x.setGradData(new double[]{0.0, 0.0, 0.0, 0.0});
+        x.setGradData(new float[]{0.0f, 0.0f, 0.0f, 0.0f});
         f.backward(true);
-        assertArrayEquals(new double[]{2.0, 4.0, 6.0, 8.0}, x.gradData(), TOL,
+        assertArrayEquals(new float[]{2.0f, 4.0f, 6.0f, 8.0f}, x.gradData(), TOL,
             "second backward (retainGraph) must recompute the same gradient");
     }
 
@@ -90,18 +90,18 @@ public class VjpReuseGradTest {
         RereDiffTensor x = leaf(1.0, 2.0, 3.0, 4.0);
         IDiffTensor f = x.square().sum();          // df/dx = 2x
         f.backward(true);
-        assertArrayEquals(new double[]{2.0, 4.0, 6.0, 8.0}, x.gradData(), TOL);
+        assertArrayEquals(new float[]{2.0f, 4.0f, 6.0f, 8.0f}, x.gradData(), TOL);
 
         RereDiffTensor y = leaf(10.0, 10.0, 10.0, 10.0);
         IDiffTensor g = y.square().sum();          // dg/dy = 2y = 20
         g.backward(true);
-        assertArrayEquals(new double[]{20.0, 20.0, 20.0, 20.0}, y.gradData(), TOL);
+        assertArrayEquals(new float[]{20.0f, 20.0f, 20.0f, 20.0f}, y.gradData(), TOL);
 
-        x.setGradData(new double[]{0.0, 0.0, 0.0, 0.0});
+        x.setGradData(new float[]{0.0f, 0.0f, 0.0f, 0.0f});
         f.backward(true);                          // reuse f's graph
-        assertArrayEquals(new double[]{2.0, 4.0, 6.0, 8.0}, x.gradData(), TOL,
+        assertArrayEquals(new float[]{2.0f, 4.0f, 6.0f, 8.0f}, x.gradData(), TOL,
             "f's second backward must still be correct after g reused the pool buffer");
-        assertArrayEquals(new double[]{20.0, 20.0, 20.0, 20.0}, y.gradData(), TOL,
+        assertArrayEquals(new float[]{20.0f, 20.0f, 20.0f, 20.0f}, y.gradData(), TOL,
             "g's grad corrupted by f's second backward (pool buffer aliasing)");
     }
 
@@ -144,14 +144,14 @@ public class VjpReuseGradTest {
     private void checkFusedTwice(double[] xv, FusedBuilder build, java.util.function.IntToDoubleFunction analytic) {
         RereDiffTensor x = leaf(xv.clone());
         IDiffTensor f = build.apply(x);
-        double[] expected = new double[xv.length];
-        for (int i = 0; i < xv.length; i++) expected[i] = analytic.applyAsDouble(i);
+        float[] expected = new float[xv.length];
+        for (int i = 0; i < xv.length; i++) expected[i] = (float) analytic.applyAsDouble(i);
 
         f.backward(true);
-        assertArrayEquals(expected, x.gradData(), 1e-10, "first backward grad mismatch");
+        assertArrayEquals(expected, x.gradData(), 1e-6f, "first backward grad mismatch");
 
-        x.setGradData(new double[xv.length]);
+        x.setGradData(new float[xv.length]);
         f.backward(true);
-        assertArrayEquals(expected, x.gradData(), 1e-10, "second backward (reuse) grad mismatch");
+        assertArrayEquals(expected, x.gradData(), 1e-6f, "second backward (reuse) grad mismatch");
     }
 }

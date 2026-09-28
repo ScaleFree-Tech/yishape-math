@@ -17,8 +17,9 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Predicate;
 import com.yishape.lab.math.vecidx.IDisMetric;
-import com.yishape.lab.math.vecidx.IDoubleVecIdx;
-import com.yishape.lab.math.vecidx.IMutableVecIdx;
+import com.yishape.lab.math.vecidx.IMutableDoubleVecIdx;
+import com.yishape.lab.math.vecidx.IMutableDoubleVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
 
 /**
  * 基于 Rust vector-index（FFM 桥接）的 HNSW 双精度向量索引。
@@ -30,15 +31,15 @@ import com.yishape.lab.math.vecidx.IMutableVecIdx;
  * 精度损失在典型嵌入/检索场景可忽略。仅支持 {@code euclidean}、
  * {@code squared_euclidean}、{@code cosine} 三种度量。</p>
  */
-public class RustHnswDoubleVecIdx implements IDoubleVecIdx, IMutableVecIdx<Double> {
+public class RustHnswDoubleVecIdx implements IMutableDoubleVecIdx {
 
-    private final IDoubleVecIdx delegate;
-    private final IMutableVecIdx<Double> mutableDelegate;
+    private final IMutableDoubleVecIdx delegate;
+    private final IMutableDoubleVecIdx mutableDelegate;
 
     public RustHnswDoubleVecIdx(double[][] data, String[] ids, IDisMetric<Double> metric,
             VecSearchOption options) {
-        IDoubleVecIdx d = null;
-        IMutableVecIdx<Double> m = null;
+        IMutableDoubleVecIdx d = null;
+        IMutableDoubleVecIdx m = null;
         // 优先尝试 Rust 原生 HNSW
         if (HpcOptionalRuntime.isHnswNativeAvailable()) {
             try {
@@ -131,7 +132,7 @@ public class RustHnswDoubleVecIdx implements IDoubleVecIdx, IMutableVecIdx<Doubl
 
     // ==================== Rust 后端（原实现）====================
 
-    private static final class RustBackend implements IDoubleVecIdx, IMutableVecIdx<Double> {
+    private static final class RustBackend implements IMutableDoubleVecIdx {
 
         private static final int METRIC_L2 = 0;
         private static final int METRIC_COSINE = 1;

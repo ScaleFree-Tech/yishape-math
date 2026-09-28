@@ -400,6 +400,15 @@ public interface IFloatTensor {
     /** p-范数归一化 */
     IFloatTensor normalize(float p, int dim);
 
+    /** 沿 dim 索引选择 */
+    IFloatTensor indexSelect(int dim, IFloatTensor index);
+
+    /** 沿 dim 排序返回索引 */
+    IFloatTensor argsort(int dim, boolean descending);
+
+    /** 下三角掩码 */
+    IFloatTensor tril(int diagonal);
+
 
     // ==================== 就地操作 ====================
 

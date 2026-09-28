@@ -127,10 +127,10 @@ public class RereXGboost implements IClassifier, IGradientFunction, IObjectiveFu
     private int numFeatures;
     
     /** 训练损失历史 */
-    private List<Double> trainLossHistory;
+    private List<Float> trainLossHistory;
     
     /** 验证损失历史 */
-    private List<Double> validationLossHistory;
+    private List<Float> validationLossHistory;
     
     /** 特征重要性 */
     private IVector featureImportance;
@@ -150,7 +150,7 @@ public class RereXGboost implements IClassifier, IGradientFunction, IObjectiveFu
     // 优化器相关字段
     private IOnlineOptimizer optimizer;
     private String optimizerType = "adam"; // 默认使用SGD
-    private double optimizerLearningRate = 0.01;
+    private float optimizerLearningRate = 0.01f;
     
     /** 是否在每个 boosting 轮次用在线优化器改写 {@link #learningRate}（默认关闭，与工业 XGBoost 固定 eta 一致） */
     private boolean adaptiveBoostingLearningRate = false;
@@ -212,7 +212,7 @@ public class RereXGboost implements IClassifier, IGradientFunction, IObjectiveFu
 
         // 梯度提升训练
         int bestIteration = 0;
-        double bestValidLoss = Double.MAX_VALUE;
+        double bestValidLoss = Float.MAX_VALUE;
         int noImprovementCount = 0;
 
         // 初始化优化器参数向量（学习率）
@@ -243,7 +243,7 @@ public class RereXGboost implements IClassifier, IGradientFunction, IObjectiveFu
             }
 
             // 计算损失
-            double trainLoss = lossFunction.computeLoss(trainPredictions, dataSplit.trainLabels);
+            float trainLoss = (float)lossFunction.computeLoss(trainPredictions, dataSplit.trainLabels);
             trainLossHistory.add(trainLoss);
 
             // 使用优化器动态调整学习率
@@ -253,13 +253,13 @@ public class RereXGboost implements IClassifier, IGradientFunction, IObjectiveFu
                 IVector lrGradient = Linalg.vector(new double[]{lossGradient});
 
                 // 使用优化器更新学习率
-                IVector newParams = optimizer.step(lrGradient, trainLoss);
+                IVector newParams = optimizer.step(lrGradient, (float)trainLoss);
                 double newLearningRate = Math.max(0.001, Math.min(1.0, newParams.get(0))); // 限制学习率范围
                 this.learningRate = newLearningRate;
             }
 
             if (validPredictions != null) {
-                double validLoss = lossFunction.computeLoss(validPredictions, dataSplit.validLabels);
+                float validLoss = (float)lossFunction.computeLoss(validPredictions, dataSplit.validLabels);
                 validationLossHistory.add(validLoss);
 
                 // 早停检查
@@ -1070,11 +1070,11 @@ public class RereXGboost implements IClassifier, IGradientFunction, IObjectiveFu
         return baseMarginOverride == null ? null : Arrays.copyOf(baseMarginOverride, baseMarginOverride.length);
     }
 
-    public List<Double> getTrainLossHistory() {
+    public List<Float> getTrainLossHistory() {
         return new ArrayList<>(trainLossHistory);
     }
     
-    public List<Double> getValidationLossHistory() {
+    public List<Float> getValidationLossHistory() {
         return new ArrayList<>(validationLossHistory);
     }
     
@@ -1128,7 +1128,7 @@ public class RereXGboost implements IClassifier, IGradientFunction, IObjectiveFu
      * 设置优化器学习率
      * @param optimizerLearningRate 优化器学习率
      */
-    public void setOptimizerLearningRate(double optimizerLearningRate) {
+    public void setOptimizerLearningRate(float optimizerLearningRate) {
         this.optimizerLearningRate = optimizerLearningRate;
     }
     
@@ -1153,12 +1153,12 @@ public class RereXGboost implements IClassifier, IGradientFunction, IObjectiveFu
      */
     private void initializeOptimizer() {
         switch (optimizerType) {
-            case "sgd" -> optimizer = new RereOnlineSGD(optimizerLearningRate, 0.9); // 学习率和动量
+            case "sgd" -> optimizer = new RereOnlineSGD(optimizerLearningRate, 0.9f); // 学习率和动量
             case "adam" -> optimizer = new RereOnlineAdam(optimizerLearningRate);
             default -> {
                 // 对于无效的优化器类型，默认使用SGD
                 log.debug("警告: 不支持的优化器类型 '" + optimizerType + "'，使用默认的SGD优化器");
-                optimizer = new RereOnlineSGD(optimizerLearningRate, 0.9);
+                optimizer = new RereOnlineSGD(optimizerLearningRate, 0.9f);
                 optimizerType = "sgd"; // 更新为实际使用的类型
             }
         }

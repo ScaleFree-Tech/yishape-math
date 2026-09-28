@@ -129,12 +129,12 @@ public final class HpcGraphExecutor {
         try {
             ByteBuffer resultBuf = ByteBuffer.wrap(resultBytes).order(ByteOrder.LITTLE_ENDIAN);
             var parsed = BinaryProtocol.deserializeResult(resultBuf);
-            double loss = parsed.loss();
-            if (Double.isNaN(loss)) {
+            float loss = parsed.loss();
+            if (Float.isNaN(loss)) {
                 trackHpcFailure();
                 return null;
             }
-            List<double[]> grads = parsed.grads();
+            List<float[]> grads = parsed.grads();
             List<RereDiffTensor> leaves = trace.leaves();
             if (grads.size() != leaves.size()) {
                 trackHpcFailure();
@@ -167,10 +167,17 @@ public final class HpcGraphExecutor {
      *
      * @return loss value, or {@link Double#NaN} if HPC is unavailable or fails
      */
-    public static double tryExecute(RereDiffTensor root) {
+    public static float tryExecute(RereDiffTensor root) {
         NativeGraphResult r = tryExecutePureInternal(root);
-        if (r == null) return Double.NaN;
-        RereDiffTensor.applyNativeGrads(r.leaves(), r.grads());
+        if (r == null) return Float.NaN;
+        // Convert List<float[]> to List<float[]> for applyNativeGrads
+        java.util.List<float[]> floatGrads = new java.util.ArrayList<>(r.grads().size());
+        for (float[] dg : r.grads()) {
+            float[] fg = new float[dg.length];
+            for (int i = 0; i < dg.length; i++) fg[i] = (float) dg[i];
+            floatGrads.add(fg);
+        }
+        RereDiffTensor.applyNativeGrads(r.leaves(), floatGrads);
         // Detach + sync the (still-intact) live graph for backward compatibility.
         // tryExecutePureInternal leaves the per-thread topo populated with `order`.
         ArrayList<RereDiffTensor> order = HPC_TENSOR_TOPO.get();
@@ -349,14 +356,14 @@ public final class HpcGraphExecutor {
 
             ByteBuffer resultBuf = ByteBuffer.wrap(resultBytes).order(ByteOrder.LITTLE_ENDIAN);
             var parsed = BinaryProtocol.deserializeResult(resultBuf);
-            double loss = parsed.loss();
-            if (Double.isNaN(loss)) {
+            float loss = parsed.loss();
+            if (Float.isNaN(loss)) {
                 trackHpcFailure();
                 cacheEntry.invalidate();
                 return null;
             }
 
-            List<double[]> grads = parsed.grads();
+            List<float[]> grads = parsed.grads();
             if (grads.size() != leaves.size()) {
                 trackHpcFailure();
                 cacheEntry.invalidate();
@@ -364,7 +371,7 @@ public final class HpcGraphExecutor {
             }
 
             for (int i = 0; i < grads.size(); i++) {
-                double[] g = grads.get(i);
+                float[] g = grads.get(i);
                 long leafSize = leaves.get(i).totalSize();
                 if (g.length != leafSize) {
                     log.warn("HPC binary gradient length mismatch at leaf {}: got {} expected {} — falling back to CPU (no grads written)",
@@ -404,14 +411,14 @@ public final class HpcGraphExecutor {
 
             ByteBuffer resultBuf = ByteBuffer.wrap(resultBytes).order(ByteOrder.LITTLE_ENDIAN);
             var parsed = BinaryProtocol.deserializeResult(resultBuf);
-            double loss = parsed.loss();
-            if (Double.isNaN(loss)) {
+            float loss = parsed.loss();
+            if (Float.isNaN(loss)) {
                 trackHpcFailure();
                 cacheEntry.invalidate();
                 return null;
             }
 
-            List<double[]> grads = parsed.grads();
+            List<float[]> grads = parsed.grads();
             if (grads.size() != leaves.size()) {
                 trackHpcFailure();
                 cacheEntry.invalidate();
@@ -419,7 +426,7 @@ public final class HpcGraphExecutor {
             }
 
             for (int i = 0; i < grads.size(); i++) {
-                double[] g = grads.get(i);
+                float[] g = grads.get(i);
                 long leafSize = leaves.get(i).totalSize();
                 if (g.length != leafSize) {
                     log.warn("HPC binary incremental gradient length mismatch at leaf {}: got {} expected {} — falling back to CPU (no grads written)",

@@ -21,34 +21,34 @@ class RereOnlineSGDTest {
 
     @Test
     void constructor_withLR() {
-        RereOnlineSGD sgd = new RereOnlineSGD(0.1);
+        RereOnlineSGD sgd = new RereOnlineSGD(0.1f);
         assertEquals(0.1, sgd.getCurrentLearningRate(), 1e-10);
     }
 
     @Test
     void constructor_withMomentum() {
-        RereOnlineSGD sgd = new RereOnlineSGD(0.1, 0.9);
+        RereOnlineSGD sgd = new RereOnlineSGD(0.1f, 0.9f);
         assertNotNull(sgd);
     }
 
     @Test
     void initialize() {
         RereOnlineSGD sgd = new RereOnlineSGD();
-        IVector<Double> params = Linalg.vector(new double[]{1.0, 2.0, 3.0});
+        IVector<Float> params = Linalg.vector(new float[]{1.0f, 2.0f, 3.0f});
         sgd.initialize(params);
         assertTrue(sgd.isInitialized());
-        IVector<Double> current = sgd.getCurrentParams();
+        IVector<Float> current = sgd.getCurrentParams();
         assertEquals(3, current.size());
     }
 
     @Test
     void step_updatesParams() {
-        RereOnlineSGD sgd = new RereOnlineSGD(0.1);
-        IVector<Double> params = Linalg.vector(new double[]{1.0, 2.0});
+        RereOnlineSGD sgd = new RereOnlineSGD(0.1f);
+        IVector<Float> params = Linalg.vector(new float[]{1.0f, 2.0f});
         sgd.initialize(params);
 
-        IVector<Double> grad = Linalg.vector(new double[]{0.5, 0.3});
-        IVector<Double> newParams = sgd.step(grad);
+        IVector<Float> grad = Linalg.vector(new float[]{0.5f, 0.3f});
+        IVector<Float> newParams = sgd.step(grad);
 
         assertNotNull(newParams);
         assertEquals(1, sgd.getCurrentStep());
@@ -58,23 +58,23 @@ class RereOnlineSGDTest {
 
     @Test
     void step_withLoss() {
-        RereOnlineSGD sgd = new RereOnlineSGD(0.1);
-        IVector<Double> params = Linalg.vector(new double[]{1.0, 2.0});
+        RereOnlineSGD sgd = new RereOnlineSGD(0.1f);
+        IVector<Float> params = Linalg.vector(new float[]{1.0f, 2.0f});
         sgd.initialize(params);
 
-        IVector<Double> grad = Linalg.vector(new double[]{0.5, 0.3});
-        IVector<Double> newParams = sgd.step(grad, 1.5);
+        IVector<Float> grad = Linalg.vector(new float[]{0.5f, 0.3f});
+        IVector<Float> newParams = sgd.step(grad, 1.5f);
         assertNotNull(newParams);
     }
 
     @Test
     void reset() {
-        RereOnlineSGD sgd = new RereOnlineSGD(0.1);
-        IVector<Double> params = Linalg.vector(new double[]{1.0, 2.0});
+        RereOnlineSGD sgd = new RereOnlineSGD(0.1f);
+        IVector<Float> params = Linalg.vector(new float[]{1.0f, 2.0f});
         sgd.initialize(params);
 
-        sgd.step(Linalg.vector(new double[]{0.1, 0.1}));
-        sgd.step(Linalg.vector(new double[]{0.1, 0.1}));
+        sgd.step(Linalg.vector(new float[]{0.1f, 0.1f}));
+        sgd.step(Linalg.vector(new float[]{0.1f, 0.1f}));
         assertEquals(2, sgd.getCurrentStep());
 
         sgd.reset();
@@ -84,10 +84,10 @@ class RereOnlineSGDTest {
 
     @Test
     void clone_createsCopy() {
-        RereOnlineSGD sgd = new RereOnlineSGD(0.1, 0.9);
-        IVector<Double> params = Linalg.vector(new double[]{1.0, 2.0});
+        RereOnlineSGD sgd = new RereOnlineSGD(0.1f, 0.9f);
+        IVector<Float> params = Linalg.vector(new float[]{1.0f, 2.0f});
         sgd.initialize(params);
-        sgd.step(Linalg.vector(new double[]{0.1, 0.1}));
+        sgd.step(Linalg.vector(new float[]{0.1f, 0.1f}));
 
         var clone = sgd.clone();
         assertEquals(sgd.getCurrentStep(), clone.getCurrentStep());
@@ -97,29 +97,29 @@ class RereOnlineSGDTest {
     @Test
     void setLearningRate() {
         RereOnlineSGD sgd = new RereOnlineSGD();
-        sgd.setLearningRate(0.5);
+        sgd.setLearningRate(0.5f);
         assertEquals(0.5, sgd.getCurrentLearningRate(), 1e-10);
     }
 
     @Test
     void setCurrentParams() {
         RereOnlineSGD sgd = new RereOnlineSGD();
-        IVector<Double> params = Linalg.vector(new double[]{5.0, 6.0});
+        IVector<Float> params = Linalg.vector(new float[]{5.0f, 6.0f});
         sgd.initialize(params);
 
-        IVector<Double> newParams = Linalg.vector(new double[]{7.0, 8.0});
+        IVector<Float> newParams = Linalg.vector(new float[]{7.0f, 8.0f});
         sgd.setCurrentParams(newParams);
         assertEquals(7.0, sgd.getCurrentParams().get(0), 1e-10);
     }
 
     @Test
     void stateDict() {
-        RereOnlineSGD sgd = new RereOnlineSGD(0.1);
-        IVector<Double> params = Linalg.vector(new double[]{1.0, 2.0});
+        RereOnlineSGD sgd = new RereOnlineSGD(0.1f);
+        IVector<Float> params = Linalg.vector(new float[]{1.0f, 2.0f});
         sgd.initialize(params);
-        sgd.step(Linalg.vector(new double[]{0.1, 0.1}));
+        sgd.step(Linalg.vector(new float[]{0.1f, 0.1f}));
 
-        java.util.Map<String, double[]> state = sgd.optimizerStateDict();
+        java.util.Map<String, float[]> state = sgd.optimizerStateDict();
         assertNotNull(state);
         assertFalse(state.isEmpty());
     }
@@ -127,17 +127,17 @@ class RereOnlineSGDTest {
     @Test
     void convergenceOnSimpleFunction() {
         // Minimize f(x) = x^2, gradient = 2x
-        RereOnlineSGD sgd = new RereOnlineSGD(0.01);
-        IVector<Double> params = Linalg.vector(new double[]{5.0});
+        RereOnlineSGD sgd = new RereOnlineSGD(0.01f);
+        IVector<Float> params = Linalg.vector(new float[]{5.0f});
         sgd.initialize(params);
 
         for (int i = 0; i < 500; i++) {
-            IVector<Double> p = sgd.getCurrentParams();
-            IVector<Double> grad = Linalg.vector(new double[]{2 * p.get(0)});
+            IVector<Float> p = sgd.getCurrentParams();
+            IVector<Float> grad = Linalg.vector(new float[]{2f * (float)p.get(0)});
             sgd.step(grad);
         }
 
-        IVector<Double> finalParams = sgd.getCurrentParams();
+        IVector<Float> finalParams = sgd.getCurrentParams();
         assertEquals(0.0, finalParams.get(0), 0.5);
     }
 }

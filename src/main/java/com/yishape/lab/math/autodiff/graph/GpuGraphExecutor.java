@@ -7,7 +7,6 @@ import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 import com.yishape.lab.math.autodiff.impl.RereDiffVector;
 import com.yishape.lab.math.compute.gpu.GpuOptionalRuntime;
 import com.yishape.lab.math.compute.gpu.GpuConfig;
-import com.yishape.lab.math.linalg.IDoubleVector;
 import com.yishape.lab.util.YishapeLogger;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -22,6 +21,12 @@ import java.util.List;
 public final class GpuGraphExecutor {
 
     private static final YishapeLogger log = YishapeLogger.getLogger(GpuGraphExecutor.class);
+
+    // GPU-side Adam optimizer hyperparameters (default values, can be overridden via system properties)
+    private static final float ADAM_LR = Float.parseFloat(System.getProperty("yishape.gpu.adam.lr", "0.001"));
+    private static final float ADAM_BETA1 = Float.parseFloat(System.getProperty("yishape.gpu.adam.beta1", "0.9"));
+    private static final float ADAM_BETA2 = Float.parseFloat(System.getProperty("yishape.gpu.adam.beta2", "0.999"));
+    private static final float ADAM_EPS = Float.parseFloat(System.getProperty("yishape.gpu.adam.eps", "1e-8"));
 
     /** Graphs with more nodes than this threshold should use binary protocol, not JSON. */
     public static final int BINARY_THRESHOLD = 500;
@@ -108,6 +113,61 @@ public final class GpuGraphExecutor {
         }
     }
 
+    // --- Trace skeleton cache (per-thread) ---
+    // Caches the binary skeleton from serializeFromTrace so subsequent steps
+    // only overwrite leaf data (~0.1ms) instead of full re-serialization (~30ms).
+    private static final ThreadLocal<TraceCacheEntry> TRACE_CACHE =
+        ThreadLocal.withInitial(TraceCacheEntry::new);
+
+    static final class TraceCacheEntry {
+        long structureHash64 = 0L;
+        byte[] skeleton = null;       // binary topology without leaf data
+        int[] dataOffsets = null;     // byte offsets of each leaf's data_len field
+        int leafCount = 0;
+
+        void invalidate() {
+            structureHash64 = 0L;
+            skeleton = null;
+            dataOffsets = null;
+            leafCount = 0;
+        }
+
+        /** Clone skeleton and overwrite leaf data at cached offsets. */
+        byte[] updateLeafData(java.util.List<RereDiffTensor> leaves) {
+            if (skeleton == null || leaves.size() != leafCount) return null;
+            byte[] buf = skeleton.clone();
+            for (int i = 0; i < leaves.size(); i++) {
+                RereDiffTensor leaf = leaves.get(i);
+                float[] fdata = leaf.value().toFloatArray();
+                float[] data = new float[fdata.length];
+                for (int j = 0; j < fdata.length; j++) data[j] = fdata[j];
+                int off = dataOffsets[i];
+                int dataEnd = off + 4 + data.length * 8;
+                if (dataEnd > buf.length) return null; // size increased, invalidate
+                // Read the original data length from the skeleton to detect batch size changes.
+                // The skeleton preserves shapes from the initial capture — if the data length
+                // differs, the binary graph would have mismatched shapes vs data, causing the
+                // Rust HIT path to run with wrong buffer sizes.
+                int originalDataLen = java.nio.ByteBuffer.wrap(buf, off, 4)
+                    .order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt();
+                if (data.length > originalDataLen) {
+                    // Data grew — skeleton buffer is too small, invalidate
+                    return null;
+                }
+                // When data.length < originalDataLen (e.g., last batch has fewer samples),
+                // the skeleton buffer has enough space. Write the new data_len and data;
+                // the Rust batch dimension correction will fix stale shapes.
+                // When data.length == originalDataLen, normal path (no shape mismatch).
+                java.nio.ByteBuffer.wrap(buf, off, 4)
+                    .order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(data.length);
+                java.nio.ByteBuffer db = java.nio.ByteBuffer.wrap(buf, off + 4, data.length * 8)
+                    .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                db.asFloatBuffer().put(data);
+            }
+            return buf;
+        }
+    }
+
     // Tensor thread locals
     private static final ThreadLocal<ArrayList<RereDiffTensor>> TENSOR_TOPO =
         ThreadLocal.withInitial(ArrayList::new);
@@ -161,6 +221,35 @@ public final class GpuGraphExecutor {
      * @return the loss + aligned per-leaf gradients, or {@code null} on unavailability/failure
      */
     public static NativeGraphResult tryExecutePureFromTrace(GraphTrace trace) {
+        return tryExecutePureFromTrace(trace, ADAM_LR, ADAM_BETA1, ADAM_BETA2, ADAM_EPS, false);
+    }
+
+    /**
+     * Replay native GPU execution, optionally skipping GPU-side Adam.
+     * @param skipAdam if {@code true}, skip GPU Adam (used during warmup to avoid dual-optimizer conflict)
+     */
+    public static NativeGraphResult tryExecutePureFromTrace(GraphTrace trace, boolean skipAdam) {
+        return tryExecutePureFromTrace(trace, ADAM_LR, ADAM_BETA1, ADAM_BETA2, ADAM_EPS, skipAdam);
+    }
+
+    /**
+     * Replay native GPU execution with custom Adam hyperparameters (Adam always enabled).
+     */
+    public static NativeGraphResult tryExecutePureFromTrace(GraphTrace trace,
+            float lr, float beta1, float beta2, float eps) {
+        return tryExecutePureFromTrace(trace, lr, beta1, beta2, eps, false);
+    }
+
+    /**
+     * Replay native GPU execution from a pre-recorded {@link GraphTrace} with custom Adam hyperparameters.
+     * Used by Trainer to pass the optimizer's learning rate instead of the default.
+     *
+     * @param skipAdam if {@code true}, skip GPU-side Adam and return gradients only.
+     *                 Used during trace warmup to avoid dual-optimizer conflict (GPU Adam
+     *                 updates trace leaves while CPU Adam updates Parameter.data separately).
+     */
+    public static NativeGraphResult tryExecutePureFromTrace(GraphTrace trace,
+            float lr, float beta1, float beta2, float eps, boolean skipAdam) {
         if (log.isDebugEnabled()) {
             log.debug("tryExecutePureFromTrace: ops={} leaves={}", trace.ops().length, trace.leafCount());
         }
@@ -173,20 +262,244 @@ public final class GpuGraphExecutor {
             return null;
         }
 
+        // P1 Fast Path: If GPU cache is warm, bypass full serialization+parse.
+        // Extract ALL leaf data (concatenated) and call the cached step FFI.
+        // This eliminates: (1) skeleton clone + leaf data overwrite, (2) FFI byte transfer,
+        // (3) graph parsing on the Rust side.
+        if (GpuOptionalRuntime.isGpuCacheWarm()) {
+            java.util.List<RereDiffTensor> leaves = trace.leaves();
+            if (!leaves.isEmpty()) {
+                // Concatenate ALL leaf data into one array (in leaf order)
+                long t0 = System.nanoTime();
+                float[] allLeafData = concatenateAllLeafData(leaves);
+                long t1 = System.nanoTime();
+
+                // Try GPU-side Adam first (highest performance path).
+                // loss_only=false: GPU returns loss + updated weight leaf data.
+                // We sync weights back to Java trace leaves so they stay fresh
+                // (needed when GPU Adam fails later and falls back to trace path).
+                // SKIP during warmup: GPU Adam would update trace leaves while CPU Adam
+                // updates Parameter.data separately → dual-optimizer conflict.
+                if (skipAdam) {
+                    if (log.isDebugEnabled()) log.debug("tryExecutePureFromTrace: skipAdam=true, skipping GPU Adam");
+                } else {
+                byte[] adamRaw = GpuOptionalRuntime.tryExecuteCachedStepWithAdamRaw(
+                    allLeafData, lr, beta1, beta2, eps, false);
+                long t2 = System.nanoTime();
+                if (adamRaw != null && adamRaw.length >= 8) {
+                    java.nio.ByteBuffer adamBuf = java.nio.ByteBuffer.wrap(adamRaw)
+                        .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                    float adamLoss = adamBuf.getFloat();
+
+                    if (Float.isNaN(adamLoss) || Float.isInfinite(adamLoss)) {
+                        log.warn("GPU Adam: loss is NaN/Inf, falling back to CPU path");
+                        // Fall through to standard cached step
+                    } else {
+                        // Parse weight data from GPU and refresh trace weight leaves.
+                        // Binary format: [loss:8] [leaf0_size:4] [leaf0_data:...] [leaf1_size:4] ...
+                        // Rust returns data for weight leaves in the order of weight_leaf_indices.
+                        // Use trace.weightLeafIndices() to map back to correct trace leaves.
+                        java.util.List<Integer> weightIndices = getWeightLeafIndices(trace);
+                        int nWeightLeaves = weightIndices.size();
+                        int parsedCount = 0;
+                        if (nWeightLeaves > 0 && adamBuf.remaining() >= 4) {
+                            try {
+                                for (int wi = 0; wi < nWeightLeaves; wi++) {
+                                    if (adamBuf.remaining() < 4) break;
+                                    int leafSize = adamBuf.getInt();
+                                    if (leafSize <= 0 || adamBuf.remaining() < leafSize * 8) break;
+                                    float[] weightData = new float[leafSize];
+                                    for (int k = 0; k < leafSize; k++) {
+                                        weightData[k] = adamBuf.getFloat();
+                                    }
+                                    // Refresh the trace leaf's backing data in-place (zero-alloc)
+                                    int leafIdx = weightIndices.get(wi);
+                                    leaves.get(leafIdx).refreshLeafData(weightData);
+                                    parsedCount++;
+                                }
+                            } catch (Exception e) {
+                                if (log.isDebugEnabled()) {
+                                    log.debug("GPU Adam: failed to parse weight data", e);
+                                }
+                            }
+                        }
+                        if (log.isInfoEnabled()) {
+                            log.info("GPU P1 Adam timing: concat={}ms ffi+exec={}ms total={}ms loss={} weights_synced={}/{}",
+                                (t1-t0)/1e6, (t2-t1)/1e6, (t2-t0)/1e6, adamLoss, parsedCount, nWeightLeaves);
+                        }
+                        GPU_COOLDOWN.get()[0] = 0;
+                        GPU_COOLDOWN_WARNED = false;
+                        // Return result with loss only — no gradients needed (Adam ran on GPU).
+                        // Use empty grads list to signal GPU-Adam path to caller.
+                        return new NativeGraphResult(adamLoss, new java.util.ArrayList<>(leaves),
+                            java.util.Collections.emptyList(), null, true);
+                    }
+                }
+                } // end if (!skipAdam)
+
+                // Fall back to standard cached step (returns full gradients)
+                byte[] resultBytes = GpuOptionalRuntime.tryExecuteCachedStep(allLeafData, false);
+                long t3 = System.nanoTime();
+                if (resultBytes != null && resultBytes.length > 0) {
+                    // Quick pre-check: verify grad count matches leaf count before full parse.
+                    // This avoids the expensive parseResultFromBytes when the cache is stale.
+                    java.nio.ByteBuffer peek = java.nio.ByteBuffer.wrap(resultBytes)
+                        .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                    if (peek.remaining() >= 12) {
+                        peek.getFloat(); // skip loss
+                        int numGrads = peek.getInt();
+                        if (numGrads == leaves.size()) {
+                            NativeGraphResult r = parseResultFromBytes(leaves, resultBytes);
+                            long t4 = System.nanoTime();
+                            if (log.isInfoEnabled()) {
+                                log.info("GPU P1 timing: concat={}ms ffi+exec={}ms parse={}ms total={}ms resultBytes={}",
+                                    (t1-t0)/1e6, (t3-t1)/1e6, (t4-t3)/1e6, (t4-t0)/1e6, resultBytes.length);
+                            }
+                            if (r != null) {
+                                GPU_COOLDOWN.get()[0] = 0;
+                                GPU_COOLDOWN_WARNED = false;
+                                return r;
+                            }
+                        } else if (log.isDebugEnabled()) {
+                            log.debug("tryExecutePureFromTrace: cached step grad count {} != leaf count {} — cache stale, using full path",
+                                numGrads, leaves.size());
+                        }
+                    }
+                }
+                // Cached step failed (cache invalidated, size mismatch, etc.)
+                // Fall through to the full serialization path below.
+                if (log.isDebugEnabled()) {
+                    log.debug("tryExecutePureFromTrace: cached step failed, falling back to full path");
+                }
+            }
+        }
+
+        long tFullStart = System.nanoTime();
         byte[] data;
         try {
-            data = TensorBinaryProtocol.serializeFromTrace(trace);
+            // Use skeleton cache: on first call, build skeleton (topology without leaf data)
+            // and record leaf data offsets. On subsequent calls, clone skeleton and overwrite
+            // only leaf data (~0.1ms vs ~30ms for full re-serialization).
+            TraceCacheEntry tce = TRACE_CACHE.get();
+            long hash64 = trace.structureHash64();
+
+            // Try cached skeleton first
+            if (tce.skeleton != null && tce.structureHash64 == hash64) {
+                data = tce.updateLeafData(trace.leaves());
+            } else {
+                data = null;
+            }
+
+            // Cache miss or invalidation — build fresh skeleton
+            if (data == null) {
+                byte[][] skeletonAndOffsets = TensorBinaryProtocol.buildTraceSkeleton(trace);
+                tce.skeleton = skeletonAndOffsets[0];
+                tce.dataOffsets = byteArrayToIntArray(skeletonAndOffsets[1]);
+                tce.structureHash64 = hash64;
+                tce.leafCount = trace.leaves().size();
+                data = tce.updateLeafData(trace.leaves());
+                if (data == null) {
+                    // Fallback: full serialization (shouldn't happen after fresh skeleton build)
+                    data = TensorBinaryProtocol.serializeFromTrace(trace, trace.weightLeafIndices());
+                }
+            }
         } catch (Exception e) {
             if (log.isDebugEnabled()) log.debug("GPU serializeFromTrace failed", e);
             trackGpuFailure();
+            TRACE_CACHE.get().invalidate();
             return null;
         }
+        long tSer = System.nanoTime();
         NativeGraphResult r = executeBinaryFromTrace(trace.leaves(), data);
+        long tExec = System.nanoTime();
+        if (log.isInfoEnabled()) {
+            log.info("GPU full path timing: serialize={}ms exec+parse={}ms total={}ms dataLen={}",
+                (tSer - tFullStart) / 1e6, (tExec - tSer) / 1e6,
+                (tExec - tFullStart) / 1e6, data.length);
+        }
         if (r != null) {
             GPU_COOLDOWN.get()[0] = 0;
             GPU_COOLDOWN_WARNED = false;
         }
         return r;
+    }
+
+    private static int[] byteArrayToIntArray(byte[] bytes) {
+        int[] result = new int[bytes.length / 4];
+        java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(result);
+        return result;
+    }
+
+    /**
+     * Get the ordered list of weight leaf indices from the trace.
+     * Falls back to positional heuristic [1..N-2] if trace has no weight info.
+     */
+    private static java.util.List<Integer> getWeightLeafIndices(GraphTrace trace) {
+        java.util.List<Integer> indices = trace.weightLeafIndices();
+        if (indices != null && !indices.isEmpty()) {
+            return indices;
+        }
+        // Fallback: positional heuristic — leaves[1..N-2] are weights
+        int n = trace.leafCount();
+        java.util.List<Integer> fallback = new java.util.ArrayList<>();
+        for (int i = 1; i < n - 1; i++) {
+            fallback.add(i);
+        }
+        return fallback;
+    }
+
+    /** Concatenate all leaf data into one double[] array (in leaf list order). */
+    // Cached leaf data for loss_only mode: avoids re-reading stale weight data every step.
+    // Only the first leaf (input) changes between steps; weights are persistent on GPU.
+    private static float[] cachedLeafData;
+    private static int cachedLeafCount;
+    private static int cachedInputLen;
+
+    /**
+     * Concatenate all leaf data into one array, reusing a cached array to avoid allocation.
+     *
+     * <p><b>Important:</b> ALL leaf data is refreshed every step — not just the first leaf.
+     * The trace contains input, target, and weight leaves. Both input and target change every
+     * step. The Rust side uploads ALL input_leaf_set data (input + target) to GPU buffers.
+     * Weight leaf data in this array is stale (GPU Adam updates weights on GPU, not in Java),
+     * but the Rust code correctly skips uploading weight leaves.
+     */
+    private static float[] concatenateAllLeafData(java.util.List<RereDiffTensor> leaves) {
+        int totalLen = 0;
+        for (int i = 0; i < leaves.size(); i++) {
+            totalLen += (int) leaves.get(i).totalSize();
+        }
+
+        // Reuse cached array if size matches (same topology) — avoids allocation
+        float[] result;
+        if (cachedLeafData != null && cachedLeafData.length == totalLen && cachedLeafCount == leaves.size()) {
+            result = cachedLeafData;
+        } else {
+            result = new float[totalLen];
+            cachedLeafData = result;
+            cachedLeafCount = leaves.size();
+        }
+
+        // Refresh ALL leaf data every step. Both input and target change each step;
+        // weight data is stale but Rust ignores it (only uploads input_leaf_set nodes).
+        int offset = 0;
+        for (RereDiffTensor leaf : leaves) {
+            float[] data = getLeafData(leaf);
+            System.arraycopy(data, 0, result, offset, data.length);
+            offset += data.length;
+        }
+        return result;
+    }
+
+    /**
+     * Get leaf data array without cloning. Uses getStorageData() (zero-alloc)
+     * when the tensor owns its data, falls back to toDoubleArray() for views.
+     */
+    private static float[] getLeafData(RereDiffTensor leaf) {
+        float[] fdata = leaf.value().toFloatArray();
+        float[] data = new float[fdata.length];
+        for (int i = 0; i < fdata.length; i++) data[i] = fdata[i];
+        return data;
     }
 
     /**
@@ -207,13 +520,13 @@ public final class GpuGraphExecutor {
         }
         java.nio.ByteBuffer resultBuf = java.nio.ByteBuffer.wrap(resultBytes)
             .order(java.nio.ByteOrder.LITTLE_ENDIAN);
-        var parsed = BinaryProtocol.deserializeResult(resultBuf);
-        double loss = parsed.loss();
-        if (Double.isNaN(loss)) {
+        var parsed = BinaryProtocol.deserializeResultExtended(resultBuf);
+        float loss = parsed.loss();
+        if (Float.isNaN(loss)) {
             trackGpuFailure();
             return null;
         }
-        java.util.List<double[]> grads = parsed.grads();
+        java.util.List<float[]> grads = parsed.grads();
         if (grads.size() != leaves.size()) {
             log.warn("GPU trace grad count mismatch: got {} expected {}",
                 grads.size(), leaves.size());
@@ -229,7 +542,59 @@ public final class GpuGraphExecutor {
                 return null;
             }
         }
-        return new NativeGraphResult(loss, new java.util.ArrayList<>(leaves), grads);
+        long[] bufIds = parsed.bufIds();
+        if (bufIds != null) {
+            log.debug("GPU trace result includes {} weight buffer IDs", bufIds.length);
+        }
+        return new NativeGraphResult(loss, new java.util.ArrayList<>(leaves), grads, bufIds);
+    }
+
+    /**
+     * Parse GPU result bytes into a {@link NativeGraphResult}. Shared by both the full
+     * serialization path ({@link #executeBinaryFromTrace}) and the P1 cached step path.
+     */
+    private static NativeGraphResult parseResultFromBytes(
+            java.util.List<RereDiffTensor> leaves, byte[] resultBytes) {
+        java.nio.ByteBuffer resultBuf = java.nio.ByteBuffer.wrap(resultBytes)
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        var parsed = BinaryProtocol.deserializeResultExtended(resultBuf);
+        float loss = parsed.loss();
+        if (Float.isNaN(loss)) {
+            trackGpuFailure();
+            return null;
+        }
+        java.util.List<float[]> grads = parsed.grads();
+        if (grads.size() != leaves.size()) {
+            log.warn("GPU grad count mismatch: got {} expected {}",
+                grads.size(), leaves.size());
+            trackGpuFailure();
+            return null;
+        }
+        for (int i = 0; i < grads.size(); i++) {
+            long leafSize = leaves.get(i).totalSize();
+            if (grads.get(i).length != leafSize) {
+                // Diagnostic: dump ALL leaf info to understand the mismatch
+                for (int j = 0; j < leaves.size(); j++) {
+                    RereDiffTensor lj = leaves.get(j);
+                    log.warn("GPU leaf[{}]: op={} shape={} totalSize={} requiresGrad={} dataLen={}",
+                        j, lj.opTag(), java.util.Arrays.toString(lj.shape()),
+                        lj.totalSize(), lj.requiresGrad(),
+                        lj.value() != null ? lj.value().toFloatArray().length : -1);
+                }
+                for (int j = 0; j < grads.size(); j++) {
+                    log.warn("GPU grad[{}]: length={}", j, grads.get(j).length);
+                }
+                log.warn("GPU gradient length mismatch at leaf {}: got {} expected {}",
+                    i, grads.get(i).length, leafSize);
+                trackGpuFailure();
+                return null;
+            }
+        }
+        long[] bufIds = parsed.bufIds();
+        if (bufIds != null) {
+            log.debug("GPU result includes {} weight buffer IDs", bufIds.length);
+        }
+        return new NativeGraphResult(loss, new java.util.ArrayList<>(leaves), grads, bufIds);
     }
 
     /**
@@ -245,15 +610,22 @@ public final class GpuGraphExecutor {
      *
      * @return loss value, or {@link Double#NaN} if GPU is unavailable or fails
      */
-    public static double tryExecute(RereDiffTensor root) {
+    public static float tryExecute(RereDiffTensor root) {
         NativeGraphResult r = tryExecutePureInternal(root);
-        if (r == null) return Double.NaN;
-        RereDiffTensor.applyNativeGrads(r.leaves(), r.grads());
+        if (r == null) return Float.NaN;
+        // Binary protocol returns f64 grads; convert to float[] for applyNativeGrads
+        java.util.List<float[]> floatGrads = new java.util.ArrayList<>(r.grads().size());
+        for (float[] g : r.grads()) {
+            float[] fg = new float[g.length];
+            for (int i = 0; i < g.length; i++) fg[i] = (float) g[i];
+            floatGrads.add(fg);
+        }
+        RereDiffTensor.applyNativeGrads(r.leaves(), floatGrads);
         // Detach + sync the (still-intact) live graph for backward compatibility.
         // tryExecutePureInternal leaves the per-thread topo populated with `order`.
         ArrayList<RereDiffTensor> order = TENSOR_TOPO.get();
         detachGraphAfterNativeExecution(order);
-        com.yishape.lab.math.autodiff.impl.FloatDiffTensor.syncDoubleLeaves(order);
+        com.yishape.lab.math.autodiff.impl.FloatDiffTensor.syncFloatLeaves(order);
         return r.loss();
     }
 
@@ -573,8 +945,8 @@ public final class GpuGraphExecutor {
      */
     private static NativeGraphResult parseTensorGradientsFromJson(
             ArrayList<RereDiffTensor> leaves, String resultJson) {
-        double loss = extractDoubleField(resultJson, "loss");
-        if (Double.isNaN(loss)) return null;
+        float loss = extractFloatField(resultJson, "loss");
+        if (Float.isNaN(loss)) return null;
 
         int gradStart = resultJson.indexOf("\"grads\"");
         if (gradStart < 0) gradStart = resultJson.indexOf("\"gradients\"");
@@ -585,7 +957,7 @@ public final class GpuGraphExecutor {
         if (arrEnd < 0) return null;
 
         int pos = arrStart + 1;
-        java.util.List<double[]> parsed = new java.util.ArrayList<>();
+        java.util.List<float[]> parsed = new java.util.ArrayList<>();
         while (pos < arrEnd) {
             while (pos < arrEnd && (resultJson.charAt(pos) == ',' || Character.isWhitespace(resultJson.charAt(pos)))) {
                 pos++;
@@ -600,12 +972,12 @@ public final class GpuGraphExecutor {
             for (String t : rawTokens) {
                 if (!t.trim().isEmpty()) validCount++;
             }
-            double[] gradData = new double[validCount];
+            float[] gradData = new float[validCount];
             int idx = 0;
             for (String t : rawTokens) {
                 String trimmed = t.trim();
                 if (trimmed.isEmpty()) continue;
-                gradData[idx++] = Double.parseDouble(trimmed);
+                gradData[idx++] = Float.parseFloat(trimmed);
             }
             parsed.add(gradData);
             pos = innerEnd + 1;
@@ -735,9 +1107,9 @@ public final class GpuGraphExecutor {
         java.nio.ByteBuffer resultBuf = java.nio.ByteBuffer.wrap(resultBytes)
             .order(java.nio.ByteOrder.LITTLE_ENDIAN);
 
-        var parsed = com.yishape.lab.math.autodiff.graph.binary.BinaryProtocol.deserializeResult(resultBuf);
-        double loss = parsed.loss();
-        if (Double.isNaN(loss)) {
+        var parsed = com.yishape.lab.math.autodiff.graph.binary.BinaryProtocol.deserializeResultExtended(resultBuf);
+        float loss = parsed.loss();
+        if (Float.isNaN(loss)) {
             cacheEntry.invalidate();
             return null;
         }
@@ -745,7 +1117,7 @@ public final class GpuGraphExecutor {
         // NOTE: no batchSize normalization. root.scalarParam stores op-specific
         // parameters (exponent, divisor, alpha), NOT batch size. Each GPU op must
         // produce correct loss/grads independently.
-        java.util.List<double[]> grads = parsed.grads();
+        java.util.List<float[]> grads = parsed.grads();
         if (grads.size() != leaves.size()) {
             log.warn("GPU binary grad count mismatch: got {} leaves, expected {}",
                 grads.size(), leaves.size());
@@ -769,24 +1141,28 @@ public final class GpuGraphExecutor {
                 return null;
             }
         }
-        return new NativeGraphResult(loss, new java.util.ArrayList<>(leaves), grads);
+        long[] bufIds = parsed.bufIds();
+        if (bufIds != null) {
+            log.debug("GPU binary result includes {} weight buffer IDs", bufIds.length);
+        }
+        return new NativeGraphResult(loss, new java.util.ArrayList<>(leaves), grads, bufIds);
     }
 
-    private static double extractDoubleField(String json, String field) {
+    private static float extractFloatField(String json, String field) {
         String key = "\"" + field + "\"";
         int idx = json.indexOf(key);
-        if (idx < 0) return Double.NaN;
+        if (idx < 0) return Float.NaN;
         idx = json.indexOf(':', idx);
-        if (idx < 0) return Double.NaN;
+        if (idx < 0) return Float.NaN;
         int start = idx + 1;
         while (start < json.length() && Character.isWhitespace(json.charAt(start))) start++;
         int end = start;
         while (end < json.length() && json.charAt(end) != ',' && json.charAt(end) != '}') end++;
         try {
-            return Double.parseDouble(json.substring(start, end).trim());
+            return Float.parseFloat(json.substring(start, end).trim());
         } catch (NumberFormatException e) {
             log.debug("GPU graph result JSON number parse failed", e);
-            return Double.NaN;
+            return Float.NaN;
         }
     }
 
@@ -807,6 +1183,146 @@ public final class GpuGraphExecutor {
             }
         }
         return -1;
+    }
+
+    // ── Forward-Only GPU Inference ──
+
+    /**
+     * Execute a forward-only pass on GPU (inference mode). No backward pass,
+     * no gradient computation, no optimizer update. Returns the output tensor
+     * data as a flat double array, or {@code null} if GPU is unavailable or
+     * execution failed.
+     *
+     * <p>Uses the cached GPU graph when available (warm path), falling back
+     * to full graph serialization (cold path). The forward-only mode enables
+     * activation fusion (conv2d+relu) which is disabled during training due
+     * to backward gradient issues.
+     *
+     * @param trace a trace previously recorded from an intact graph
+     * @return flat output data array, or {@code null} on failure
+     */
+    public static float[] tryExecuteForwardOnly(GraphTrace trace) {
+        if (!GpuConfig.allowAttempts()) { return null; }
+        if (!GpuOptionalRuntime.isGpuAvailable()) { return null; }
+
+        int[] cd = GPU_COOLDOWN.get();
+        if (cd[1] > 0) {
+            cd[1]--;
+            return null;
+        }
+
+        // Warm path: GPU cache is warm from previous training/inference.
+        // Send ALL leaf data and call executeCachedStep with forwardOnly=true.
+        if (GpuOptionalRuntime.isGpuCacheWarm()) {
+            java.util.List<RereDiffTensor> leaves = trace.leaves();
+            if (!leaves.isEmpty()) {
+                long t0 = System.nanoTime();
+                float[] allLeafData = concatenateAllLeafData(leaves);
+                long t1 = System.nanoTime();
+
+                byte[] resultBytes = GpuOptionalRuntime.tryExecuteCachedStep(allLeafData, true);
+                long t2 = System.nanoTime();
+
+                if (resultBytes != null && resultBytes.length > 0) {
+                    float[] output = parseForwardOnlyResultBytes(resultBytes);
+                    if (output != null) {
+                        GPU_COOLDOWN.get()[0] = 0;
+                        GPU_COOLDOWN_WARNED = false;
+                        if (log.isInfoEnabled()) {
+                            log.info("GPU forward-only (warm): concat={}ms ffi+exec={}ms total={}ms outputLen={}",
+                                (t1-t0)/1e6, (t2-t1)/1e6, (t2-t0)/1e6, output.length);
+                        }
+                        return output;
+                    }
+                }
+                if (log.isDebugEnabled()) {
+                    log.debug("GPU forward-only warm path failed, falling back to cold path");
+                }
+            }
+        }
+
+        // Cold path: serialize graph with FORWARD_ONLY flag, send to GPU.
+        // Uses the same skeleton cache as training traces.
+        long tFullStart = System.nanoTime();
+        byte[] data;
+        try {
+            TraceCacheEntry tce = TRACE_CACHE.get();
+            long hash64 = trace.structureHash64();
+
+            // Try cached skeleton first (reuse from previous inference calls)
+            if (tce.skeleton != null && tce.structureHash64 == hash64) {
+                data = tce.updateLeafData(trace.leaves());
+            } else {
+                data = null;
+            }
+
+            // Cache miss — build fresh skeleton with FORWARD_ONLY flag
+            if (data == null) {
+                byte[][] skeletonAndOffsets = TensorBinaryProtocol.buildTraceSkeletonForwardOnly(trace);
+                if (skeletonAndOffsets == null || skeletonAndOffsets.length < 2 || skeletonAndOffsets[0] == null) {
+                    trackGpuFailure();
+                    return null;
+                }
+                tce.skeleton = skeletonAndOffsets[0];
+                tce.dataOffsets = byteArrayToIntArray(skeletonAndOffsets[1]);
+                tce.structureHash64 = hash64;
+                tce.leafCount = trace.leaves().size();
+                data = tce.updateLeafData(trace.leaves());
+                if (data == null) {
+                    trackGpuFailure();
+                    return null;
+                }
+            }
+        } catch (Exception e) {
+            log.warn("GPU forward-only serialization failed", e);
+            trackGpuFailure();
+            return null;
+        }
+
+        long tSer = System.nanoTime();
+
+        if (data == null || data.length == 0) {
+            trackGpuFailure();
+            return null;
+        }
+
+        byte[] resultBytes = GpuOptionalRuntime.tryExecuteGraphBinary(data);
+        long tExec = System.nanoTime();
+
+        if (resultBytes == null || resultBytes.length == 0) {
+            trackGpuFailure();
+            return null;
+        }
+
+        float[] output = parseForwardOnlyResultBytes(resultBytes);
+        long tParse = System.nanoTime();
+
+        if (output != null) {
+            GPU_COOLDOWN.get()[0] = 0;
+            GPU_COOLDOWN_WARNED = false;
+            if (log.isInfoEnabled()) {
+                log.info("GPU forward-only (cold): ser={}ms exec={}ms parse={}ms total={}ms outputLen={}",
+                    (tSer-tFullStart)/1e6, (tExec-tSer)/1e6, (tParse-tExec)/1e6,
+                    (tParse-tFullStart)/1e6, output.length);
+            }
+        } else {
+            trackGpuFailure();
+        }
+        return output;
+    }
+
+    /**
+     * Parse forward-only result bytes. The format is:
+     * {@code u32 num_outputs, [u32 node_id, u32 len, f64[len]]...}
+     *
+     * @return output data array, or {@code null} on malformed data
+     */
+    private static float[] parseForwardOnlyResultBytes(byte[] resultBytes) {
+        var result = BinaryProtocol.deserializeForwardResult(resultBytes);
+        if (result == null || result.outputData() == null) {
+            return null;
+        }
+        return result.outputData();
     }
 
 }

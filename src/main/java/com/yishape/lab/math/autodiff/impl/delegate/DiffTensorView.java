@@ -6,9 +6,9 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import com.yishape.lab.math.autodiff.IDiffTensor;
-import com.yishape.lab.math.autodiff.impl.AutodiffBufferPool;
+import com.yishape.lab.math.autodiff.impl.FloatAutodiffBufferPool;
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
-import com.yishape.lab.math.linalg.tensor.RereDoubleTensor;
+import com.yishape.lab.math.linalg.tensor.RereFloatTensor;
 
 /**
  * View operations extracted from {@link RereDiffTensor}.
@@ -20,7 +20,7 @@ public final class DiffTensorView {
 // ==================== View ops ====================
 
 public static IDiffTensor select(RereDiffTensor tensor, int dim, long index) {
-    RereDoubleTensor view = (RereDoubleTensor) tensor.value.select(dim, index);
+    RereFloatTensor view = (RereFloatTensor) tensor.value.select(dim, index);
     if (!tensor.requiresGrad) return tensor.toNonDiff(view);
     int[] parentShape = tensor.shape();
     int d = (dim < 0 ? dim + tensor.rank() : dim);
@@ -42,7 +42,7 @@ public static IDiffTensor select(RereDiffTensor tensor, int dim, long index) {
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor parent = self.inputs.get(0);
         int pt = (int) parent.value.totalSize();
-        double[] pGrad = AutodiffBufferPool.acquire(pt);
+        float[] pGrad = FloatAutodiffBufferPool.acquire(pt);
         int[] idx = self.backwardIndices();
         if (idx != null) {
             for (int i = 0; i < viewTotal; i++) pGrad[idx[i]] += self.grad[i];
@@ -57,7 +57,7 @@ public static IDiffTensor select(RereDiffTensor tensor, int dim, long index) {
 }
 
 public static IDiffTensor slice(RereDiffTensor tensor, int dim, long start, long end) {
-    RereDoubleTensor view = (RereDoubleTensor) tensor.value.slice(dim, start, end);
+    RereFloatTensor view = (RereFloatTensor) tensor.value.slice(dim, start, end);
     if (!tensor.requiresGrad) return tensor.toNonDiff(view);
     int[] parentShape = tensor.shape();
     int d = (dim < 0 ? dim + tensor.rank() : dim);
@@ -75,7 +75,7 @@ public static IDiffTensor slice(RereDiffTensor tensor, int dim, long start, long
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor parent = self.inputs.get(0);
         int pt = (int) parent.value.totalSize();
-        double[] pGrad = AutodiffBufferPool.acquire(pt);
+        float[] pGrad = FloatAutodiffBufferPool.acquire(pt);
         int[] idx = self.backwardIndices();
         if (idx != null) {
             for (int i = 0; i < viewTotal; i++) pGrad[idx[i]] += self.grad[i];
@@ -95,7 +95,7 @@ public static IDiffTensor narrow(RereDiffTensor tensor, int dim, long start, lon
 }
 
 public static IDiffTensor permute(RereDiffTensor tensor, int... dims) {
-    RereDoubleTensor view = (RereDoubleTensor) tensor.value.permute(dims);
+    RereFloatTensor view = (RereFloatTensor) tensor.value.permute(dims);
     if (!tensor.requiresGrad) return tensor.toNonDiff(view);
     int[] parentShape = tensor.shape();
     int[] viewShape = view.shape();
@@ -113,7 +113,7 @@ public static IDiffTensor permute(RereDiffTensor tensor, int... dims) {
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor parent = self.inputs.get(0);
         int pt = (int) parent.value.totalSize();
-        double[] pGrad = AutodiffBufferPool.acquire(pt);
+        float[] pGrad = FloatAutodiffBufferPool.acquire(pt);
         for (int i = 0; i < viewTotal; i++) pGrad[parentIdx[i]] += self.grad[i];
         parent.accGradFromPooled(pGrad, pt);
     };
@@ -140,7 +140,7 @@ public static IDiffTensor transpose(RereDiffTensor tensor) {
 }
 
 public static IDiffTensor squeeze(RereDiffTensor tensor, int... dims) {
-    RereDoubleTensor view = (RereDoubleTensor) tensor.value.squeeze(dims);
+    RereFloatTensor view = (RereFloatTensor) tensor.value.squeeze(dims);
     if (!tensor.requiresGrad) return tensor.toNonDiff(view);
     int[] parentShape = tensor.shape();
     int[] viewShape = view.shape();
@@ -166,7 +166,7 @@ public static IDiffTensor squeeze(RereDiffTensor tensor, int... dims) {
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor parent = self.inputs.get(0);
         int pt = (int) parent.value.totalSize();
-        double[] pGrad = AutodiffBufferPool.acquire(pt);
+        float[] pGrad = FloatAutodiffBufferPool.acquire(pt);
         for (int i = 0; i < viewTotal; i++) pGrad[parentIdx[i]] += self.grad[i];
         parent.accGradFromPooled(pGrad, pt);
     };
@@ -188,7 +188,7 @@ public static IDiffTensor squeeze(RereDiffTensor tensor, int... dims) {
 }
 
 public static IDiffTensor unsqueeze(RereDiffTensor tensor, int dim) {
-    RereDoubleTensor view = (RereDoubleTensor) tensor.value.unsqueeze(dim);
+    RereFloatTensor view = (RereFloatTensor) tensor.value.unsqueeze(dim);
     if (!tensor.requiresGrad) return tensor.toNonDiff(view);
     int d = (dim < 0 ? dim + tensor.rank() + 1 : dim);
     int[] parentShape = tensor.shape();
@@ -207,7 +207,7 @@ public static IDiffTensor unsqueeze(RereDiffTensor tensor, int dim) {
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor parent = self.inputs.get(0);
         int pt = (int) parent.value.totalSize();
-        double[] pGrad = AutodiffBufferPool.acquire(pt);
+        float[] pGrad = FloatAutodiffBufferPool.acquire(pt);
         for (int i = 0; i < viewTotal; i++) pGrad[parentIdx[i]] += self.grad[i];
         parent.accGradFromPooled(pGrad, pt);
     };
@@ -219,7 +219,7 @@ public static IDiffTensor unsqueeze(RereDiffTensor tensor, int dim) {
 }
 
 public static IDiffTensor flatten(RereDiffTensor tensor, int startDim, int endDim) {
-    RereDoubleTensor view = (RereDoubleTensor) tensor.value.flatten(startDim, endDim);
+    RereFloatTensor view = (RereFloatTensor) tensor.value.flatten(startDim, endDim);
     if (!tensor.requiresGrad) return tensor.toNonDiff(view);
     int[] parentShape = tensor.shape();
     int[] viewShape = view.shape();
@@ -247,7 +247,7 @@ public static IDiffTensor flatten(RereDiffTensor tensor, int startDim, int endDi
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor parent = self.inputs.get(0);
         int pt = (int) parent.value.totalSize();
-        double[] pGrad = AutodiffBufferPool.acquire(pt);
+        float[] pGrad = FloatAutodiffBufferPool.acquire(pt);
         for (int i = 0; i < viewTotal; i++) pGrad[parentIdx[i]] += self.grad[i];
         parent.accGradFromPooled(pGrad, pt);
     };
@@ -260,7 +260,7 @@ public static IDiffTensor flatten(RereDiffTensor tensor, int startDim, int endDi
 
 public static IDiffTensor expand(RereDiffTensor tensor, int... targetShape) {
     // expand repeats data along dimensions where parent shape is 1
-    RereDoubleTensor view = (RereDoubleTensor) tensor.value.expand(targetShape);
+    RereFloatTensor view = (RereFloatTensor) tensor.value.expand(targetShape);
     if (!tensor.requiresGrad) return tensor.toNonDiff(view);
     int[] parentShape = tensor.shape();
     int[] viewShape = view.shape();
@@ -277,7 +277,7 @@ public static IDiffTensor expand(RereDiffTensor tensor, int... targetShape) {
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor parent = self.inputs.get(0);
         int pt = (int) parent.value.totalSize();
-        double[] pGrad = AutodiffBufferPool.acquire(pt);
+        float[] pGrad = FloatAutodiffBufferPool.acquire(pt);
         for (int i = 0; i < viewTotal; i++) pGrad[parentIdx[i]] += self.grad[i];
         parent.accGradFromPooled(pGrad, pt);
     };
@@ -306,10 +306,10 @@ public static IDiffTensor broadcastTo(RereDiffTensor tensor, int... targetShape)
  */
 public static IDiffTensor contiguous(RereDiffTensor tensor) {
     if (tensor.value.isContiguous() && tensor.offset() == 0) return tensor;
-    if (!tensor.requiresGrad) return tensor.toNonDiff(new RereDoubleTensor(tensor.value.toDoubleArray(), tensor.shape()));
+    if (!tensor.requiresGrad) return tensor.toNonDiff(new RereFloatTensor(tensor.value.toFloatArray(), tensor.shape()));
     int[] s = tensor.shape();
     int n = (int) tensor.value.totalSize();
-    double[] contigData = new double[n];
+    float[] contigData = new float[n];
     for (int i = 0; i < n; i++) {
         contigData[i] = tensor.value.linearGet(i);
     }
@@ -319,12 +319,12 @@ public static IDiffTensor contiguous(RereDiffTensor tensor) {
         RereDiffTensor input = self.inputs.get(0);
         input.accGrad(self.grad.clone());
     };
-    return new RereDiffTensor(new RereDoubleTensor(contigData, s), List.of(tensor), bw, "contiguous");
+    return new RereDiffTensor(new RereFloatTensor(contigData, s), List.of(tensor), bw, "contiguous");
 }
 
 public static IDiffTensor reshape(RereDiffTensor tensor, int... newShape) {
     if (tensor.isContiguous() && tensor.offset() == 0) {
-        RereDoubleTensor view = (RereDoubleTensor) tensor.value.reshape(newShape);
+        RereFloatTensor view = (RereFloatTensor) tensor.value.reshape(newShape);
         if (!tensor.requiresGrad) return tensor.toNonDiff(view);
         // Reshape doesn't change data order for contiguous tensors
         Consumer<RereDiffTensor> bw = self -> {
@@ -352,8 +352,8 @@ public static IDiffTensor tile(RereDiffTensor tensor, int... repeats) {
 
     if (!tensor.requiresGrad) return tensor.toNonDiff(tensor.value.tile(repeats));
 
-    double[] inData = tensor.value.toDoubleArray();
-    double[] outData = new double[outTotal];
+    float[] inData = tensor.value.toFloatArray();
+    float[] outData = new float[outTotal];
     // Precompute parent index for sum-reduce backward
     int[] parentIdx = new int[outTotal];
     for (int flat = 0; flat < outTotal; flat++) {
@@ -373,7 +373,7 @@ public static IDiffTensor tile(RereDiffTensor tensor, int... repeats) {
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor parent = self.inputs.get(0);
         int pt = (int) parent.value.totalSize();
-        double[] pGrad = AutodiffBufferPool.acquire(pt);
+        float[] pGrad = FloatAutodiffBufferPool.acquire(pt);
         for (int i = 0; i < fOutTotal; i++) pGrad[parentIdx[i]] += self.grad[i];
         parent.accGradFromPooled(pGrad, pt);
     };

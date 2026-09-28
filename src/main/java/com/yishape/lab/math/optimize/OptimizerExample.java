@@ -96,7 +96,7 @@ public class OptimizerExample {
     private static void testOnlineSGD(IVector initX, QuadraticObjective objFun, QuadraticGradient grdFun) {
         log.debug("=== 在线SGD优化 ===");
         
-        RereOnlineSGD onlineSgd = new RereOnlineSGD(0.1, 0.9)  // 学习率0.1，动量0.9
+        RereOnlineSGD onlineSgd = new RereOnlineSGD((float)0.1, (float)0.9)  // 学习率0.1，动量0.9
                 .setVerbose(false);
         
         // 初始化优化器
@@ -108,7 +108,7 @@ public class OptimizerExample {
             IVector gradient = grdFun.computeGradient(currentParams);
             double loss = objFun.computeObjective(currentParams);
             
-            currentParams = onlineSgd.step(gradient, loss);
+            currentParams = onlineSgd.step(gradient, (float)loss);
             
             // 检查收敛
             if (loss < 1e-6) {
@@ -127,7 +127,7 @@ public class OptimizerExample {
     private static void testOnlineAdam(IVector initX, QuadraticObjective objFun, QuadraticGradient grdFun) {
         log.debug("=== 在线Adam优化 ===");
         
-        RereOnlineAdam onlineAdam = new RereOnlineAdam(0.1)  // 学习率0.1
+        RereOnlineAdam onlineAdam = new RereOnlineAdam(0.1f)  // 学习率0.1
                 .setVerbose(false);
         
         // 初始化优化器
@@ -139,7 +139,7 @@ public class OptimizerExample {
             IVector gradient = grdFun.computeGradient(currentParams);
             double loss = objFun.computeObjective(currentParams);
             
-            currentParams = onlineAdam.step(gradient, loss);
+            currentParams = onlineAdam.step(gradient, (float)loss);
             
             // 检查收敛
             if (loss < 1e-6) {

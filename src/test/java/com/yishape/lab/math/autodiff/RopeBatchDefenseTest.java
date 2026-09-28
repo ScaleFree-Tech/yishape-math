@@ -1,7 +1,7 @@
 package com.yishape.lab.math.autodiff;
 
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
-import com.yishape.lab.math.linalg.tensor.RereDoubleTensor;
+import com.yishape.lab.math.linalg.tensor.RereFloatTensor;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -55,6 +55,12 @@ public class RopeBatchDefenseTest {
         return result;
     }
 
+    private static double[] toDouble(float[] a) {
+        double[] d = new double[a.length];
+        for (int i = 0; i < a.length; i++) d[i] = a[i];
+        return d;
+    }
+
     @Test
     void testRope2DUnbatched() {
         // seqLen=4, headDim=4 — no batch dimension
@@ -64,13 +70,13 @@ public class RopeBatchDefenseTest {
 
         RereDiffTensor t = new RereDiffTensor(raw, seqLen, headDim);
         t.setRequiresGrad(true);
-        IDiffTensor result = t.rope(headDim / 2, 100, 10000.0);
+        IDiffTensor result = t.rope(headDim / 2, 100, 10000.0f);
 
         assertArrayEquals(new int[]{seqLen, headDim}, result.shape());
 
         double[] expected = referenceRope(raw, seqLen, headDim, headDim / 2, 10000.0);
-        double[] actual = result.toDoubleArray();
-        assertArrayEquals(expected, actual, 1e-8);
+        double[] actual = toDouble(result.toFloatArray());
+        assertArrayEquals(expected, actual, 1e-5); // f32: reference in f64, actual via f32
     }
 
     @Test
@@ -83,11 +89,11 @@ public class RopeBatchDefenseTest {
 
         RereDiffTensor t = new RereDiffTensor(raw, batch, seqLen, headDim);
         t.setRequiresGrad(true);
-        IDiffTensor result = t.rope(headDim / 2, 100, 10000.0);
+        IDiffTensor result = t.rope(headDim / 2, 100, 10000.0f);
 
         assertArrayEquals(new int[]{batch, seqLen, headDim}, result.shape());
 
-        double[] actual = result.toDoubleArray();
+        double[] actual = toDouble(result.toFloatArray());
         double[] expected;
 
         // Each batch should produce the same result as if processed independently
@@ -96,7 +102,7 @@ public class RopeBatchDefenseTest {
             System.arraycopy(raw, b * perBatch, batchSlice, 0, perBatch);
             expected = referenceRope(batchSlice, seqLen, headDim, headDim / 2, 10000.0);
             for (int i = 0; i < perBatch; i++) {
-                assertEquals(expected[i], actual[b * perBatch + i], 1e-8,
+                assertEquals(expected[i], actual[b * perBatch + i], 1e-5, // f32: reference in f64, actual via f32
                     "batch " + b + " pos " + (i / headDim) + " dim " + (i % headDim));
             }
         }
@@ -111,11 +117,11 @@ public class RopeBatchDefenseTest {
 
         RereDiffTensor t = new RereDiffTensor(raw, batch, seqLen, headDim);
         t.setRequiresGrad(true);
-        IDiffTensor result = t.rope(1, 100, 10000.0);
+        IDiffTensor result = t.rope(1, 100, 10000.0f);
         result.backward();
 
         // Gradient should exist and have correct shape
-        double[] grad = t.gradData();
+        double[] grad = toDouble(t.gradData());
         assertNotNull(grad, "gradient should not be null");
         assertEquals(raw.length, grad.length, "gradient length should match input");
 
@@ -139,13 +145,13 @@ public class RopeBatchDefenseTest {
         // Reference: all-ones input
         RereDiffTensor t1 = new RereDiffTensor(raw.clone(), batch, seqLen, headDim);
         t1.setRequiresGrad(true);
-        double[] out1 = t1.rope(headDim / 2, 100, 10000.0).toDoubleArray();
+        double[] out1 = toDouble(t1.rope(headDim / 2, 100, 10000.0f).toFloatArray());
 
         // Change batch 1 data only
         for (int i = seqLen * headDim; i < raw.length; i++) raw[i] = 100.0;
         RereDiffTensor t2 = new RereDiffTensor(raw, batch, seqLen, headDim);
         t2.setRequiresGrad(true);
-        double[] out2 = t2.rope(headDim / 2, 100, 10000.0).toDoubleArray();
+        double[] out2 = toDouble(t2.rope(headDim / 2, 100, 10000.0f).toFloatArray());
 
         // Batch 0 output should be identical in both cases
         int perBatch = seqLen * headDim;
@@ -177,11 +183,11 @@ public class RopeBatchDefenseTest {
 
         RereDiffTensor t2d = new RereDiffTensor(raw2d, seqLen, headDim);
         t2d.setRequiresGrad(true);
-        double[] out2d = t2d.rope(headDim / 2, 100, 10000.0).toDoubleArray();
+        double[] out2d = toDouble(t2d.rope(headDim / 2, 100, 10000.0f).toFloatArray());
 
         RereDiffTensor t3d = new RereDiffTensor(raw3d, 1, seqLen, headDim);
         t3d.setRequiresGrad(true);
-        double[] out3d = t3d.rope(headDim / 2, 100, 10000.0).toDoubleArray();
+        double[] out3d = toDouble(t3d.rope(headDim / 2, 100, 10000.0f).toFloatArray());
 
         assertArrayEquals(out2d, out3d, 1e-10,
             "single-batch 3D should produce same output as 2D");

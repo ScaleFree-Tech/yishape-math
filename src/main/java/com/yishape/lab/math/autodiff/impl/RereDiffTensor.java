@@ -27,10 +27,10 @@ import java.util.function.DoubleBinaryOperator;
 import com.yishape.lab.math.autodiff.AD;
 import com.yishape.lab.math.autodiff.IDiffTensor;
 import com.yishape.lab.math.autodiff.IDiffVector;
-import com.yishape.lab.math.autodiff.impl.AutodiffBufferPool;
+import com.yishape.lab.math.autodiff.impl.FloatAutodiffBufferPool;
 import com.yishape.lab.math.autodiff.impl.DiffTensorUtil.BinaryBackward;
-import com.yishape.lab.math.compute.DoubleFlatGemm;
-import com.yishape.lab.math.compute.DoubleVectorComputer;
+import com.yishape.lab.math.compute.FloatFlatGemm;
+import com.yishape.lab.math.compute.FloatVectorComputer;
 import com.yishape.lab.math.compute.gpu.GpuActivation;
 import com.yishape.lab.math.compute.gpu.GpuGroupNorm;
 import com.yishape.lab.math.compute.gpu.GpuReduce;
@@ -43,25 +43,26 @@ import com.yishape.lab.math.compute.ops.BinaryOperation;
 import com.yishape.lab.math.compute.ops.BinaryReduceOperation;
 import com.yishape.lab.math.compute.ops.ReduceOperation;
 import com.yishape.lab.math.compute.ops.UniversalOperation;
-import com.yishape.lab.math.linalg.IDoubleVector;
-import com.yishape.lab.math.linalg.IMatrix;
+import com.yishape.lab.math.linalg.IFloatMatrix;
+import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.Linalg;
 import com.yishape.lab.math.linalg.tensor.EinsumParser;
 import com.yishape.lab.math.linalg.tensor.IDoubleTensor;
-import com.yishape.lab.math.linalg.tensor.ITensor;
+import com.yishape.lab.math.linalg.tensor.IFloatTensor;
 import com.yishape.lab.math.linalg.tensor.RereDoubleTensor;
+import com.yishape.lab.math.linalg.tensor.RereFloatTensor;
 import com.yishape.lab.math.linalg.tensor.TensorShape;
 
 /**
  * Reverse-mode differentiable tensor with unified storage (PyTorch-style).
  *
  * <p>{@code RereDiffTensor} owns the computation graph directly. The underlying
- * {@link RereDoubleTensor} provides stride-aware storage, shape, and views.
+ * {@link RereFloatTensor} provides stride-aware storage, shape, and views.
  * Element-wise operations iterate via {@code linearGet/linearSet} for correct
  * access on non-contiguous views. View operations share the underlying data
  * array and use scatter-backward to map view positions back to parent positions.
  *
- * <p>Gradient storage ({@code grad}) is a flat {@code double[]} of length
+ * <p>Gradient storage ({@code grad}) is a flat {@code float[]} of length
  * {@code value.totalSize()} — the number of logical elements. This differs from
  * {@code value.getStorageData().length} for views whose storage is larger than
  * their logical shape.
@@ -70,8 +71,8 @@ public class RereDiffTensor implements IDiffTensor {
 
     // ==================== Fields ====================
 
-    public RereDoubleTensor value;
-    public double[] grad;
+    public RereFloatTensor value;
+    public float[] grad;
     public List<RereDiffTensor> inputs;
     public Consumer<RereDiffTensor> backwardFn;
     public String opTag;
@@ -110,7 +111,7 @@ public class RereDiffTensor implements IDiffTensor {
      * the same mask to tangent data. Null for non-dropout nodes.
      * Layout: [N*C] channel-wise mask values (same mask applied across all spatial positions).
      */
-    public double[] dropoutMask;
+    public float[] dropoutMask;
 
     /**
      * Symbolic backward function for higher-order AD.
@@ -122,8 +123,8 @@ public class RereDiffTensor implements IDiffTensor {
 
     // ==================== Accessors ====================
 
-    public RereDoubleTensor value() { return value; }
-    public void setValue(RereDoubleTensor v) { this.value = v; }
+    public RereFloatTensor value() { return value; }
+    public void setValue(RereFloatTensor v) { this.value = v; }
 
     /**
      * Refresh this leaf's forward data in place, reusing the same {@code RereDiffTensor}
@@ -139,16 +140,23 @@ public class RereDiffTensor implements IDiffTensor {
      * fresh contiguous tensor (e.g. after a shape change / re-init — the rare case where the
      * retained ref's structure itself changes, which the trace's stale-leaf check catches).
      */
-    public void refreshLeafData(double[] newData) {
+    public void refreshLeafData(float[] newData) {
         if (value != null && value.isContiguous() && value.offset() == 0
-                && value.getStorageData().length == newData.length) {
-            System.arraycopy(newData, 0, value.getStorageData(), 0, newData.length);
+                && value.getFloatStorageData().length == newData.length) {
+            System.arraycopy(newData, 0, value.getFloatStorageData(), 0, newData.length);
         } else {
-            value = new RereDoubleTensor(newData.clone(), value != null ? value.shape() : new int[]{newData.length});
+            value = new RereFloatTensor(newData.clone(), value != null ? value.shape() : new int[]{newData.length});
         }
     }
-    public double[] gradData() { return grad; }
-    public void setGradData(double[] g) { this.grad = g; }
+
+    /** Backward-compatible double[] refresh — converts to float. */
+    public void refreshLeafData(double[] newData) {
+        float[] fData = new float[newData.length];
+        for (int i = 0; i < newData.length; i++) fData[i] = (float) newData[i];
+        refreshLeafData(fData);
+    }
+    public float[] gradData() { return grad; }
+    public void setGradData(float[] g) { this.grad = g; }
     public List<RereDiffTensor> inputs() { return inputs; }
     public void setInputs(List<RereDiffTensor> ins) { this.inputs = ins; }
     public Consumer<RereDiffTensor> backwardFn() { return backwardFn; }
@@ -214,29 +222,50 @@ public class RereDiffTensor implements IDiffTensor {
         TOPO_LIST.remove();
         TOPO_SET.remove();
         IN_BACKWARD_IMPL.remove();
-        AutodiffBufferPool.resetThreadLocals();
+        FloatAutodiffBufferPool.resetThreadLocals();
     }
 
     // ==================== Constructors ====================
 
     /** Leaf node from raw data and shape. Data is NOT copied — caller should not mutate it. */
+    public RereDiffTensor(float[] data, int... shape) {
+        this.value = new RereFloatTensor(data, shape);
+        this.isLeaf = true;
+        this.inputs = new ArrayList<>();
+    }
+
+    /** Leaf node from double[] data (backward compat — converts to float). */
     public RereDiffTensor(double[] data, int... shape) {
-        this.value = new RereDoubleTensor(data, shape);
+        float[] fData = new float[data.length];
+        for (int i = 0; i < data.length; i++) fData[i] = (float) data[i];
+        this.value = new RereFloatTensor(fData, shape);
         this.isLeaf = true;
         this.inputs = new ArrayList<>();
     }
 
     /** Leaf node from an existing tensor (shares storage, no copy). */
-    public RereDiffTensor(RereDoubleTensor tensor) {
+    public RereDiffTensor(RereFloatTensor tensor) {
         this.value = tensor;
         this.isLeaf = true;
         this.inputs = new ArrayList<>();
     }
 
     /** Intermediate computation node. */
+    public RereDiffTensor(float[] data, int[] shape, List<RereDiffTensor> inputs,
+                          Consumer<RereDiffTensor> bwdFn, String opTag) {
+        this.value = new RereFloatTensor(data, shape);
+        this.isLeaf = false;
+        this.inputs = inputs;
+        this.backwardFn = bwdFn;
+        this.opTag = opTag;
+    }
+
+    /** Intermediate computation node (backward compat double[] — converts to float). */
     public RereDiffTensor(double[] data, int[] shape, List<RereDiffTensor> inputs,
                           Consumer<RereDiffTensor> bwdFn, String opTag) {
-        this.value = new RereDoubleTensor(data, shape);
+        float[] fData = new float[data.length];
+        for (int i = 0; i < data.length; i++) fData[i] = (float) data[i];
+        this.value = new RereFloatTensor(fData, shape);
         this.isLeaf = false;
         this.inputs = inputs;
         this.backwardFn = bwdFn;
@@ -244,14 +273,14 @@ public class RereDiffTensor implements IDiffTensor {
     }
 
     /** Intermediate node with scalar param. */
-    public RereDiffTensor(double[] data, int[] shape, List<RereDiffTensor> inputs,
+    public RereDiffTensor(float[] data, int[] shape, List<RereDiffTensor> inputs,
                    Consumer<RereDiffTensor> bwdFn, String opTag, double sParam) {
         this(data, shape, inputs, bwdFn, opTag);
         this.scalarParam = sParam;
     }
 
     /** Intermediate node with two scalar params. */
-    public RereDiffTensor(double[] data, int[] shape, List<RereDiffTensor> inputs,
+    public RereDiffTensor(float[] data, int[] shape, List<RereDiffTensor> inputs,
                    Consumer<RereDiffTensor> bwdFn, String opTag,
                    double sParam, double sParam2) {
         this(data, shape, inputs, bwdFn, opTag);
@@ -259,8 +288,8 @@ public class RereDiffTensor implements IDiffTensor {
         this.scalarParam2 = sParam2;
     }
 
-    /** View node — value is a pre-built RereDoubleTensor view sharing parent storage. */
-    public RereDiffTensor(RereDoubleTensor val, List<RereDiffTensor> inputs,
+    /** View node — value is a pre-built RereFloatTensor view sharing parent storage. */
+    public RereDiffTensor(RereFloatTensor val, List<RereDiffTensor> inputs,
                    Consumer<RereDiffTensor> bwdFn, String opTag) {
         this.value = val;
         this.isLeaf = false;
@@ -279,11 +308,19 @@ public class RereDiffTensor implements IDiffTensor {
     @Override public int stride(int axis) { return value.stride(axis); }
     @Override public int offset() { return value.offset(); }
     @Override public boolean isContiguous() { return value.isContiguous(); }
-    @Override public double item() { return value.item(); }
-    @Override public double get(int... indices) { return value.get(indices); }
-    @Override public ITensor set(double val, int... indices) { value.set(val, indices); return this; }
-    @Override public ITensor fill(double val) { value.fill(val); return this; }
-    @Override public IDoubleTensor copy() { return new RereDoubleTensor(value.toDoubleArray(), shape()); }
+    @Override public float item() { return value.item(); }
+    @Override public float get(int... indices) { return value.get(indices); }
+    @Override public IFloatTensor set(float val, int... indices) { value.set(val, indices); return this; }
+    @Override public IFloatTensor fill(float val) { value.fill(val); return this; }
+    @Override public IFloatTensor copy() { return new RereFloatTensor(value.toFloatArray(), shape()); }
+
+    @Override
+    public IDoubleTensor toDoubleTensor() {
+        double[] dData = new double[(int) value.totalSize()];
+        float[] fData = value.toFloatArray();
+        for (int i = 0; i < fData.length; i++) dData[i] = fData[i];
+        return new com.yishape.lab.math.linalg.tensor.RereDoubleTensor(dData, shape());
+    }
 
     // ==================== Gradient infrastructure ====================
 
@@ -296,34 +333,29 @@ public class RereDiffTensor implements IDiffTensor {
     public void backward(boolean retainGraph) {
         if (!requiresGrad) return;
         int n = (int) value.totalSize();
-        double[] ones = new double[n];
-        Arrays.fill(ones, 1.0);
+        float[] ones = new float[n];
+        Arrays.fill(ones, 1.0f);
         this.grad = ones;
         backwardImpl(retainGraph);
         maybeAssertGrads();
     }
 
     @Override
-    public void backward(IDoubleTensor gradient) {
+    public void backward(IFloatTensor gradient) {
         backward(gradient, false);
     }
 
     @Override
-    public void backward(IDoubleTensor gradient, boolean retainGraph) {
+    public void backward(IFloatTensor gradient, boolean retainGraph) {
         if (!requiresGrad) return;
-        // Validate gradient shape against this tensor's value — a mismatch would
-        // otherwise cause out-of-bounds reads or uninitialized-memory access inside
-        // downstream backwardFn closures.
         long expect = value.totalSize();
         long got = gradient.totalSize();
         if (got != expect) {
             throw new IllegalArgumentException(
                 "Gradient size mismatch: backward expects " + expect
-                + " elements (shape " + java.util.Arrays.toString(shape())
-                + ") but got " + got + " (shape "
-                + java.util.Arrays.toString(gradient.shape()) + ")");
+                + " elements but got " + got);
         }
-        this.grad = gradient.toDoubleArray();
+        this.grad = gradient.toFloatArray();
         backwardImpl(retainGraph);
     }
 
@@ -373,7 +405,7 @@ public class RereDiffTensor implements IDiffTensor {
             IN_BACKWARD_IMPL.set(false);
             TOPO_LIST.get().clear();
             TOPO_SET.get().clear();
-            AutodiffBufferPool.cleanupThread();
+            FloatAutodiffBufferPool.cleanupThread();
         }
     }
 
@@ -396,8 +428,8 @@ public class RereDiffTensor implements IDiffTensor {
     public void backwardStopAt(java.util.Set<RereDiffTensor> stopAt) {
         if (!requiresGrad) return;
         int n = (int) value.totalSize();
-        double[] ones = new double[n];
-        Arrays.fill(ones, 1.0);
+        float[] ones = new float[n];
+        Arrays.fill(ones, 1.0f);
         this.grad = ones;
         boolean outer = !IN_BACKWARD_IMPL.get();
         if (outer) IN_BACKWARD_IMPL.set(true);
@@ -423,7 +455,7 @@ public class RereDiffTensor implements IDiffTensor {
         } finally {
             if (outer) {
                 IN_BACKWARD_IMPL.set(false);
-                AutodiffBufferPool.cleanupThread();
+                FloatAutodiffBufferPool.cleanupThread();
             }
         }
     }
@@ -458,7 +490,7 @@ public class RereDiffTensor implements IDiffTensor {
                 }
             }
         } finally {
-            AutodiffBufferPool.cleanupThread();
+            FloatAutodiffBufferPool.cleanupThread();
         }
     }
 
@@ -541,7 +573,7 @@ public class RereDiffTensor implements IDiffTensor {
             // NOT be flagged — only a missing (null) gradient is a backward-chain bug.
             if (zeroTolerance > 0.0) {
                 double maxAbs = 0.0;
-                for (double g : v.grad) {
+                for (float g : v.grad) {
                     double a = Math.abs(g);
                     if (a > maxAbs) maxAbs = a;
                 }
@@ -713,30 +745,32 @@ public class RereDiffTensor implements IDiffTensor {
     }
 
     @Override
-    public void clipGradNorm(double maxNorm) {
+    public void clipGradNorm(float maxNorm) {
         if (grad == null || !requiresGrad || maxNorm <= 0) return;
-        double[] g = grad;
+        float[] g = grad;
         // L2 norm via DOT(g, g) = Σ g[i]² — no temporary square array allocated.
         double norm = Math.sqrt(COMPUTER.binaryReduceOperate(g, g, BinaryReduceOperation.DOT));
         if (norm > maxNorm) {
             double scale = maxNorm / norm;
             // In-place scalar multiply: no temp array, no copy-back.
-            COMPUTER.binaryOperateInPlace(g, scale, BinaryOperation.MULTIPLY);
+            float fScale = (float) scale;
+            for (int i = 0; i < g.length; i++) g[i] *= fScale;
         }
     }
 
     @Override
-    public void clipGradValue(double maxValue) {
+    public void clipGradValue(float maxValue) {
         if (grad == null || !requiresGrad || maxValue <= 0) return;
-        COMPUTER.clampInPlace(grad, -maxValue, maxValue);
+        float lo = -maxValue, hi = maxValue;
+        for (int i = 0; i < grad.length; i++) grad[i] = Math.max(lo, Math.min(hi, grad[i]));
     }
 
-    private static final DoubleVectorComputer COMPUTER = new DoubleVectorComputer();
+    private static final FloatVectorComputer COMPUTER = new FloatVectorComputer();
 
     @Override
     public IDiffVector flattenGrad() {
         if (grad == null) return null;
-        double[] g = grad.clone();
+        float[] g = grad.clone();
         return new RereDiffVector(new RereDiffTensor(g, new int[]{g.length}));
     }
 
@@ -747,7 +781,7 @@ public class RereDiffTensor implements IDiffTensor {
 
     @Override
     public IDiffTensor detach() {
-        RereDiffTensor detached = new RereDiffTensor(value.toDoubleArray(), shape());
+        RereDiffTensor detached = new RereDiffTensor(value.toFloatArray(), shape());
         detached.setRequiresGrad(false);
         detached.opTag = "detach";
         return detached;
@@ -755,8 +789,8 @@ public class RereDiffTensor implements IDiffTensor {
 
     @Override
     public IDiffTensor clone() {
-        if (!requiresGrad) return toNonDiff(new RereDoubleTensor(value.toDoubleArray(), shape()));
-        RereDiffTensor cloned = new RereDiffTensor(value.toDoubleArray(), shape());
+        if (!requiresGrad) return toNonDiff(new RereFloatTensor(value.toFloatArray(), shape()));
+        RereDiffTensor cloned = new RereDiffTensor(value.toFloatArray(), shape());
         cloned.requiresGrad = true;
         return cloned;
     }
@@ -772,9 +806,9 @@ public class RereDiffTensor implements IDiffTensor {
     }
 
     @Override
-    public IDoubleTensor grad() {
+    public IFloatTensor grad() {
         if (grad == null) return null;
-        return new RereDoubleTensor(grad, shape());
+        return new RereFloatTensor(grad.clone(), shape());
     }
 
     /**
@@ -784,7 +818,7 @@ public class RereDiffTensor implements IDiffTensor {
      * On subsequent calls, accumulates via in-place ADD (zero-allocation:
      * SIMD Vector API or SISD parallel loop writes directly into grad).
      */
-    public void accGrad(double[] incoming) {
+    public void accGrad(float[] incoming) {
         // grad is authoritative-length = value.totalSize() (the logical element count,
         // NOT value.getStorageData().length, which is larger for views — see class
         // Javadoc). incoming may be a slab-padded pool buffer or a view's oversized
@@ -797,8 +831,15 @@ public class RereDiffTensor implements IDiffTensor {
                 : Arrays.copyOf(incoming, expected);
         } else {
             int n = Math.min(grad.length, incoming.length);
-            COMPUTER.binaryOperateInPlace(grad, 0, incoming, 0, n, BinaryOperation.ADD);
+            for (int i = 0; i < n; i++) grad[i] += incoming[i];
         }
+    }
+
+    /** Backward-compatible double[] accGrad — converts to float. */
+    public void accGrad(double[] incoming) {
+        float[] fInc = new float[incoming.length];
+        for (int i = 0; i < incoming.length; i++) fInc[i] = (float) incoming[i];
+        accGrad(fInc);
     }
 
     /**
@@ -807,19 +848,26 @@ public class RereDiffTensor implements IDiffTensor {
      * On subsequent calls, accumulates in-place and releases the pooled buffer.
      * Pattern: acquire from pool → fill → accGradFromPooled → auto release.
      */
-    public void accGradFromPooled(double[] pooledBuf, int n) {
+    public void accGradFromPooled(float[] pooledBuf, int n) {
         if (grad != null) {
-            double[] g = grad;
+            float[] g = grad;
             // D3: avoid copyOf when buffer is already exact size; only slice when slab-aligned pool oversizes
-            double[] sliced = (pooledBuf.length == n) ? pooledBuf : Arrays.copyOf(pooledBuf, n);
-            AutodiffBufferPool.release(pooledBuf);
+            float[] sliced = (pooledBuf.length == n) ? pooledBuf : Arrays.copyOf(pooledBuf, n);
+            FloatAutodiffBufferPool.release(pooledBuf);
             grad = COMPUTER.binaryOperate(g, sliced, BinaryOperation.ADD);
         } else {
-            double[] dx = new double[n];
+            float[] dx = new float[n];
             System.arraycopy(pooledBuf, 0, dx, 0, n);
-            AutodiffBufferPool.release(pooledBuf);
+            FloatAutodiffBufferPool.release(pooledBuf);
             accGrad(dx);
         }
+    }
+
+    /** Backward-compatible double[] accGradFromPooled — converts to float. */
+    public void accGradFromPooled(double[] pooledBuf, int n) {
+        float[] fBuf = new float[n];
+        for (int i = 0; i < n; i++) fBuf[i] = (float) pooledBuf[i];
+        accGradFromPooled(fBuf, n);
     }
 
     /**
@@ -837,7 +885,7 @@ public class RereDiffTensor implements IDiffTensor {
      * @param leaves the leaves to accumulate onto
      * @param grads  per-leaf gradients, aligned 1:1 with {@code leaves}
      */
-    public static void applyNativeGrads(java.util.List<RereDiffTensor> leaves, java.util.List<double[]> grads) {
+    public static void applyNativeGrads(java.util.List<RereDiffTensor> leaves, java.util.List<float[]> grads) {
         int n = Math.min(leaves.size(), grads.size());
         for (int i = 0; i < n; i++) {
             leaves.get(i).accGrad(grads.get(i));
@@ -846,11 +894,26 @@ public class RereDiffTensor implements IDiffTensor {
 
     // ==================== toNonDiff ====================
 
-    public IDiffTensor toNonDiff(IDoubleTensor t) {
+    /** Convert an IFloatTensor for delegate calls that need IFloatTensor. */
+    private static IFloatTensor toDouble(IFloatTensor t) {
+        if (t instanceof RereDiffTensor rdt) return rdt;
+        if (t instanceof RereFloatTensor rft) return rft;
+        float[] fArr = t.toFloatArray();
+        return new RereFloatTensor(fArr, t.shape());
+    }
+
+    /** Convert a varargs of IFloatTensor to IFloatTensor[] for delegate calls. */
+    private static IFloatTensor[] toDoubleArray(IFloatTensor... tensors) {
+        IFloatTensor[] result = new IFloatTensor[tensors.length];
+        for (int i = 0; i < tensors.length; i++) result[i] = toDouble(tensors[i]);
+        return result;
+    }
+
+    public IDiffTensor toNonDiff(IFloatTensor t) {
         if (t instanceof RereDiffTensor rdt) return rdt;
         if (t instanceof ConstantDiffTensor cdt) return cdt;
-        if (t instanceof RereDoubleTensor rdt) return new ConstantDiffTensor(rdt);
-        return new ConstantDiffTensor(new RereDoubleTensor(t.toDoubleArray(), t.shape()));
+        if (t instanceof RereFloatTensor rft) return new ConstantDiffTensor(rft);
+        return new ConstantDiffTensor(new RereFloatTensor(t.toFloatArray(), t.shape()));
     }
 
     // ==================== sum() — override default to avoid flattenValue cycle ====================
@@ -860,7 +923,7 @@ public class RereDiffTensor implements IDiffTensor {
         if (!requiresGrad) {
             // Scalar sum for non-differentiable tensors — delegate to value's sumAll
             double total = value.sumAll();
-            return toNonDiff(new RereDoubleTensor(new double[]{total}, new int[]{1}));
+            return toNonDiff(new RereFloatTensor(new float[]{(float) total}, new int[]{1}));
         }
         // Pattern fusion: detect common unaryOp + sum patterns
         IDiffTensor fused = tryFuseSum();
@@ -870,20 +933,20 @@ public class RereDiffTensor implements IDiffTensor {
         Consumer<RereDiffTensor> bw = self -> {
             RereDiffTensor input = self.inputs.get(0);
             int m = (int) input.value.totalSize();
-            double[] inGrad = AutodiffBufferPool.acquire(m);
+            float[] inGrad = FloatAutodiffBufferPool.acquire(m);
             Arrays.fill(inGrad, self.grad[0]);
             input.accGradFromPooled(inGrad, m);
         };
-        RereDiffTensor result = new RereDiffTensor(new double[]{total}, new int[]{1}, List.of(this), bw, "sum");
+        RereDiffTensor result = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(this), bw, "sum");
         // tape-of-tape: d²(sum)/dx² = 0. Connect to input via mul(0) so
         // MixedMode.hvp() gradients can flow back (as zero) to primal variables.
         RereDiffTensor xRefSumResult = this;
         int[] sumShape = shape().clone();
         result.symbolicBackwardFn = g -> {
-            double[] ones = new double[(int) xRefSumResult.value().totalSize()];
-            java.util.Arrays.fill(ones, 1.0);
+            float[] ones = new float[(int) xRefSumResult.value().totalSize()];
+            java.util.Arrays.fill(ones, 1.0f);
             return new IDiffTensor[]{
-                g.mul(xRefSumResult.mul(0.0).add(IDiffTensor.constantTensor(ones, sumShape)))
+                g.mul(xRefSumResult.mul(0.0f).add(IDiffTensor.constantTensor(ones, sumShape)))
             };
         };
         return result;
@@ -904,7 +967,7 @@ GPU/HPC dispatch unchanged.
     public IDiffTensor mean() {
         long n = value.totalSize();
         if (!requiresGrad) {
-            return toNonDiff(new RereDoubleTensor(new double[]{value.sumAll() / n}, new int[]{1}));
+            return toNonDiff(new RereFloatTensor(new float[]{value.sumAll() / n}, new int[]{1}));
         }
         // Rank-1: reuse canonical unary+mean fusion (squareMean/expMean/…).
         if (rank() == 1) {
@@ -918,15 +981,15 @@ GPU/HPC dispatch unchanged.
             Consumer<RereDiffTensor> bw = self -> {
                 RereDiffTensor input = self.inputs.get(0);
                 int mm = (int) input.value.totalSize();
-                double[] inGrad = AutodiffBufferPool.acquire(mm);
-                Arrays.fill(inGrad, 0, mm, self.grad[0] * invN);
+                float[] inGrad = FloatAutodiffBufferPool.acquire(mm);
+                Arrays.fill(inGrad, 0, mm, (float)(self.grad[0] * invN));
                 input.accGradFromPooled(inGrad, mm);
             };
-            RereDiffTensor rt = new RereDiffTensor(new double[]{meanVal}, new int[]{1}, List.of(this), bw, "mean");
+            RereDiffTensor rt = new RereDiffTensor(new float[]{(float) meanVal}, new int[]{1}, List.of(this), bw, "mean");
             rt.exportShape = new int[]{1};
             // tape-of-tape: d(mean)/dx = 1/n broadcast; required for AD.grad().
-            double[] symFactor = new double[m];
-            Arrays.fill(symFactor, invN);
+            float[] symFactor = new float[m];
+            Arrays.fill(symFactor, (float) invN);
             int[] shapeCopy = shape().clone();
             rt.symbolicBackwardFn = g -> new IDiffTensor[]{
                 g.mul(IDiffTensor.constantTensor(symFactor, shapeCopy))
@@ -946,56 +1009,56 @@ GPU/HPC dispatch unchanged.
         int m = (int) x.value.totalSize();
         double total = 0;
         for (int i = 0; i < m; i++) total += value.linearGet(i);
-        double[] xData = x.value.toDoubleArray();
+        float[] xData = x.value.toFloatArray();
 
         // square().sum()
         if ("square".equals(opTag)) {
             Consumer<RereDiffTensor> bw = self -> {
-                double g = self.grad[0];
-                double[] dxBuf = AutodiffBufferPool.acquire(m);
-                for (int i = 0; i < m; i++) dxBuf[i] = 2.0 * g * xData[i];
+                float g = self.grad[0];
+                float[] dxBuf = FloatAutodiffBufferPool.acquire(m);
+                for (int i = 0; i < m; i++) dxBuf[i] = 2.0f * g * xData[i];
                 x.accGradFromPooled(dxBuf, m);
             };
-            RereDiffTensor r = new RereDiffTensor(new double[]{total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("square", "sum"));
+            RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("square", "sum"));
             r.exportShape = x.shape();
             // Symbolic backward for tape-of-tape: d/dx 2*x = 2, use x_ref for
             // chain-rule propagation. 2.0 * g broadcast via scalar-op mul.
             RereDiffTensor xRefSq = x;
-            r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(2.0).mul(xRefSq)};
+            r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(2.0f).mul(xRefSq)};
             return r;
         }
         // relu().sum()
         if ("relu".equals(opTag)) {
             Consumer<RereDiffTensor> bw = self -> {
-                double g = self.grad[0];
-                double[] dxBuf = AutodiffBufferPool.acquire(m);
+                float g = self.grad[0];
+                float[] dxBuf = FloatAutodiffBufferPool.acquire(m);
                 for (int i = 0; i < m; i++) dxBuf[i] = xData[i] > 0 ? g : 0;
                 x.accGradFromPooled(dxBuf, m);
             };
-            RereDiffTensor r = new RereDiffTensor(new double[]{total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("relu", "sum"));
+            RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("relu", "sum"));
             r.exportShape = x.shape();
-            double[] reluFactor = new double[m];
-            for (int i = 0; i < m; i++) reluFactor[i] = xData[i] > 0 ? 1.0 : 0.0;
+            float[] reluFactor = new float[m];
+            for (int i = 0; i < m; i++) reluFactor[i] = xData[i] > 0 ? 1.0f : 0.0f;
             // tape-of-tape: d²relu/dx² = 0. Connect factor to x via mul(0)
             // so gradient can flow (as zero) back to primal variables.
-            double[] rfCopy = reluFactor;
+            float[] rfCopy = reluFactor;
             int[] rfShape = x.shape().clone();
             RereDiffTensor xRefRelu = x;
             r.symbolicBackwardFn = g -> new IDiffTensor[]{
-                g.mul(xRefRelu.mul(0.0).add(IDiffTensor.constantTensor(rfCopy, rfShape)))
+                g.mul(xRefRelu.mul(0.0f).add(IDiffTensor.constantTensor(rfCopy, rfShape)))
             };
             return r;
         }
         // exp().sum()
         if ("exp".equals(opTag)) {
-            double[] eData = value.toDoubleArray(); // already computed exp(x)
+            float[] eData = value.toFloatArray(); // already computed exp(x)
             Consumer<RereDiffTensor> bw = self -> {
-                double g = self.grad[0];
-                double[] dxBuf = AutodiffBufferPool.acquire(m);
+                float g = self.grad[0];
+                float[] dxBuf = FloatAutodiffBufferPool.acquire(m);
                 for (int i = 0; i < m; i++) dxBuf[i] = g * eData[i];
                 x.accGradFromPooled(dxBuf, m);
             };
-            RereDiffTensor r = new RereDiffTensor(new double[]{total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("exp", "sum"));
+            RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("exp", "sum"));
             r.exportShape = x.shape();
             // tape-of-tape: d²(exp(x)·sum)/dx² = exp(x). Use x.exp() to preserve
             // graph connection for MixedMode.hvp().
@@ -1005,21 +1068,21 @@ GPU/HPC dispatch unchanged.
         }
         // sigmoid().sum()
         if ("sigmoid".equals(opTag)) {
-            double[] sData = value.toDoubleArray(); // sigmoid(x)
+            float[] sData = value.toFloatArray(); // sigmoid(x)
             Consumer<RereDiffTensor> bw = self -> {
-                double g = self.grad[0];
-                double[] dxBuf = AutodiffBufferPool.acquire(m);
-                for (int i = 0; i < m; i++) dxBuf[i] = g * sData[i] * (1.0 - sData[i]);
+                float g = self.grad[0];
+                float[] dxBuf = FloatAutodiffBufferPool.acquire(m);
+                for (int i = 0; i < m; i++) dxBuf[i] = g * sData[i] * (1.0f - sData[i]);
                 x.accGradFromPooled(dxBuf, m);
             };
-            RereDiffTensor r = new RereDiffTensor(new double[]{total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("sigmoid", "sum"));
+            RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("sigmoid", "sum"));
             r.exportShape = x.shape();
             // tape-of-tape: d²σ(x)/dx² = σ(x)(1-σ(x))(1-2σ(x)).
             // Use tensor ops on x so MixedMode.hvp() gradients flow back.
             RereDiffTensor xRefSig = x;
             r.symbolicBackwardFn = g -> {
                 IDiffTensor s = xRefSig.sigmoid();
-                return new IDiffTensor[]{ g.mul(s).mul(s.neg().add(1.0)) };
+                return new IDiffTensor[]{ g.mul(s).mul(s.neg().add(1.0f)) };
             };
             return r;
         }
@@ -1028,42 +1091,42 @@ GPU/HPC dispatch unchanged.
             // sign(x): +1 for x>0, -1 for x<0, 0 for x=0 (subgradient at 0).
             // Computed ONCE at forward and reused by both backward and symbolic backward
             // (BUG-6: previously recomputed per backward pass and again for absFactor).
-            double[] signArr = COMPUTER.universalOperate(xData, UniversalOperation.SIGN, 0);
+            float[] signArr = COMPUTER.universalOperate(xData, UniversalOperation.SIGN, 0);
             Consumer<RereDiffTensor> bw = self -> {
-                double g = self.grad[0];
-                double[] grad = COMPUTER.binaryOperate(signArr, g, BinaryOperation.MULTIPLY);
+                float g = self.grad[0];
+                float[] grad = COMPUTER.binaryOperate(signArr, g, BinaryOperation.MULTIPLY);
                 x.accGradFromPooled(grad, m);
             };
-            RereDiffTensor r = new RereDiffTensor(new double[]{total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("abs", "sum"));
+            RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("abs", "sum"));
             r.exportShape = x.shape();
             // d²abs/dx² = 0 (Dirac delta at x=0, zero everywhere else).
             // Zeroed via mul(0); factor values are irrelevant except x=0 convention.
             // tape-of-tape: d²abs/dx² = 0. Connect factor to x via mul(0).
-            double[] afCopy = signArr;
+            float[] afCopy = signArr;
             int[] afShape = x.shape().clone();
             RereDiffTensor xRefAbs = x;
             r.symbolicBackwardFn = g -> new IDiffTensor[]{
-                g.mul(xRefAbs.mul(0.0).add(IDiffTensor.constantTensor(afCopy, afShape)))
+                g.mul(xRefAbs.mul(0.0f).add(IDiffTensor.constantTensor(afCopy, afShape)))
             };
             return r;
         }
         // tanh().sum()
         if ("tanh".equals(opTag)) {
-            double[] tData = value.toDoubleArray(); // tanh(x)
+            float[] tData = value.toFloatArray(); // tanh(x)
             Consumer<RereDiffTensor> bw = self -> {
-                double g = self.grad[0];
-                double[] dxBuf = AutodiffBufferPool.acquire(m);
-                for (int i = 0; i < m; i++) dxBuf[i] = g * (1.0 - tData[i] * tData[i]);
+                float g = self.grad[0];
+                float[] dxBuf = FloatAutodiffBufferPool.acquire(m);
+                for (int i = 0; i < m; i++) dxBuf[i] = g * (1.0f - tData[i] * tData[i]);
                 x.accGradFromPooled(dxBuf, m);
             };
-            RereDiffTensor r = new RereDiffTensor(new double[]{total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("tanh", "sum"));
+            RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("tanh", "sum"));
             r.exportShape = x.shape();
             // tape-of-tape: d²tanh(x)/dx² = -2·tanh(x)·(1-tanh²(x)).
             // Use tensor ops on x so MixedMode.hvp() gradients flow back.
             RereDiffTensor xRefTanh = x;
             r.symbolicBackwardFn = g -> {
                 IDiffTensor t = xRefTanh.tanh();
-                return new IDiffTensor[]{ g.mul(t.square().neg().add(1.0)) };
+                return new IDiffTensor[]{ g.mul(t.square().neg().add(1.0f)) };
             };
             return r;
         }
@@ -1071,37 +1134,37 @@ GPU/HPC dispatch unchanged.
         if ("silu".equals(opTag)) {
             // d(silu)/dx = σ(x) + x·σ(x)·(1-σ(x)); compute the factor ONCE at forward
             // and reuse in backward (PERF-5: previously recomputed Math.exp per backward).
-            double[] siluFactor = new double[m];
+            float[] siluFactor = new float[m];
             for (int i = 0; i < m; i++) {
-                double xi = xData[i];
-                double sig = 1.0 / (1.0 + Math.exp(-xi));
-                siluFactor[i] = sig + xi * sig * (1.0 - sig);
+                float xi = xData[i];
+                float sig = (float)(1.0 / (1.0 + Math.exp(-xi)));
+                siluFactor[i] = sig + xi * sig * (1.0f - sig);
             }
             Consumer<RereDiffTensor> bw = self -> {
-                double g = self.grad[0];
-                double[] dxBuf = AutodiffBufferPool.acquire(m);
+                float g = self.grad[0];
+                float[] dxBuf = FloatAutodiffBufferPool.acquire(m);
                 for (int i = 0; i < m; i++) dxBuf[i] = g * siluFactor[i];
                 x.accGradFromPooled(dxBuf, m);
             };
-            RereDiffTensor r = new RereDiffTensor(new double[]{total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("silu", "sum"));
+            RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("silu", "sum"));
             r.exportShape = x.shape();
             // tape-of-tape: use tensor ops on x so MixedMode.hvp() gradients flow back.
             RereDiffTensor xRefSilu = x;
             r.symbolicBackwardFn = g -> {
                 IDiffTensor s = xRefSilu.sigmoid();
-                return new IDiffTensor[]{ g.mul(s.add(xRefSilu.mul(s).mul(s.neg().add(1.0)))) };
+                return new IDiffTensor[]{ g.mul(s.add(xRefSilu.mul(s).mul(s.neg().add(1.0f)))) };
             };
             return r;
         }
         // log().sum()
         if ("log".equals(opTag)) {
             Consumer<RereDiffTensor> bw = self -> {
-                double g = self.grad[0];
-                double[] dxBuf = AutodiffBufferPool.acquire(m);
+                float g = self.grad[0];
+                float[] dxBuf = FloatAutodiffBufferPool.acquire(m);
                 for (int i = 0; i < m; i++) dxBuf[i] = g / xData[i];
                 x.accGradFromPooled(dxBuf, m);
             };
-            RereDiffTensor r = new RereDiffTensor(new double[]{total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("log", "sum"));
+            RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("log", "sum"));
             r.exportShape = x.shape();
             // tape-of-tape: d²log(x)/dx² = -1/x². Use x.reciprocal() so
             // MixedMode.hvp() gradients flow back through the symbolic graph.
@@ -1115,12 +1178,12 @@ GPU/HPC dispatch unchanged.
         double scalarP = scalarParam; // capture scalarParam (exponent n)
         if ("pow".equals(opTag) && !Double.isNaN(scalarP)) {
             Consumer<RereDiffTensor> bw = self -> {
-                double g = self.grad[0];
-                double[] dxBuf = AutodiffBufferPool.acquire(m);
-                for (int i = 0; i < m; i++) dxBuf[i] = g * scalarP * Math.pow(xData[i], scalarP - 1);
+                float g = self.grad[0];
+                float[] dxBuf = FloatAutodiffBufferPool.acquire(m);
+                for (int i = 0; i < m; i++) dxBuf[i] = (float)(g * scalarP * Math.pow(xData[i], scalarP - 1));
                 x.accGradFromPooled(dxBuf, m);
             };
-            RereDiffTensor r = new RereDiffTensor(new double[]{total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("pow", "sum"));
+            RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("pow", "sum"));
             r.exportShape = x.shape();
             r.scalarParam = scalarP;  // op parameter (exponent), NOT batchSize
             // Symbolic backward for tape-of-tape: d/dx n*x^(n-1)
@@ -1130,11 +1193,11 @@ GPU/HPC dispatch unchanged.
             if (nCaptured == 1.0) {
                 r.symbolicBackwardFn = g -> new IDiffTensor[]{g};
             } else if (nCaptured == 2.0) {
-                r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(2.0).mul(xRefPw)};
+                r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(2.0f).mul(xRefPw)};
             } else if (nCaptured == 3.0) {
-                r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(3.0).mul(xRefPw.pow(2))};
+                r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(3.0f).mul(xRefPw.pow(2))};
             } else {
-                r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(nCaptured).mul(xRefPw.pow(nCaptured - 1))};
+                r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul((float) nCaptured).mul(xRefPw.pow((float)(nCaptured - 1)))};
             }
             return r;
         }
@@ -1143,26 +1206,26 @@ GPU/HPC dispatch unchanged.
             // d(gelu)/dx factor computed ONCE at forward and reused in backward
             // (PERF-5: previously Math.tanh recomputed per backward pass).
             int[] geluShape = x.shape().clone();
-            double[] geluFactor = new double[m];
+            float[] geluFactor = new float[m];
             for (int i = 0; i < m; i++) {
-                double xi = xData[i];
-                double c = 0.7978845608028654; // sqrt(2/PI)
-                double arg = c * (xi + 0.044715 * xi * xi * xi);
-                double t = Math.tanh(arg);
-                double dt = 1.0 - t * t;
-                double darg = c * (1.0 + 3.0 * 0.044715 * xi * xi);
-                geluFactor[i] = 0.5 * (1.0 + t) + 0.5 * xi * dt * darg;
+                float xi = xData[i];
+                float c = 0.7978845608028654f; // sqrt(2/PI)
+                float arg = c * (xi + 0.044715f * xi * xi * xi);
+                float t = (float) Math.tanh(arg);
+                float dt = 1.0f - t * t;
+                float darg = c * (1.0f + 3.0f * 0.044715f * xi * xi);
+                geluFactor[i] = 0.5f * (1.0f + t) + 0.5f * xi * dt * darg;
             }
             Consumer<RereDiffTensor> bw = self -> {
-                double g = self.grad[0];
-                double[] dxBuf = AutodiffBufferPool.acquire(m);
+                float g = self.grad[0];
+                float[] dxBuf = FloatAutodiffBufferPool.acquire(m);
                 for (int i = 0; i < m; i++) dxBuf[i] = g * geluFactor[i];
                 x.accGradFromPooled(dxBuf, m);
             };
-            RereDiffTensor r = new RereDiffTensor(new double[]{total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("gelu", "sum"));
+            RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("gelu", "sum"));
             r.exportShape = x.shape();
             RereDiffTensor xRefGelu = x;
-            r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(xRefGelu.mul(0.0).add(IDiffTensor.constantTensor(geluFactor, geluShape)))};
+            r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(xRefGelu.mul(0.0f).add(IDiffTensor.constantTensor(geluFactor, geluShape)))};
             return r;
         }
         // -- mish().sum() --
@@ -1170,24 +1233,24 @@ GPU/HPC dispatch unchanged.
             // d(mish)/dx factor computed ONCE at forward and reused in backward
             // (PERF-5: previously log1p/exp/tanh recomputed per backward pass).
             int[] mishShape = x.shape().clone();
-            double[] mishFactor = new double[m];
+            float[] mishFactor = new float[m];
             for (int i = 0; i < m; i++) {
-                double xi = xData[i];
-                double sp = Math.log1p(Math.exp(xi));
-                double t = Math.tanh(sp);
-                double sig = 1.0 / (1.0 + Math.exp(-xi));
-                mishFactor[i] = t + xi * (1.0 - t * t) * sig;
+                float xi = xData[i];
+                float sp = (float) Math.log1p(Math.exp(xi));
+                float t = (float) Math.tanh(sp);
+                float sig = (float)(1.0 / (1.0 + Math.exp(-xi)));
+                mishFactor[i] = t + xi * (1.0f - t * t) * sig;
             }
             Consumer<RereDiffTensor> bw = self -> {
-                double g = self.grad[0];
-                double[] dxBuf = AutodiffBufferPool.acquire(m);
+                float g = self.grad[0];
+                float[] dxBuf = FloatAutodiffBufferPool.acquire(m);
                 for (int i = 0; i < m; i++) dxBuf[i] = g * mishFactor[i];
                 x.accGradFromPooled(dxBuf, m);
             };
-            RereDiffTensor r = new RereDiffTensor(new double[]{total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("mish", "sum"));
+            RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("mish", "sum"));
             r.exportShape = x.shape();
             RereDiffTensor xRefMish = x;
-            r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(xRefMish.mul(0.0).add(IDiffTensor.constantTensor(mishFactor, mishShape)))};
+            r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(xRefMish.mul(0.0f).add(IDiffTensor.constantTensor(mishFactor, mishShape)))};
             return r;
         }
         // -- sin().sum() --
@@ -1197,18 +1260,18 @@ GPU/HPC dispatch unchanged.
             // no forward-captured pool scratch (C4: each backward pass allocates its
             // own grad array, released by accGradFromPooled).
             Consumer<RereDiffTensor> bw = self -> {
-                double g = self.grad[0];
-                double[] cosX = COMPUTER.universalOperate(xData, UniversalOperation.COS, 0);
-                double[] grad = COMPUTER.binaryOperate(cosX, g, BinaryOperation.MULTIPLY);
+                float g = self.grad[0];
+                float[] cosX = COMPUTER.universalOperate(xData, UniversalOperation.COS, 0);
+                float[] grad = COMPUTER.binaryOperate(cosX, g, BinaryOperation.MULTIPLY);
                 x.accGradFromPooled(grad, m);
             };
-            RereDiffTensor r = new RereDiffTensor(new double[]{total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("sin", "sum"));
+            RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("sin", "sum"));
             r.exportShape = x.shape();
             int[] sinShape = x.shape().clone();
-            double[] sinFactor = new double[m];
-            for (int i = 0; i < m; i++) sinFactor[i] = Math.cos(xData[i]);
+            float[] sinFactor = new float[m];
+            for (int i = 0; i < m; i++) sinFactor[i] = (float) Math.cos(xData[i]);
             RereDiffTensor xRefSin = x;
-            r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(xRefSin.mul(0.0).add(IDiffTensor.constantTensor(sinFactor, sinShape)))};
+            r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(xRefSin.mul(0.0f).add(IDiffTensor.constantTensor(sinFactor, sinShape)))};
             return r;
         }
         // -- cos().sum() --
@@ -1217,18 +1280,18 @@ GPU/HPC dispatch unchanged.
             // universalOperate(SIN) + binaryOperate(MULTIPLY by -g) — no hand-written
             // loop, no forward-captured pool scratch (C4).
             Consumer<RereDiffTensor> bw = self -> {
-                double g = self.grad[0];
-                double[] sinX = COMPUTER.universalOperate(xData, UniversalOperation.SIN, 0);
-                double[] grad = COMPUTER.binaryOperate(sinX, -g, BinaryOperation.MULTIPLY);
+                float g = self.grad[0];
+                float[] sinX = COMPUTER.universalOperate(xData, UniversalOperation.SIN, 0);
+                float[] grad = COMPUTER.binaryOperate(sinX, -g, BinaryOperation.MULTIPLY);
                 x.accGradFromPooled(grad, m);
             };
-            RereDiffTensor r = new RereDiffTensor(new double[]{total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("cos", "sum"));
+            RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("cos", "sum"));
             r.exportShape = x.shape();
             int[] cosShape = x.shape().clone();
-            double[] cosFactor = new double[m];
-            for (int i = 0; i < m; i++) cosFactor[i] = -Math.sin(xData[i]);
+            float[] cosFactor = new float[m];
+            for (int i = 0; i < m; i++) cosFactor[i] = (float)(-Math.sin(xData[i]));
             RereDiffTensor xRefCos = x;
-            r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(xRefCos.mul(0.0).add(IDiffTensor.constantTensor(cosFactor, cosShape)))};
+            r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(xRefCos.mul(0.0f).add(IDiffTensor.constantTensor(cosFactor, cosShape)))};
             return r;
         }
         // -- leakyRelu().sum() --
@@ -1236,18 +1299,18 @@ GPU/HPC dispatch unchanged.
             double alpha = Double.isNaN(scalarParam) ? 0.01 : scalarParam;
             double a = alpha;
             Consumer<RereDiffTensor> bw = self -> {
-                double g = self.grad[0];
-                double[] dxBuf = AutodiffBufferPool.acquire(m);
-                for (int i = 0; i < m; i++) dxBuf[i] = xData[i] > 0 ? g : g * a;
+                float g = self.grad[0];
+                float[] dxBuf = FloatAutodiffBufferPool.acquire(m);
+                for (int i = 0; i < m; i++) dxBuf[i] = xData[i] > 0 ? g : (float)(g * a);
                 x.accGradFromPooled(dxBuf, m);
             };
-            RereDiffTensor r = new RereDiffTensor(new double[]{total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("leakyRelu", "sum"));
+            RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("leakyRelu", "sum"));
             r.exportShape = x.shape();
             int[] lrShape = x.shape().clone();
-            double[] lrFactor = new double[m];
-            for (int i = 0; i < m; i++) lrFactor[i] = xData[i] > 0 ? 1.0 : a;
+            float[] lrFactor = new float[m];
+            for (int i = 0; i < m; i++) lrFactor[i] = xData[i] > 0 ? 1.0f : (float) a;
             RereDiffTensor xRefLR = x;
-            r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(xRefLR.mul(0.0).add(IDiffTensor.constantTensor(lrFactor, lrShape)))};
+            r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(xRefLR.mul(0.0f).add(IDiffTensor.constantTensor(lrFactor, lrShape)))};
             return r;
         }
         // -- elu().sum() --
@@ -1255,18 +1318,18 @@ GPU/HPC dispatch unchanged.
             double alpha = Double.isNaN(scalarParam) ? 1.0 : scalarParam;
             double a = alpha;
             Consumer<RereDiffTensor> bw = self -> {
-                double g = self.grad[0];
-                double[] dxBuf = AutodiffBufferPool.acquire(m);
-                for (int i = 0; i < m; i++) dxBuf[i] = xData[i] > 0 ? g : g * a * Math.exp(xData[i]);
+                float g = self.grad[0];
+                float[] dxBuf = FloatAutodiffBufferPool.acquire(m);
+                for (int i = 0; i < m; i++) dxBuf[i] = xData[i] > 0 ? g : (float)(g * a * Math.exp(xData[i]));
                 x.accGradFromPooled(dxBuf, m);
             };
-            RereDiffTensor r = new RereDiffTensor(new double[]{total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("elu", "sum"));
+            RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("elu", "sum"));
             r.exportShape = x.shape();
             int[] eluShape = x.shape().clone();
-            double[] eluFactor = new double[m];
-            for (int i = 0; i < m; i++) eluFactor[i] = xData[i] > 0 ? 1.0 : a * Math.exp(xData[i]);
+            float[] eluFactor = new float[m];
+            for (int i = 0; i < m; i++) eluFactor[i] = xData[i] > 0 ? 1.0f : (float)(a * Math.exp(xData[i]));
             RereDiffTensor xRefElu = x;
-            r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(xRefElu.mul(0.0).add(IDiffTensor.constantTensor(eluFactor, eluShape)))};
+            r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(xRefElu.mul(0.0f).add(IDiffTensor.constantTensor(eluFactor, eluShape)))};
             return r;
         }
         // -- selu().sum() --
@@ -1274,40 +1337,42 @@ GPU/HPC dispatch unchanged.
             final double seluLambda = 1.0507009873554804934193349852946;
             final double seluAlpha = 1.6732632423543772848170429916717;
             Consumer<RereDiffTensor> bw = self -> {
-                double g = self.grad[0];
-                double[] dxBuf = AutodiffBufferPool.acquire(m);
+                float g = self.grad[0];
+                float[] dxBuf = FloatAutodiffBufferPool.acquire(m);
                 for (int i = 0; i < m; i++)
-                    dxBuf[i] = xData[i] > 0 ? g * seluLambda : g * seluLambda * seluAlpha * Math.exp(xData[i]);
+                    dxBuf[i] = xData[i] > 0 ? (float)(g * seluLambda) : (float)(g * seluLambda * seluAlpha * Math.exp(xData[i]));
                 x.accGradFromPooled(dxBuf, m);
             };
-            RereDiffTensor r = new RereDiffTensor(new double[]{total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("selu", "sum"));
+            RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("selu", "sum"));
             r.exportShape = x.shape();
             int[] seluShape = x.shape().clone();
-            double[] seluFactor = new double[m];
+            float[] seluFactor = new float[m];
             for (int i = 0; i < m; i++)
-                seluFactor[i] = xData[i] > 0 ? seluLambda : seluLambda * seluAlpha * Math.exp(xData[i]);
+                seluFactor[i] = xData[i] > 0 ? (float) seluLambda : (float)(seluLambda * seluAlpha * Math.exp(xData[i]));
             RereDiffTensor xRefSelu = x;
-            r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(xRefSelu.mul(0.0).add(IDiffTensor.constantTensor(seluFactor, seluShape)))};
+            r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(xRefSelu.mul(0.0f).add(IDiffTensor.constantTensor(seluFactor, seluShape)))};
             return r;
         }
         // -- softplus().sum() --
         if ("softplus".equals(opTag)) {
-            // d/dx softplus(x) = sigmoid(x); scale by upstream grad g. Accelerated
-            // via universalOperate(SIGMOID) + binaryOperate(MULTIPLY) — no hand-written
-            // loop, no forward-captured pool scratch (C4).
+            // d/dx softplus(x; beta) = sigmoid(beta*x); scale by upstream grad g.
+            // beta is stored in scalarParam by DiffTensorUnary.softplus().
+            double spBeta = Double.isNaN(scalarParam) ? 1.0 : scalarParam;
+            float[] bxData = new float[m];
+            for (int i = 0; i < m; i++) bxData[i] = (float)(spBeta * xData[i]);
             Consumer<RereDiffTensor> bw = self -> {
-                double g = self.grad[0];
-                double[] sig = COMPUTER.universalOperate(xData, UniversalOperation.SIGMOID, 0);
-                double[] grad = COMPUTER.binaryOperate(sig, g, BinaryOperation.MULTIPLY);
+                float g = self.grad[0];
+                float[] sig = COMPUTER.universalOperate(bxData, UniversalOperation.SIGMOID, 0);
+                float[] grad = COMPUTER.binaryOperate(sig, g, BinaryOperation.MULTIPLY);
                 x.accGradFromPooled(grad, m);
             };
-            RereDiffTensor r = new RereDiffTensor(new double[]{total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("softplus", "sum"));
+            RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("softplus", "sum"));
             r.exportShape = x.shape();
             int[] spShape = x.shape().clone();
-            double[] spFactor = new double[m];
-            for (int i = 0; i < m; i++) spFactor[i] = 1.0 / (1.0 + Math.exp(-xData[i]));
+            float[] spFactor = new float[m];
+            for (int i = 0; i < m; i++) spFactor[i] = (float)(1.0 / (1.0 + Math.exp(-bxData[i])));
             RereDiffTensor xRefSP = x;
-            r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(xRefSP.mul(0.0).add(IDiffTensor.constantTensor(spFactor, spShape)))};
+            r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(xRefSP.mul(0.0f).add(IDiffTensor.constantTensor(spFactor, spShape)))};
             return r;
         }
         // -- hardtanh().sum() --
@@ -1316,18 +1381,18 @@ GPU/HPC dispatch unchanged.
             double hmax = Double.isNaN(scalarParam2) ? 1.0 : scalarParam2;
             double mn = hmin, mx = hmax;
             Consumer<RereDiffTensor> bw = self -> {
-                double g = self.grad[0];
-                double[] dxBuf = AutodiffBufferPool.acquire(m);
+                float g = self.grad[0];
+                float[] dxBuf = FloatAutodiffBufferPool.acquire(m);
                 for (int i = 0; i < m; i++) dxBuf[i] = (xData[i] >= mn && xData[i] <= mx) ? g : 0;
                 x.accGradFromPooled(dxBuf, m);
             };
-            RereDiffTensor r = new RereDiffTensor(new double[]{total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("hardtanh", "sum"));
+            RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("hardtanh", "sum"));
             r.exportShape = x.shape();
             int[] htShape = x.shape().clone();
-            double[] htFactor = new double[m];
-            for (int i = 0; i < m; i++) htFactor[i] = (xData[i] >= mn && xData[i] <= mx) ? 1.0 : 0.0;
+            float[] htFactor = new float[m];
+            for (int i = 0; i < m; i++) htFactor[i] = (xData[i] >= mn && xData[i] <= mx) ? 1.0f : 0.0f;
             RereDiffTensor xRefHT = x;
-            r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(xRefHT.mul(0.0).add(IDiffTensor.constantTensor(htFactor, htShape)))};
+            r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(xRefHT.mul(0.0f).add(IDiffTensor.constantTensor(htFactor, htShape)))};
             return r;
         }
         return null;
@@ -1344,29 +1409,29 @@ GPU/HPC dispatch unchanged.
         int reduce = s[dim];
         int inner = 1;
         for (int i = dim + 1; i < rank(); i++) inner *= s[i];
-        int total = outer * reduce * inner;
+        int total = (int) Math.min((long) outer * reduce * inner, Integer.MAX_VALUE);
         int resultLen = outer * inner;
-        double[] xData = x.value.toDoubleArray();
-        double[] vals = value.toDoubleArray();
+        float[] xData = x.value.toFloatArray();
+        float[] vals = value.toFloatArray();
 
         int fOuter = outer, fReduce = reduce, fInner = inner;
         int[] resultShape = reducedShape(dim, keepdim);
 
         // Compute actual reduce-sum result from current value (already computed in forward)
-        double[] result = new double[resultLen];
+        float[] result = new float[resultLen];
         for (int o = 0; o < fOuter; o++) {
             for (int i = 0; i < fInner; i++) {
                 double sum = 0;
                 for (int r = 0; r < fReduce; r++)
                     sum += vals[(o * fReduce + r) * fInner + i];
-                result[o * fInner + i] = sum;
+                result[o * fInner + i] = (float) sum;
             }
         }
 
         // -- square().sum(dim) --
         if ("square".equals(opTag)) {
             RereDiffTensor r = buildFusedSumDim(x, result, resultShape, dim, keepdim, GraphOpSchema.FusedTag.of("square", "sum"),
-                (g, xv) -> g * 2.0 * xv, xData, fOuter, fReduce, fInner, total);
+                (g, xv) -> g * 2.0f * xv, xData, fOuter, fReduce, fInner, total);
             return r;
         }
         // -- relu().sum(dim) --
@@ -1377,23 +1442,23 @@ GPU/HPC dispatch unchanged.
         }
         // -- exp().sum(dim) --
         if ("exp".equals(opTag)) {
-            double[] eData = value.toDoubleArray();
+            float[] eData = value.toFloatArray();
             RereDiffTensor r = buildFusedSumDim(x, result, resultShape, dim, keepdim, GraphOpSchema.FusedTag.of("exp", "sum"),
                 (g, xv) -> g * Math.exp(xv), xData, fOuter, fReduce, fInner, total);
             // Override: use the exp(x) values for backward factor
-            double[] expFactor = new double[total];
+            float[] expFactor = new float[total];
             for (int i = 0; i < total; i++) expFactor[i] = eData[i];
             r.symbolicBackwardFn = DiffTensorUtil.dimSumGradFn(x.shape(), dim, expFactor, x);
             return r;
         }
         // -- sigmoid().sum(dim) --
         if ("sigmoid".equals(opTag)) {
-            double[] sigData = value.toDoubleArray();
+            float[] sigData = value.toFloatArray();
             RereDiffTensor rt = buildFusedSumDim(x, result, resultShape, dim, keepdim, GraphOpSchema.FusedTag.of("sigmoid", "sum"),
-                (g, xv) -> { double sv = 1.0/(1.0+Math.exp(-xv)); return g * sv * (1-sv); },
+                (g, xv) -> { float sv = (float)(1.0/(1.0+Math.exp(-xv))); return g * sv * (1.0f-sv); },
                 xData, fOuter, fReduce, fInner, total);
-            double[] sigFactor = new double[total];
-            for (int i = 0; i < total; i++) { double sv = sigData[i]; sigFactor[i] = sv * (1-sv); }
+            float[] sigFactor = new float[total];
+            for (int i = 0; i < total; i++) { float sv = sigData[i]; sigFactor[i] = sv * (1.0f-sv); }
             rt.symbolicBackwardFn = DiffTensorUtil.dimSumGradFn(x.shape(), dim, sigFactor, x);
             return rt;
         }
@@ -1406,14 +1471,14 @@ GPU/HPC dispatch unchanged.
         // -- tanh().sum(dim) --
         if ("tanh".equals(opTag)) {
             RereDiffTensor r = buildFusedSumDim(x, result, resultShape, dim, keepdim, GraphOpSchema.FusedTag.of("tanh", "sum"),
-                (g, xv) -> { double t = Math.tanh(xv); return g * (1.0 - t*t); },
+                (g, xv) -> { float t = (float) Math.tanh(xv); return g * (1.0f - t*t); },
                 xData, fOuter, fReduce, fInner, total);
             return r;
         }
         // -- silu().sum(dim) --
         if ("silu".equals(opTag)) {
             RereDiffTensor r = buildFusedSumDim(x, result, resultShape, dim, keepdim, GraphOpSchema.FusedTag.of("silu", "sum"),
-                (g, xv) -> { double sig = 1.0/(1.0+Math.exp(-xv)); return g * (sig + xv * sig * (1-sig)); },
+                (g, xv) -> { float sig = (float)(1.0/(1.0+Math.exp(-xv))); return g * (sig + xv * sig * (1.0f-sig)); },
                 xData, fOuter, fReduce, fInner, total);
             return r;
         }
@@ -1436,12 +1501,12 @@ GPU/HPC dispatch unchanged.
         if ("gelu".equals(opTag)) {
             RereDiffTensor r = buildFusedSumDim(x, result, resultShape, dim, keepdim, GraphOpSchema.FusedTag.of("gelu", "sum"),
                 (g, xv) -> {
-                    double c = 0.7978845608028654;
-                    double arg = c * (xv + 0.044715 * xv * xv * xv);
-                    double t = Math.tanh(arg);
-                    double dt = 1.0 - t * t;
-                    double darg = c * (1.0 + 3.0 * 0.044715 * xv * xv);
-                    return g * (0.5 * (1.0 + t) + 0.5 * xv * dt * darg);
+                    float c = 0.7978845608028654f;
+                    float arg = (float)(c * (xv + 0.044715f * xv * xv * xv));
+                    float t = (float) Math.tanh(arg);
+                    float dt = 1.0f - t * t;
+                    float darg = (float)(c * (1.0f + 3.0f * 0.044715f * xv * xv));
+                    return g * (0.5f * (1.0f + t) + 0.5f * xv * dt * darg);
                 }, xData, fOuter, fReduce, fInner, total);
             return r;
         }
@@ -1449,10 +1514,10 @@ GPU/HPC dispatch unchanged.
         if ("mish".equals(opTag)) {
             RereDiffTensor r = buildFusedSumDim(x, result, resultShape, dim, keepdim, GraphOpSchema.FusedTag.of("mish", "sum"),
                 (g, xv) -> {
-                    double sp_m = Math.log1p(Math.exp(xv));
-                    double t = Math.tanh(sp_m);
-                    double sig = 1.0 / (1.0 + Math.exp(-xv));
-                    return g * (t + xv * (1.0 - t * t) * sig);
+                    float sp_m = (float) Math.log1p(Math.exp(xv));
+                    float t = (float) Math.tanh(sp_m);
+                    float sig = (float)(1.0 / (1.0 + Math.exp(-xv)));
+                    return g * (t + xv * (1.0f - t * t) * sig);
                 }, xData, fOuter, fReduce, fInner, total);
             return r;
         }
@@ -1492,8 +1557,10 @@ GPU/HPC dispatch unchanged.
         }
         // -- softplus().sum(dim) --
         if ("softplus".equals(opTag)) {
+            // d/dx softplus(x; beta) = sigmoid(beta*x); beta stored in scalarParam
+            double spBeta = Double.isNaN(scalarParam) ? 1.0 : scalarParam;
             RereDiffTensor r = buildFusedSumDim(x, result, resultShape, dim, keepdim, GraphOpSchema.FusedTag.of("softplus", "sum"),
-                (g, xv) -> g / (1.0 + Math.exp(-xv)), xData, fOuter, fReduce, fInner, total);
+                (g, xv) -> { float bx = (float)(spBeta * xv); return bx > 20 ? g : g / (1.0 + Math.exp(-bx)); }, xData, fOuter, fReduce, fInner, total);
             return r;
         }
         // -- hardtanh().sum(dim) --
@@ -1508,20 +1575,20 @@ GPU/HPC dispatch unchanged.
     }
 
     /** Build a fused unaryOp+sum(dim) graph node. Shared across all 9 patterns. */
-    public RereDiffTensor buildFusedSumDim(RereDiffTensor x, double[] result, int[] resultShape,
+    public RereDiffTensor buildFusedSumDim(RereDiffTensor x, float[] result, int[] resultShape,
                                              int dim, boolean keepdim, String tag,
-                                             DoubleBinaryOperator gradFn, double[] xData,
+                                             DoubleBinaryOperator gradFn, float[] xData,
                                              int outer, int reduce, int inner, int total) {
         Consumer<RereDiffTensor> bw = self -> {
             // Acquire scratch INSIDE the closure (released by accGradFromPooled) so
             // each backward pass owns its own buffer. Forward-time capture +
             // release-on-use caused use-after-free on graph reuse (VJP/retainGraph).
-            double[] dxBuf = AutodiffBufferPool.acquire(total);
+            float[] dxBuf = FloatAutodiffBufferPool.acquire(total);
             for (int o = 0; o < outer; o++) {
                 for (int r = 0; r < reduce; r++) {
                     for (int i = 0; i < inner; i++) {
                         int idx = (o * reduce + r) * inner + i;
-                        dxBuf[idx] = gradFn.applyAsDouble(self.grad[o * inner + i], xData[idx]);
+                        dxBuf[idx] = (float) gradFn.applyAsDouble(self.grad[o * inner + i], xData[idx]);
                     }
                 }
             }
@@ -1534,12 +1601,12 @@ GPU/HPC dispatch unchanged.
         node.scalarParam = dim;
         node.scalarParam2 = keepdim ? 1.0 : 0.0;
         // Build symbolic backward factor for higher-order AD
-        double[] factor = new double[total];
+        float[] factor = new float[total];
         for (int o = 0; o < outer; o++) {
             for (int k = 0; k < reduce; k++) {
                 for (int i = 0; i < inner; i++) {
                     int idx = (o * reduce + k) * inner + i;
-                    factor[idx] = gradFn.applyAsDouble(1.0, xData[idx]);
+                    factor[idx] = (float) gradFn.applyAsDouble(1.0f, xData[idx]);
                 }
             }
         }
@@ -1561,25 +1628,25 @@ GPU/HPC dispatch unchanged.
         int inner = 1;
         for (int i = dim + 1; i < rank(); i++) inner *= s[i];
         double invR = 1.0 / reduce;
-        double[] vals = value.toDoubleArray();
-        double[] sumResult = new double[outer * inner];
+        float[] vals = value.toFloatArray();
+        float[] sumResult = new float[outer * inner];
         for (int o = 0; o < outer; o++)
             for (int i = 0; i < inner; i++) {
                 double sum = 0;
                 for (int r = 0; r < reduce; r++)
                     sum += vals[(o * reduce + r) * inner + i];
-                sumResult[o * inner + i] = sum;
+                sumResult[o * inner + i] = (float) sum;
             }
         int[] resultShape = reducedShape(dim, keepdim);
-        int total = outer * reduce * inner;
-        double[] xData = x.value.toDoubleArray();
-        double[] result = new double[sumResult.length];
-        for (int i = 0; i < result.length; i++) result[i] = sumResult[i] * invR;
+        int total = (int) Math.min((long) outer * reduce * inner, Integer.MAX_VALUE);
+        float[] xData = x.value.toFloatArray();
+        float[] result = new float[sumResult.length];
+        for (int i = 0; i < result.length; i++) result[i] = (float)(sumResult[i] * invR);
 
         // -- square().mean(dim) --
         if ("square".equals(opTag)) {
             return buildFusedSumDim(x, result, resultShape, dim, keepdim, GraphOpSchema.FusedTag.of("square", "mean"),
-                (g, xv) -> g * invR * 2.0 * xv, xData, outer, reduce, inner, total);
+                (g, xv) -> g * invR * 2.0f * xv, xData, outer, reduce, inner, total);
         }
         // -- relu().mean(dim) --
         if ("relu".equals(opTag)) {
@@ -1588,22 +1655,22 @@ GPU/HPC dispatch unchanged.
         }
         // -- exp().mean(dim) --
         if ("exp".equals(opTag)) {
-            double[] eData = value.toDoubleArray();
+            float[] eData = value.toFloatArray();
             RereDiffTensor r = buildFusedSumDim(x, result, resultShape, dim, keepdim, GraphOpSchema.FusedTag.of("exp", "mean"),
                 (g, xv) -> g * invR * Math.exp(xv), xData, outer, reduce, inner, total);
-            double[] expFactor = new double[total];
-            for (int i = 0; i < total; i++) expFactor[i] = eData[i] * invR;
+            float[] expFactor = new float[total];
+            for (int i = 0; i < total; i++) expFactor[i] = (float)(eData[i] * invR);
             r.symbolicBackwardFn = DiffTensorUtil.dimSumGradFn(x.shape(), dim, expFactor, x);
             return r;
         }
         // -- sigmoid().mean(dim) --
         if ("sigmoid".equals(opTag)) {
-            double[] sigData = value.toDoubleArray();
+            float[] sigData = value.toFloatArray();
             RereDiffTensor r = buildFusedSumDim(x, result, resultShape, dim, keepdim, GraphOpSchema.FusedTag.of("sigmoid", "mean"),
-                (g, xv) -> { double sv = 1.0/(1.0+Math.exp(-xv)); return g * invR * sv * (1-sv); },
+                (g, xv) -> { float sv = (float)(1.0/(1.0+Math.exp(-xv))); return g * invR * sv * (1.0f-sv); },
                 xData, outer, reduce, inner, total);
-            double[] sigFactor = new double[total];
-            for (int i = 0; i < total; i++) { double sv = sigData[i]; sigFactor[i] = sv * (1-sv) * invR; }
+            float[] sigFactor = new float[total];
+            for (int i = 0; i < total; i++) { float sv = sigData[i]; sigFactor[i] = (float)(sv * (1.0f-sv) * invR); }
             r.symbolicBackwardFn = DiffTensorUtil.dimSumGradFn(x.shape(), dim, sigFactor, x);
             return r;
         }
@@ -1615,19 +1682,19 @@ GPU/HPC dispatch unchanged.
         // -- tanh().mean(dim) --
         if ("tanh".equals(opTag)) {
             return buildFusedSumDim(x, result, resultShape, dim, keepdim, GraphOpSchema.FusedTag.of("tanh", "mean"),
-                (g, xv) -> { double t = Math.tanh(xv); return g * invR * (1.0 - t*t); },
+                (g, xv) -> { float t = (float) Math.tanh(xv); return g * invR * (1.0f - t*t); },
                 xData, outer, reduce, inner, total);
         }
         // -- silu().mean(dim) --
         if ("silu".equals(opTag)) {
             return buildFusedSumDim(x, result, resultShape, dim, keepdim, GraphOpSchema.FusedTag.of("silu", "mean"),
-                (g, xv) -> { double sig = 1.0/(1.0+Math.exp(-xv)); return g * invR * (sig + xv * sig * (1-sig)); },
+                (g, xv) -> { float sig = (float)(1.0/(1.0+Math.exp(-xv))); return g * invR * (sig + xv * sig * (1.0f-sig)); },
                 xData, outer, reduce, inner, total);
         }
         // -- log().mean(dim) --
         if ("log".equals(opTag)) {
             return buildFusedSumDim(x, result, resultShape, dim, keepdim, GraphOpSchema.FusedTag.of("log", "mean"),
-                (g, xv) -> g * invR / Math.max(Math.abs(xv), 1e-15), xData, outer, reduce, inner, total);
+                (g, xv) -> g * invR / Math.max(Math.abs(xv), 1e-15f), xData, outer, reduce, inner, total);
         }
         // -- pow(n).mean(dim) --
         double spp = scalarParam;
@@ -1642,22 +1709,22 @@ GPU/HPC dispatch unchanged.
         if ("gelu".equals(opTag)) {
             return buildFusedSumDim(x, result, resultShape, dim, keepdim, GraphOpSchema.FusedTag.of("gelu", "mean"),
                 (g, xv) -> {
-                    double c = 0.7978845608028654;
-                    double arg = c * (xv + 0.044715 * xv * xv * xv);
-                    double t = Math.tanh(arg);
-                    double dt = 1.0 - t * t;
-                    double darg = c * (1.0 + 3.0 * 0.044715 * xv * xv);
-                    return g * invR * (0.5 * (1.0 + t) + 0.5 * xv * dt * darg);
+                    float c = 0.7978845608028654f;
+                    float arg = (float)(c * (xv + 0.044715f * xv * xv * xv));
+                    float t = (float) Math.tanh(arg);
+                    float dt = 1.0f - t * t;
+                    float darg = (float)(c * (1.0f + 3.0f * 0.044715f * xv * xv));
+                    return g * invR * (0.5f * (1.0f + t) + 0.5f * xv * dt * darg);
                 }, xData, outer, reduce, inner, total);
         }
         // -- mish().mean(dim) --
         if ("mish".equals(opTag)) {
             return buildFusedSumDim(x, result, resultShape, dim, keepdim, GraphOpSchema.FusedTag.of("mish", "mean"),
                 (g, xv) -> {
-                    double sp_m = Math.log1p(Math.exp(xv));
-                    double t = Math.tanh(sp_m);
-                    double sig = 1.0 / (1.0 + Math.exp(-xv));
-                    return g * invR * (t + xv * (1.0 - t * t) * sig);
+                    float sp_m = (float) Math.log1p(Math.exp(xv));
+                    float t = (float) Math.tanh(sp_m);
+                    float sig = (float)(1.0 / (1.0 + Math.exp(-xv)));
+                    return g * invR * (t + xv * (1.0f - t * t) * sig);
                 }, xData, outer, reduce, inner, total);
         }
         // -- sin().mean(dim) --
@@ -1692,8 +1759,10 @@ GPU/HPC dispatch unchanged.
         }
         // -- softplus().mean(dim) --
         if ("softplus".equals(opTag)) {
+            // d/dx softplus(x; beta) = sigmoid(beta*x); beta stored in scalarParam
+            double spBeta = Double.isNaN(scalarParam) ? 1.0 : scalarParam;
             return buildFusedSumDim(x, result, resultShape, dim, keepdim, GraphOpSchema.FusedTag.of("softplus", "mean"),
-                (g, xv) -> g * invR / (1.0 + Math.exp(-xv)), xData, outer, reduce, inner, total);
+                (g, xv) -> { float bx = (float)(spBeta * xv); return bx > 20 ? g * invR : g * invR / (1.0 + Math.exp(-bx)); }, xData, outer, reduce, inner, total);
         }
         // -- hardtanh().mean(dim) --
         if ("hardtanh".equals(opTag)) {
@@ -1720,19 +1789,19 @@ GPU/HPC dispatch unchanged.
     @Override public IDiffTensor arctan() { return DiffTensorUnary.arctan(this); }
     @Override public IDiffTensor sinh() { return DiffTensorUnary.sinh(this); }
     @Override public IDiffTensor cosh() { return DiffTensorUnary.cosh(this); }
-    @Override public IDiffTensor remainder(double divisor) { return DiffTensorUnary.remainder(this, divisor); }
+    @Override public IDiffTensor remainder(float divisor) { return DiffTensorUnary.remainder(this, divisor); }
     @Override public IDiffTensor sigmoid() { return DiffTensorUnary.sigmoid(this); }
     @Override public IDiffTensor relu() { return DiffTensorUnary.relu(this); }
     @Override public IDiffTensor square() { return DiffTensorUnary.square(this); }
-    @Override public IDiffTensor pow(double n) { return DiffTensorUnary.pow(this, n); }
-    @Override public IDiffTensor clamp(double min, double max) { return DiffTensorUnary.clamp(this, min, max); }
+    @Override public IDiffTensor pow(float n) { return DiffTensorUnary.pow(this, n); }
+    @Override public IDiffTensor clamp(float min, float max) { return DiffTensorUnary.clamp(this, min, max); }
     @Override public IDiffTensor tanh() { return DiffTensorUnary.tanh(this); }
     @Override public IDiffTensor silu() { return DiffTensorUnary.silu(this); }
     @Override public IDiffTensor gelu() { return DiffTensorUnary.gelu(this); }
-    @Override public IDiffTensor softplus(double beta) { return DiffTensorUnary.softplus(this, beta); }
+    @Override public IDiffTensor softplus(float beta) { return DiffTensorUnary.softplus(this, beta); }
     @Override public IDiffTensor mish() { return DiffTensorUnary.mish(this); }
-    @Override public IDiffTensor elu(double alpha) { return DiffTensorUnary.elu(this, alpha); }
-    @Override public IDiffTensor leakyRelu(double alpha) { return DiffTensorUnary.leakyRelu(this, alpha); }
+    @Override public IDiffTensor elu(float alpha) { return DiffTensorUnary.elu(this, alpha); }
+    @Override public IDiffTensor leakyRelu(float alpha) { return DiffTensorUnary.leakyRelu(this, alpha); }
     @Override public IDiffTensor selu() { return DiffTensorUnary.selu(this); }
     @Override public IDiffTensor erf() { return DiffTensorUnary.erf(this); }
     @Override public IDiffTensor round() { return DiffTensorUnary.round(this); }
@@ -1740,25 +1809,25 @@ GPU/HPC dispatch unchanged.
     @Override public IDiffTensor ceil() { return DiffTensorUnary.ceil(this); }
     @Override public IDiffTensor sign() { return DiffTensorUnary.sign(this); }
     public IDiffTensor trunc() { return DiffTensorUnary.trunc(this); }
-    @Override public IDiffTensor hardtanh(double minVal, double maxVal) { return DiffTensorUnary.hardtanh(this, minVal, maxVal); }
-    @Override public IDiffTensor dropout(double p) { return DiffTensorUnary.dropout(this, p); }
+    @Override public IDiffTensor hardtanh(float minVal, float maxVal) { return DiffTensorUnary.hardtanh(this, minVal, maxVal); }
+    @Override public IDiffTensor dropout(float p) { return DiffTensorUnary.dropout(this, p); }
 
     // ==================== Element-wise binary ops — scalar ====================
 
-    @Override public IDiffTensor add(double scalar) { return DiffTensorBinary.add(this, scalar); }
-    @Override public IDiffTensor sub(double scalar) { return DiffTensorBinary.sub(this, scalar); }
-    @Override public IDiffTensor mul(double scalar) { return DiffTensorBinary.mul(this, scalar); }
-    @Override public IDiffTensor div(double scalar) { return DiffTensorBinary.div(this, scalar); }
-    @Override public IDiffTensor rsub(double scalar) { return DiffTensorBinary.rsub(this, scalar); }
-    @Override public IDiffTensor rdiv(double scalar) { return DiffTensorBinary.rdiv(this, scalar); }
+    @Override public IDiffTensor add(float scalar) { return DiffTensorBinary.add(this, scalar); }
+    @Override public IDiffTensor sub(float scalar) { return DiffTensorBinary.sub(this, scalar); }
+    @Override public IDiffTensor mul(float scalar) { return DiffTensorBinary.mul(this, scalar); }
+    @Override public IDiffTensor div(float scalar) { return DiffTensorBinary.div(this, scalar); }
+    @Override public IDiffTensor rsub(float scalar) { return DiffTensorBinary.rsub(this, scalar); }
+    @Override public IDiffTensor rdiv(float scalar) { return DiffTensorBinary.rdiv(this, scalar); }
     @Override public IDiffTensor reciprocal() { return DiffTensorBinary.reciprocal(this); }
 
     // ==================== Element-wise binary ops — tensor ====================
 
-    @Override public IDiffTensor add(IDoubleTensor other) { return DiffTensorBinary.add(this, other); }
-    @Override public IDiffTensor sub(IDoubleTensor other) { return DiffTensorBinary.sub(this, other); }
-    @Override public IDiffTensor mul(IDoubleTensor other) { return DiffTensorBinary.mul(this, other); }
-    @Override public IDiffTensor div(IDoubleTensor other) { return DiffTensorBinary.div(this, other); }
+    @Override public IDiffTensor add(IFloatTensor other) { return DiffTensorBinary.add(this, other); }
+    @Override public IDiffTensor sub(IFloatTensor other) { return DiffTensorBinary.sub(this, other); }
+    @Override public IDiffTensor mul(IFloatTensor other) { return DiffTensorBinary.mul(this, other); }
+    @Override public IDiffTensor div(IFloatTensor other) { return DiffTensorBinary.div(this, other); }
 
 
     // ==================== View ops ====================
@@ -1793,11 +1862,11 @@ GPU/HPC dispatch unchanged.
 
     // ==================== Full reductions ====================
 
-    @Override public double sumAll() { return value.sumAll(); }
-    @Override public double meanAll() { return value.meanAll(); }
-    @Override public double maxAll() { return value.maxAll(); }
-    @Override public double minAll() { return value.minAll(); }
-    @Override public double prodAll() { return value.prodAll(); }
+    @Override public float sumAll() { return value.sumAll(); }
+    @Override public float meanAll() { return value.meanAll(); }
+    @Override public float maxAll() { return value.maxAll(); }
+    @Override public float minAll() { return value.minAll(); }
+    @Override public float prodAll() { return value.prodAll(); }
 
     // ==================== Softmax / logSoftmax ====================
 
@@ -1805,7 +1874,7 @@ GPU/HPC dispatch unchanged.
 
     @Override public IDiffTensor logSoftmax(int dim) { return DiffTensorSoftmax.logSoftmax(this, dim); }
 
-    @Override public IDiffTensor softmaxCrossEntropy(IDoubleTensor labels, int dim) { return DiffTensorSoftmax.softmaxCrossEntropy(this, labels, dim); }
+    @Override public IDiffTensor softmaxCrossEntropy(IFloatTensor labels, int dim) { return DiffTensorSoftmax.softmaxCrossEntropy(this, toDouble(labels), dim); }
 
     /**
      * Fused softmax + cross-entropy with sparse integer labels (class indices).
@@ -1833,11 +1902,11 @@ GPU/HPC dispatch unchanged.
 
     // ==================== Matrix ops ====================
 
-    @Override public IDiffTensor mmul(IDoubleTensor other) { return DiffTensorMatrix.mmul(this, other); }
+    @Override public IDiffTensor mmul(IFloatTensor other) { return DiffTensorMatrix.mmul(this, toDouble(other)); }
 
-    @Override public IDiffTensor bmm(IDoubleTensor other) { return DiffTensorMatrix.bmm(this, other); }
+    @Override public IDiffTensor bmm(IFloatTensor other) { return DiffTensorMatrix.bmm(this, toDouble(other)); }
 
-    @Override public IDiffTensor einsum(String subscript, IDoubleTensor... others) { return DiffTensorMatrix.einsum(this, subscript, others); }
+    @Override public IDiffTensor einsum(String subscript, IFloatTensor... others) { return DiffTensorMatrix.einsum(this, subscript, toDoubleArray(others)); }
 
     private IDiffTensor einsumPair(String subscript, IDiffTensor other) {
         EinsumParser.EinsumSpec spec = EinsumParser.parse(subscript, shape(), other.shape());
@@ -1847,7 +1916,7 @@ GPU/HPC dispatch unchanged.
             return mul(other);
         }
 
-        // Per-slice batch loop using DoubleFlatGemm for forward, custom backward for autodiff.
+        // Per-slice batch loop using FloatFlatGemm for forward, custom backward for autodiff.
         // bmm([B*keptA,1,J]@[B,J,K]) doesn't work because bmm M=1 (not keptA).
         int B = 1, keptA = 1, K = 1;
         for (char c : spec.inputLabels[0].toCharArray()) {
@@ -1865,19 +1934,19 @@ GPU/HPC dispatch unchanged.
             contractSize *= spec.axisSizes.get(c);
         }
 
-        double[] aData = value.toDoubleArray();
-        IDoubleTensor bVal = (other instanceof RereDiffTensor rt) ? rt.value
+        float[] aData = value.toFloatArray();
+        IFloatTensor bVal = (other instanceof RereDiffTensor rt) ? rt.value
             : (other instanceof IDiffTensor dt) ? dt.detach() : other;
-        double[] bData = bVal.toDoubleArray();
+        float[] bData = bVal.toFloatArray();
 
-        int outTotal = B * keptA * K;
-        double[] outData = new double[outTotal];
+        int outTotal = (int) Math.min((long) B * keptA * K, Integer.MAX_VALUE);
+        float[] outData = new float[outTotal];
 
         for (int bi = 0; bi < B * keptA; bi++) {
             int bj = B > 1 ? bi / keptA : 0;
-            double[] aSlice = java.util.Arrays.copyOfRange(aData, bi * contractSize, (bi + 1) * contractSize);
-            double[] bSlice = java.util.Arrays.copyOfRange(bData, bj * contractSize * K, (bj + 1) * contractSize * K);
-            double[] cSlice = com.yishape.lab.math.compute.DoubleFlatGemm.flatMmul(
+            float[] aSlice = java.util.Arrays.copyOfRange(aData, bi * contractSize, (bi + 1) * contractSize);
+            float[] bSlice = java.util.Arrays.copyOfRange(bData, bj * contractSize * K, (bj + 1) * contractSize * K);
+            float[] cSlice = com.yishape.lab.math.compute.FloatFlatGemm.flatMmul(
                 aSlice, 0, 1, contractSize, bSlice, 0, K);
             System.arraycopy(cSlice, 0, outData, bi * K, K);
         }
@@ -1893,22 +1962,22 @@ GPU/HPC dispatch unchanged.
         if (fOtherNode != null) inputs.add(fOtherNode);
 
         java.util.function.Consumer<RereDiffTensor> bw = self -> {
-            double[] dC = self.grad;
-            double[] dA = new double[aData.length];
-            double[] dB = new double[bData.length];
+            float[] dC = self.grad;
+            float[] dA = new float[aData.length];
+            float[] dB = new float[bData.length];
 
             for (int bi = 0; bi < fB * fKeptA; bi++) {
                 int bj = fB > 1 ? bi / fKeptA : 0;
-                double[] dCSlice = java.util.Arrays.copyOfRange(dC, bi * fK, (bi + 1) * fK);
-                double[] bSlice = java.util.Arrays.copyOfRange(bData, bj * fContractSize * fK, (bj + 1) * fContractSize * fK);
+                float[] dCSlice = java.util.Arrays.copyOfRange(dC, bi * fK, (bi + 1) * fK);
+                float[] bSlice = java.util.Arrays.copyOfRange(bData, bj * fContractSize * fK, (bj + 1) * fContractSize * fK);
 
-                double[] bT = com.yishape.lab.math.compute.DoubleFlatGemm.flatTranspose(bSlice, fContractSize, fK);
-                double[] dASlice = com.yishape.lab.math.compute.DoubleFlatGemm.flatMmul(dCSlice, 1, fK, bT, fContractSize);
+                float[] bT = com.yishape.lab.math.compute.FloatFlatGemm.flatTranspose(bSlice, fContractSize, fK);
+                float[] dASlice = com.yishape.lab.math.compute.FloatFlatGemm.flatMmul(dCSlice, 1, fK, bT, fContractSize);
                 System.arraycopy(dASlice, 0, dA, bi * fContractSize, fContractSize);
 
-                double[] aSlice = java.util.Arrays.copyOfRange(aData, bi * fContractSize, (bi + 1) * fContractSize);
-                double[] aT = com.yishape.lab.math.compute.DoubleFlatGemm.flatTranspose(aSlice, 1, fContractSize);
-                double[] dBSlice = com.yishape.lab.math.compute.DoubleFlatGemm.flatMmul(aT, fContractSize, 1, dCSlice, fK);
+                float[] aSlice = java.util.Arrays.copyOfRange(aData, bi * fContractSize, (bi + 1) * fContractSize);
+                float[] aT = com.yishape.lab.math.compute.FloatFlatGemm.flatTranspose(aSlice, 1, fContractSize);
+                float[] dBSlice = com.yishape.lab.math.compute.FloatFlatGemm.flatMmul(aT, fContractSize, 1, dCSlice, fK);
                 int dBOff = bj * fContractSize * fK;
                 for (int i = 0; i < fContractSize * fK; i++) {
                     dB[dBOff + i] += dBSlice[i];
@@ -1959,21 +2028,21 @@ GPU/HPC dispatch unchanged.
 
     // ==================== Advanced ops ====================
 
-    @Override public IDiffTensor gather(int dim, IDoubleTensor index) { return DiffTensorAdvanced.gather(this, dim, index); }
+    @Override public IDiffTensor gather(int dim, IFloatTensor index) { return DiffTensorAdvanced.gather(this, dim, index); }
 
-    @Override public IDiffTensor indexSelect(int dim, IDoubleTensor index) { return DiffTensorAdvanced.indexSelect(this, dim, index); }
+    @Override public IDiffTensor indexSelect(int dim, IFloatTensor index) { return DiffTensorAdvanced.indexSelect(this, dim, index); }
 
     @Override public IDiffTensor argsort(int dim, boolean descending) { return DiffTensorAdvanced.argsort(this, dim, descending); }
 
-    @Override public IDiffTensor scatter(int dim, IDoubleTensor index, IDoubleTensor source) { return DiffTensorAdvanced.scatter(this, dim, index, source); }
+    @Override public IDiffTensor scatter(int dim, IFloatTensor index, IFloatTensor source) { return DiffTensorAdvanced.scatter(this, dim, index, source); }
 
-    @Override public IDiffTensor scatterAdd(int dim, IDoubleTensor index, IDoubleTensor source) { return DiffTensorAdvanced.scatterAdd(this, dim, index, source); }
+    @Override public IDiffTensor scatterAdd(int dim, IFloatTensor index, IFloatTensor source) { return DiffTensorAdvanced.scatterAdd(this, dim, index, source); }
 
-    @Override public IDiffTensor where(IDoubleTensor condition, IDoubleTensor other) { return DiffTensorAdvanced.where(this, condition, other); }
+    @Override public IDiffTensor where(IFloatTensor condition, IFloatTensor other) { return DiffTensorAdvanced.where(this, condition, other); }
 
     @Override public IDiffTensor topk(int k, int dim, boolean largest) { return DiffTensorAdvanced.topk(this, k, dim, largest); }
 
-    @Override public IDiffTensor pad(int[][] padding, String mode, double padValue) { return DiffTensorAdvanced.pad(this, padding, mode, padValue); }
+    @Override public IDiffTensor pad(int[][] padding, String mode, float padValue) { return DiffTensorAdvanced.pad(this, padding, mode, padValue); }
 
     @Override public IDiffTensor tril(int diagonal) { return DiffTensorAdvanced.tril(this, diagonal); }
 
@@ -1989,13 +2058,13 @@ GPU/HPC dispatch unchanged.
 
     @Override public IDiffTensor nonzero() { return DiffTensorAdvanced.nonzero(this); }
 
-    @Override public IDiffTensor maskedSelect(IDoubleTensor mask) { return DiffTensorAdvanced.maskedSelect(this, mask); }
+    @Override public IDiffTensor maskedSelect(IFloatTensor mask) { return DiffTensorAdvanced.maskedSelect(this, mask); }
 
-    @Override public IDiffTensor maskedFill(IDoubleTensor mask, double fillValue) { return DiffTensorAdvanced.maskedFill(this, mask, fillValue); }
+    @Override public IDiffTensor maskedFill(IFloatTensor mask, float fillValue) { return DiffTensorAdvanced.maskedFill(this, mask, fillValue); }
 
-    @Override public IDiffTensor cat(int dim, IDoubleTensor... others) { return DiffTensorAdvanced.cat(this, dim, others); }
+    @Override public IDiffTensor cat(int dim, IFloatTensor... others) { return DiffTensorAdvanced.cat(this, dim, others); }
 
-    @Override public IDiffTensor stack(int dim, IDoubleTensor... others) { return DiffTensorAdvanced.stack(this, dim, others); }
+    @Override public IDiffTensor stack(int dim, IFloatTensor... others) { return DiffTensorAdvanced.stack(this, dim, others); }
 
     @Override
     public IDiffTensor[] split(int splitSize, int dim) {
@@ -2063,11 +2132,11 @@ GPU/HPC dispatch unchanged.
     }
 
     @Override
-    public List<IDoubleTensor> unstack(int dim) {
+    public List<IFloatTensor> unstack(int dim) {
         return value.unstack(dim);
     }
 
-    @Override public IDiffTensor normalize(double p, int dim) { return DiffTensorAdvanced.normalize(this, p, dim); }
+    @Override public IDiffTensor normalize(float p, int dim) { return DiffTensorAdvanced.normalize(this, p, dim); }
 
     // ==================== Phase 2: flip, roll, repeatInterleave ====================
 
@@ -2079,17 +2148,17 @@ GPU/HPC dispatch unchanged.
 
     // ==================== Phase 2: groupNorm ====================
 
-    @Override public IDiffTensor groupNorm(int numGroups, IDiffTensor gamma, IDiffTensor beta, double eps) { return DiffTensorTransform.groupNorm(this, numGroups, gamma, beta, eps); }
+    @Override public IDiffTensor groupNorm(int numGroups, IDiffTensor gamma, IDiffTensor beta, float eps) { return DiffTensorTransform.groupNorm(this, numGroups, gamma, beta, eps); }
 
     // ==================== Phase 3: Loss Functions ====================
 
-    @Override public IDiffTensor smoothL1Loss(IDiffTensor target, double beta) { return DiffTensorLoss.smoothL1Loss(this, target, beta); }
+    @Override public IDiffTensor smoothL1Loss(IDiffTensor target, float beta) { return DiffTensorLoss.smoothL1Loss(this, target, beta); }
     @Override public IDiffTensor bceLoss(IDiffTensor target) { return DiffTensorLoss.bceLoss(this, target); }
     @Override public IDiffTensor bceWithLogitsLoss(IDiffTensor target) { return DiffTensorLoss.bceWithLogitsLoss(this, target); }
 
-    @Override public IDiffTensor focalLoss(IDiffTensor target, double alpha, double gamma) { return DiffTensorLoss.focalLoss(this, target, alpha, gamma); }
+    @Override public IDiffTensor focalLoss(IDiffTensor target, float alpha, float gamma) { return DiffTensorLoss.focalLoss(this, target, alpha, gamma); }
 
-    @Override public IDiffTensor diceLoss(IDiffTensor target, double smooth) { return DiffTensorLoss.diceLoss(this, target, smooth); }
+    @Override public IDiffTensor diceLoss(IDiffTensor target, float smooth) { return DiffTensorLoss.diceLoss(this, target, smooth); }
 
     @Override public IDiffTensor nllLoss(IDiffTensor target, int classDim) { return DiffTensorLoss.nllLoss(this, target, classDim); }
 
@@ -2120,7 +2189,7 @@ GPU/HPC dispatch unchanged.
 
     // ==================== Phase 5: instanceNorm ====================
 
-    @Override public IDiffTensor instanceNorm(IDiffTensor gamma, IDiffTensor beta, double eps) { return DiffTensorExtOps.instanceNorm(this, gamma, beta, eps); }
+    @Override public IDiffTensor instanceNorm(IDiffTensor gamma, IDiffTensor beta, float eps) { return DiffTensorExtOps.instanceNorm(this, gamma, beta, eps); }
 
     // ==================== Phase 5: diagEmbed ====================
 
@@ -2128,7 +2197,7 @@ GPU/HPC dispatch unchanged.
 
     // ==================== Phase 5: dropout2d ====================
 
-    @Override public IDiffTensor dropout2d(double p) { return DiffTensorExtOps.dropout2d(this, p); }
+    @Override public IDiffTensor dropout2d(float p) { return DiffTensorExtOps.dropout2d(this, p); }
 
     // ==================== Phase 5: depthwiseConv1d ====================
 
@@ -2136,46 +2205,103 @@ GPU/HPC dispatch unchanged.
 
     // ==================== Phase 5: interpolate ====================
 
-    @Override public IDiffTensor interpolate(double scaleFactor, String mode) { return DiffTensorExtOps.interpolate(this, scaleFactor, mode); }
+    @Override public IDiffTensor interpolate(float scaleFactor, String mode) { return DiffTensorExtOps.interpolate(this, scaleFactor, mode); }
 
     // ==================== In-place ops ====================
 
     @Override
-    public IDiffTensor add_(IDoubleTensor other) {
+    public IDiffTensor add_(IFloatTensor other) {
         return inPlaceBinaryOp(other, BinaryOperation.ADD);
     }
 
     @Override
-    public IDiffTensor sub_(IDoubleTensor other) {
+    public IDiffTensor sub_(IFloatTensor other) {
         return inPlaceBinaryOp(other, BinaryOperation.SUBTRACT);
     }
 
     @Override
-    public IDiffTensor mul_(IDoubleTensor other) {
+    public IDiffTensor mul_(IFloatTensor other) {
         return inPlaceBinaryOp(other, BinaryOperation.MULTIPLY);
     }
 
     @Override
-    public IDiffTensor div_(IDoubleTensor other) {
+    public IDiffTensor tanh_() {
+        if (!isLeaf) throw new IllegalStateException("In-place ops only allowed on leaf tensors");
+        int n = (int) value.totalSize();
+        for (int i = 0; i < n; i++) {
+            value.linearSet(i, (float) Math.tanh(value.linearGet(i)));
+        }
+        this.grad = null;
+        return this;
+    }
+
+    @Override
+    public IDiffTensor sigmoid_() {
+        if (!isLeaf) throw new IllegalStateException("In-place ops only allowed on leaf tensors");
+        int n = (int) value.totalSize();
+        for (int i = 0; i < n; i++) {
+            double v = value.linearGet(i);
+            value.linearSet(i, (float)(1.0 / (1.0 + Math.exp(-v))));
+        }
+        this.grad = null;
+        return this;
+    }
+
+    @Override
+    public IDiffTensor neg_() {
+        if (!isLeaf) throw new IllegalStateException("In-place ops only allowed on leaf tensors");
+        int n = (int) value.totalSize();
+        for (int i = 0; i < n; i++) {
+            value.linearSet(i, -value.linearGet(i));
+        }
+        this.grad = null;
+        return this;
+    }
+
+    @Override
+    public IDiffTensor abs_() {
+        if (!isLeaf) throw new IllegalStateException("In-place ops only allowed on leaf tensors");
+        int n = (int) value.totalSize();
+        for (int i = 0; i < n; i++) {
+            value.linearSet(i, (float) Math.abs(value.linearGet(i)));
+        }
+        this.grad = null;
+        return this;
+    }
+
+    @Override
+    public IDiffTensor relu_() {
+        if (!isLeaf) throw new IllegalStateException("In-place ops only allowed on leaf tensors");
+        int n = (int) value.totalSize();
+        for (int i = 0; i < n; i++) {
+            float v = value.linearGet(i);
+            value.linearSet(i, v > 0 ? v : 0);
+        }
+        this.grad = null;
+        return this;
+    }
+
+    @Override
+    public IDiffTensor div_(IFloatTensor other) {
         return inPlaceBinaryOp(other, BinaryOperation.DIVIDE);
     }
 
-    private IDiffTensor inPlaceBinaryOp(IDoubleTensor other, BinaryOperation op) {
+    private IDiffTensor inPlaceBinaryOp(IFloatTensor other, BinaryOperation op) {
         if (!isLeaf) throw new IllegalStateException("In-place ops only allowed on leaf tensors");
-        IDoubleTensor detOther = (other instanceof IDiffTensor dt) ? dt.detach() : other;
+        IFloatTensor detOther = (other instanceof IDiffTensor dt) ? dt.detach() : other;
         if (Arrays.equals(shape(), other.shape())) {
             int n = (int) value.totalSize();
-            double[] oData = detOther.toDoubleArray();
+            float[] oData = detOther.toFloatArray();
             // Fast path: contiguous leaf with exact-length backing — operate in place
             // through the GPU→SIMD→SISD acceleration chain (§7a). getStorageData()
             // returns the live backing array, so in-place writes mutate value directly.
-            double[] backing = value.getStorageData();
+            float[] backing = value.getFloatStorageData();
             if (value.isContiguous() && value.offset() == 0 && backing.length == n) {
-                COMPUTER.binaryOperateInPlace(backing, oData, op);
+                for (int i = 0; i < n; i++) backing[i] = (float) applyInPlaceOp(op, backing[i], oData[i]);
             } else {
                 // Non-contiguous/strided view fallback: index-mapped, no vectorizable primitive.
                 for (int i = 0; i < n; i++) {
-                    value.linearSet(i, applyInPlaceOp(op, value.linearGet(i), oData[i]));
+                    value.linearSet(i, (float) applyInPlaceOp(op, value.linearGet(i), oData[i]));
                 }
             }
         } else {
@@ -2187,12 +2313,12 @@ GPU/HPC dispatch unchanged.
             if (n > Integer.MAX_VALUE) {
                 throw new IllegalArgumentException("copy_ broadcast too large: " + n + " elements");
             }
-            double[] oData = detOther.toDoubleArray();
+            float[] oData2 = detOther.toFloatArray();
             for (long i = 0; i < n; i++) {
                 int[] bcIdx = DiffTensorUtil.unlinearizeInt((int) i, bc);
                 int flatSelf = DiffTensorUtil.flatIndexFromBroadcast(bcIdx, shape(), bc);
                 int flatOther = DiffTensorUtil.flatIndexFromBroadcast(bcIdx, other.shape(), bc);
-                value.linearSet(flatSelf, applyInPlaceOp(op, value.linearGet(flatSelf), oData[flatOther]));
+                value.linearSet(flatSelf, (float) applyInPlaceOp(op, value.linearGet(flatSelf), oData2[flatOther]));
             }
         }
         this.grad = null;
@@ -2210,7 +2336,7 @@ GPU/HPC dispatch unchanged.
     }
 
     @Override
-    public IDiffTensor fill_(double val) {
+    public IDiffTensor fill_(float val) {
         if (!isLeaf) throw new IllegalStateException("fill_ only allowed on leaf tensors");
         value.fill(val);
         this.grad = null;
@@ -2218,10 +2344,10 @@ GPU/HPC dispatch unchanged.
     }
 
     @Override
-    public IDiffTensor copy_(IDoubleTensor src) {
+    public IDiffTensor copy_(IFloatTensor src) {
         if (!isLeaf) throw new IllegalStateException("copy_ only allowed on leaf tensors");
-        IDoubleTensor detSrc = (src instanceof IDiffTensor dt) ? dt.detach() : src;
-        double[] sData = detSrc.toDoubleArray();
+        IFloatTensor detSrc = (src instanceof IDiffTensor dt) ? dt.detach() : src;
+        float[] sData = detSrc.toFloatArray();
         long n = value.totalSize();
         if (sData.length != n) {
             throw new IllegalArgumentException(
@@ -2240,7 +2366,8 @@ GPU/HPC dispatch unchanged.
 
     @Override public IDiffTensor nuclearNorm() { return DiffTensorDecomp.nuclearNorm(this); }
 
-    @Override public IDiffTensor ctcLoss(IDiffTensor targets, IDiffTensor inputLengths, IDiffTensor targetLengths) { return DiffTensorDecomp.ctcLoss(this, targets, inputLengths, targetLengths); }
+    @Override public IDiffTensor ctcLoss(IDiffTensor targets, IDiffTensor inputLengths, IDiffTensor targetLengths) { return DiffTensorDecomp.ctcLoss(this, targets, inputLengths, targetLengths, 0); }
+    @Override public IDiffTensor ctcLoss(IDiffTensor targets, IDiffTensor inputLengths, IDiffTensor targetLengths, int blank) { return DiffTensorDecomp.ctcLoss(this, targets, inputLengths, targetLengths, blank); }
 
     // ==================== cross — 3D vector cross product ====================
 
@@ -2268,10 +2395,24 @@ GPU/HPC dispatch unchanged.
 
     // ==================== Conversion ====================
 
-    @Override public double[] toDoubleArray() { return value.toDoubleArray(); }
-    @Override public IMatrix toMatrix() { return value.toMatrix(); }
-    @Override public IDoubleVector toVector() { return value.toVector(); }
-    @Override public IDoubleVector toVectorCopy() { return value.toVectorCopy(); }
+    @Override public float[] toFloatArray() { return value.toFloatArray(); }
+
+    public double[] toDoubleArray() {
+        float[] fData = value.toFloatArray();
+        double[] dData = new double[fData.length];
+        for (int i = 0; i < fData.length; i++) dData[i] = fData[i];
+        return dData;
+    }
+    @Override public IFloatMatrix toMatrix() { return value.toMatrix(); }
+    @Override public IFloatVector toVector() {
+        return IFloatVector.of(value.toFloatArray());
+    }
+    @Override public IFloatVector toVectorCopy() {
+        float[] data = value.toFloatArray();
+        float[] copy = new float[data.length];
+        System.arraycopy(data, 0, copy, 0, data.length);
+        return IFloatVector.of(copy);
+    }
 
     @Override
     public String toString() {
@@ -2286,11 +2427,11 @@ GPU/HPC dispatch unchanged.
 
     // ==================== Layer/Batch Normalization ====================
 
-    @Override public IDiffTensor layerNorm(IDiffTensor gamma, IDiffTensor beta, double eps) { return DiffTensorNormNN.layerNorm(this, gamma, beta, eps); }
+    @Override public IDiffTensor layerNorm(IDiffTensor gamma, IDiffTensor beta, float eps) { return DiffTensorNormNN.layerNorm(this, gamma, beta, eps); }
 
-    @Override public IDiffTensor batchNorm(IDiffTensor gamma, IDiffTensor beta, double eps) { return DiffTensorNormNN.batchNorm(this, gamma, beta, eps); }
+    @Override public IDiffTensor batchNorm(IDiffTensor gamma, IDiffTensor beta, float eps) { return DiffTensorNormNN.batchNorm(this, gamma, beta, eps); }
 
-    @Override public IDiffTensor rmsNorm(IDiffTensor gamma, double eps) { return DiffTensorNormNN.rmsNorm(this, gamma, eps); }
+    @Override public IDiffTensor rmsNorm(IDiffTensor gamma, float eps) { return DiffTensorNormNN.rmsNorm(this, gamma, eps); }
 
     @Override public IDiffTensor embedding(IDiffTensor indices) { return DiffTensorNormNN.embedding(this, indices); }
 
@@ -2302,7 +2443,7 @@ GPU/HPC dispatch unchanged.
         return outShape;
     }
 
-    @Override public IDiffTensor rope(int dim, int maxLen, double base) { return DiffTensorNormNN.rope(this, dim, maxLen, base); }
+    @Override public IDiffTensor rope(int dim, int maxLen, float base) { return DiffTensorNormNN.rope(this, dim, maxLen, base); }
 
     @Override public IDiffTensor[] lstmCell(IDiffTensor x, IDiffTensor hPrev, IDiffTensor cPrev,
                                    IDiffTensor wInput, IDiffTensor wHidden, IDiffTensor bias) { return DiffTensorNormNN.lstmCell(this, x, hPrev, cPrev, wInput, wHidden, bias); }
@@ -2314,6 +2455,6 @@ GPU/HPC dispatch unchanged.
                                int stride, int padding, int dilation) { return DiffTensorNormNN.conv2d(this, weight, bias, stride, padding, dilation); }
 
     @Override public IDiffTensor scaledDotProductAttention(IDiffTensor key, IDiffTensor vTensor,
-                                                  IDiffTensor mask, double dropout) { return DiffTensorNormNN.scaledDotProductAttention(this, key, vTensor, mask, dropout); }
+                                                  IDiffTensor mask, float dropout) { return DiffTensorNormNN.scaledDotProductAttention(this, key, vTensor, mask, dropout); }
 
 }

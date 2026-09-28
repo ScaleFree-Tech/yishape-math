@@ -17,8 +17,9 @@ import java.util.Set;
 import java.util.concurrent.locks.StampedLock;
 import java.util.function.Predicate;
 import com.yishape.lab.math.vecidx.IDisMetric;
-import com.yishape.lab.math.vecidx.IDoubleVecIdx;
-import com.yishape.lab.math.vecidx.IMutableVecIdx;
+import com.yishape.lab.math.vecidx.IMutableDoubleVecIdx;
+import com.yishape.lab.math.vecidx.IMutableDoubleVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
 
 /**
  * 暴力扫描双精度向量索引：对所有候选逐一点对点计算距离，排序后取 Top-k。
@@ -36,7 +37,7 @@ import com.yishape.lab.math.vecidx.IMutableVecIdx;
  * <p>复杂度：单次查询 {@code O(n d + n log k)}，空间 {@code O(n d)}。
  * 适用于 {@code n} 较小（如 {@code < 1e5}）或精确性不可妥协的场景。</p>
  */
-public class BruteForceDoubleVecIdx implements IDoubleVecIdx, IMutableVecIdx<Double> {
+public class BruteForceDoubleVecIdx implements IMutableDoubleVecIdx {
 
     private static final long serialVersionUID = 1L;
 
@@ -169,7 +170,7 @@ public class BruteForceDoubleVecIdx implements IDoubleVecIdx, IMutableVecIdx<Dou
                 : Comparator.comparingDouble(SearchHit::distance);
     }
 
-    // ==================== IDoubleVecIdx / IMutableVecIdx API ====================
+    // ==================== IMutableDoubleVecIdx / IMutableVecIdx API ====================
 
     @Override
     public int dimensions() {

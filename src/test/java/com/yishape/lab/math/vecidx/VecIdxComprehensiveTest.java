@@ -162,7 +162,7 @@ public class VecIdxComprehensiveTest {
                 {0, 0, 5}, // v5
             };
             String[] ids = {"a", "b", "c", "d", "e", "f"};
-            var idx = VI.buildDouble(data, ids, VecSearchOption.EXACT);
+            var idx = VI.build(data, ids, VecSearchOption.EXACT);
 
             assertEquals(6, idx.size());
             assertEquals(3, idx.dimensions());
@@ -183,7 +183,7 @@ public class VecIdxComprehensiveTest {
                 {1, 0}, {0, 1}, {3, 0}, {0, 3},
             };
             String[] ids = {"a", "b", "c", "d"};
-            var idx = VI.buildFloat(data, ids, VecSearchOption.EXACT);
+            var idx = VI.build(data, ids, EuclideanMetric.FLOAT, VecSearchOption.EXACT);
 
             assertEquals(4, idx.size());
             float[] query = {1.1f, 0};
@@ -197,7 +197,7 @@ public class VecIdxComprehensiveTest {
         void testSearchWithExcludes() {
             double[][] data = randomData(10, 3, 123);
             String[] ids = makeIds(10);
-            var idx = VI.buildDouble(data, ids, VecSearchOption.EXACT);
+            var idx = VI.build(data, ids, VecSearchOption.EXACT);
 
             double[] query = data[0].clone();
             var hitsAll = idx.search(query, 3);
@@ -215,7 +215,7 @@ public class VecIdxComprehensiveTest {
         void testMutableOperations() {
             double[][] data = randomData(4, 3, 42);
             String[] ids = makeIds(4);
-            var idx = (IMutableVecIdx<Double>) VI.buildDouble(data, ids, VecSearchOption.EXACT);
+            var idx = (IMutableDoubleVecIdx) VI.build(data, ids, VecSearchOption.EXACT);
 
             assertEquals(4, idx.size());
 
@@ -245,7 +245,7 @@ public class VecIdxComprehensiveTest {
         void testBatchSearch() {
             double[][] data = randomData(20, 4, 77);
             String[] ids = makeIds(20);
-            var idx = VI.buildDouble(data, ids, VecSearchOption.EXACT);
+            var idx = VI.build(data, ids, VecSearchOption.EXACT);
 
             double[][] queries = {data[0].clone(), data[5].clone(), data[10].clone()};
             var results = idx.batchSearch(queries, 3);
@@ -266,7 +266,7 @@ public class VecIdxComprehensiveTest {
                 {0, 0}, {1, 0}, {0, 1}, {5, 5},
             };
             String[] ids = {"a", "b", "c", "d"};
-            var idx = VI.buildDouble(data, ids, VecSearchOption.EXACT);
+            var idx = VI.build(data, ids, VecSearchOption.EXACT);
 
             double[] query = {0, 0};
             var hits = idx.rangeSearch(query, 1.5);
@@ -283,7 +283,7 @@ public class VecIdxComprehensiveTest {
         void testSearchExactWithFactor() {
             double[][] data = randomData(30, 4, 99);
             String[] ids = makeIds(30);
-            var idx = VI.buildDouble(data, ids, VecSearchOption.EXACT);
+            var idx = VI.build(data, ids, VecSearchOption.EXACT);
 
             double[] query = data[0].clone();
             var hits = idx.searchExact(query, 3, 2);
@@ -325,8 +325,8 @@ public class VecIdxComprehensiveTest {
             double[][] data = randomData(10, 5, 42);
             String[] ids = makeIds(10);
             assertThrows(IllegalArgumentException.class, () -> {
-                VI.buildDouble(data, ids, ManhattanMetric.DOUBLE,
-                    new VecSearchOption(IdxType.KDTree, 16, 200, 200, 0));
+                VI.build(data, ids, ManhattanMetric.DOUBLE,
+                    new VecSearchOption(IdxType.KDTree, 16, 200, 200, 0, 0, 0, 0, 256, false));
             });
         }
 
@@ -334,7 +334,7 @@ public class VecIdxComprehensiveTest {
         @DisplayName("KD-Tree: empty mutable construction via newMutableDouble then add")
         void testEmptyConstructionThenAdd() {
             var idx = VI.newMutableDouble(2, EuclideanMetric.DOUBLE,
-                new VecSearchOption(IdxType.KDTree, 16, 200, 200, 0));
+                new VecSearchOption(IdxType.KDTree, 16, 200, 200, 0, 0, 0, 0, 256, false));
 
             assertEquals(0, idx.size());
             idx.add("a", Linalg.vector(new double[]{1, 2}));
@@ -352,9 +352,9 @@ public class VecIdxComprehensiveTest {
         void testExactAgreement() {
             double[][] data = randomData(50, 5, 123);
             String[] ids = makeIds(50);
-            var kd = VI.buildDouble(data, ids,
-                new VecSearchOption(IdxType.KDTree, 16, 200, 200, 0));
-            var bf = VI.buildDouble(data, ids, VecSearchOption.EXACT);
+            var kd = VI.build(data, ids,
+                new VecSearchOption(IdxType.KDTree, 16, 200, 200, 0, 0, 0, 0, 256, false));
+            var bf = VI.build(data, ids, VecSearchOption.EXACT);
 
             double[] query = data[7].clone();
             var kdHits = kd.search(query, 5);
@@ -381,7 +381,7 @@ public class VecIdxComprehensiveTest {
             double[][] data = randomData(20, 10, 42);
             String[] ids = makeIds(20);
             assertThrows(IllegalArgumentException.class, () -> {
-                VI.buildLshDouble(data, ids, ManhattanMetric.DOUBLE, VecSearchOption.DEFAULT);
+                VI.build(data, ids, ManhattanMetric.DOUBLE, VecSearchOption.DEFAULT);
             });
         }
 
@@ -390,11 +390,11 @@ public class VecIdxComprehensiveTest {
         void testLshRemove() {
             double[][] data = randomData(30, 8, 55);
             String[] ids = makeIds(30);
-            var lsh = VI.buildLshDouble(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT);
-            assertTrue(lsh instanceof IMutableVecIdx);
+            var lsh = VI.build(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT);
+            assertTrue(lsh instanceof IMutableDoubleVecIdx);
 
             @SuppressWarnings("unchecked")
-            var mutable = (IMutableVecIdx<Double>) lsh;
+            var mutable = (IMutableDoubleVecIdx) lsh;
             assertEquals(30, mutable.size());
             assertTrue(mutable.remove("v0"));
             assertFalse(mutable.contains("v0"));
@@ -412,8 +412,8 @@ public class VecIdxComprehensiveTest {
         void testCustomVecSearchOption() {
             double[][] data = randomData(50, 8, 77);
             String[] ids = makeIds(50);
-            var opt = new VecSearchOption(IdxType.LSH, 16, 200, 50, 0);
-            var lsh = VI.buildDouble(data, ids, EuclideanMetric.DOUBLE, opt);
+            var opt = new VecSearchOption(IdxType.LSH, 16, 200, 50, 0, 0, 0, 0, 256, false);
+            var lsh = VI.build(data, ids, EuclideanMetric.DOUBLE, opt);
 
             assertEquals(50, lsh.size());
 
@@ -460,7 +460,7 @@ public class VecIdxComprehensiveTest {
             String[] ids = makeIds(100);
             var pairs = makeSimilarPairs(data, 50, 123);
 
-            var idx = VI.buildLearningLshFloat(data, ids,
+            var idx = VI.buildLearningLsh(data, ids,
                 EuclideanMetric.FLOAT, VecSearchOption.DEFAULT, pairs);
 
             assertTrue(idx instanceof LearningLshFloatVecIdx);
@@ -592,7 +592,7 @@ public class VecIdxComprehensiveTest {
                     data[a].clone(), data[b].clone(), sim));
             }
 
-            var idx = VI.buildLearningLshDouble(data, ids,
+            var idx = VI.buildLearningLsh(data, ids,
                 EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT, pairs);
 
             assertTrue(idx instanceof LearningLshDoubleVecIdx);
@@ -616,8 +616,8 @@ public class VecIdxComprehensiveTest {
         void testCustomEfSearch() {
             double[][] data = randomData(60, 5, 42);
             String[] ids = makeIds(60);
-            var opt = new VecSearchOption(IdxType.HNSW, 8, 100, 50, 0);
-            var hnsw = VI.buildDouble(data, ids, EuclideanMetric.DOUBLE, opt);
+            var opt = new VecSearchOption(IdxType.HNSW, 8, 100, 50, 0, 0, 0, 0, 256, false);
+            var hnsw = VI.build(data, ids, EuclideanMetric.DOUBLE, opt);
 
             assertTrue(hnsw.isApproximate());
             double[] query = data[0].clone();
@@ -632,9 +632,9 @@ public class VecIdxComprehensiveTest {
         void testHnswRemove() {
             double[][] data = randomData(30, 4, 99);
             String[] ids = makeIds(30);
-            var hnsw = (IMutableVecIdx<Double>) VI.buildDouble(data, ids,
+            var hnsw = (IMutableDoubleVecIdx) VI.build(data, ids,
                 EuclideanMetric.DOUBLE,
-                new VecSearchOption(IdxType.HNSW, 8, 100, 50, 0));
+                new VecSearchOption(IdxType.HNSW, 8, 100, 50, 0, 0, 0, 0, 256, false));
 
             assertEquals(30, hnsw.size());
             assertTrue(hnsw.remove("v0"));
@@ -642,7 +642,7 @@ public class VecIdxComprehensiveTest {
 
             // Search should still work
             double[] query = data[5].clone();
-            var hits = ((IDoubleVecIdx) hnsw).search(query, 3);
+            var hits = ((IMutableDoubleVecIdx) hnsw).search(query, 3);
             assertEquals(3, hits.size());
             assertFalse(hits.stream().anyMatch(h -> h.id().equals("v0")));
         }
@@ -653,8 +653,8 @@ public class VecIdxComprehensiveTest {
             int N = 1000, D = 16;
             double[][] data = randomData(N, D, 42);
             String[] ids = makeIds(N);
-            var hnsw = VI.buildDouble(data, ids,
-                new VecSearchOption(IdxType.HNSW, 16, 200, 200, 0));
+            var hnsw = VI.build(data, ids,
+                new VecSearchOption(IdxType.HNSW, 16, 200, 200, 0, 0, 0, 0, 256, false));
 
             // Test recall on 20 random queries
             Random rng = new Random(123);
@@ -684,7 +684,7 @@ public class VecIdxComprehensiveTest {
         void testPqFloatSmoke() {
             float[][] data = toFloat(randomData(100, 8, 42));
             String[] ids = makeIds(100);
-            var pq = VI.buildPqFloat(data, ids, EuclideanMetric.FLOAT, VecSearchOption.DEFAULT);
+            var pq = VI.build(data, ids, EuclideanMetric.FLOAT, VecSearchOption.DEFAULT);
 
             assertTrue(pq.isApproximate());
             float[] query = data[0].clone();
@@ -697,7 +697,7 @@ public class VecIdxComprehensiveTest {
         void testPqDouble() {
             double[][] data = randomData(100, 8, 55);
             String[] ids = makeIds(100);
-            var pq = VI.buildPqDouble(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT);
+            var pq = VI.build(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT);
 
             assertTrue(pq.isApproximate());
             double[] query = data[0].clone();
@@ -712,8 +712,8 @@ public class VecIdxComprehensiveTest {
             double[][] data = randomData(N, D, 123);
             String[] ids = makeIds(N);
 
-            var pqPlain = VI.buildPqDouble(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT);
-            var pqOpq = VI.buildOpqDouble(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT);
+            var pqPlain = VI.build(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT);
+            var pqOpq = VI.build(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT);
 
             Random rng = new Random(456);
             int plainCorrect = 0, opqCorrect = 0;
@@ -745,7 +745,7 @@ public class VecIdxComprehensiveTest {
         void testPqHnswFloatSmoke() {
             float[][] data = toFloat(randomData(150, 8, 42));
             String[] ids = makeIds(150);
-            var idx = VI.buildPqHnswFloat(data, ids, EuclideanMetric.FLOAT, VecSearchOption.DEFAULT);
+            var idx = VI.build(data, ids, EuclideanMetric.FLOAT, VecSearchOption.DEFAULT);
 
             assertTrue(idx.isApproximate());
             float[] query = data[0].clone();
@@ -758,7 +758,7 @@ public class VecIdxComprehensiveTest {
         void testPqHnswDouble() {
             double[][] data = randomData(150, 8, 77);
             String[] ids = makeIds(150);
-            var idx = VI.buildPqHnswDouble(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT);
+            var idx = VI.build(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT);
 
             assertTrue(idx.isApproximate());
             double[] query = data[0].clone();
@@ -778,7 +778,7 @@ public class VecIdxComprehensiveTest {
         void testAutoRoutesToBruteForceForSmallN() {
             double[][] data = randomData(50, 10, 42);
             String[] ids = makeIds(50);
-            var idx = VI.buildDouble(data, ids, VecSearchOption.DEFAULT);
+            var idx = VI.build(data, ids, VecSearchOption.DEFAULT);
             assertTrue(idx instanceof BruteForceDoubleVecIdx,
                 "Small dataset should route to BruteForce, got " + idx.getClass().getSimpleName());
         }
@@ -789,7 +789,7 @@ public class VecIdxComprehensiveTest {
             int N = 2000; // > 1000, but <= 20 dim
             double[][] data = randomData(N, 10, 42);
             String[] ids = makeIds(N);
-            var idx = VI.buildDouble(data, ids, VecSearchOption.DEFAULT);
+            var idx = VI.build(data, ids, VecSearchOption.DEFAULT);
             assertTrue(idx instanceof KdTreeDoubleVecIdx,
                 "Low-dim dataset should route to KDTree, got " + idx.getClass().getSimpleName());
         }
@@ -800,7 +800,7 @@ public class VecIdxComprehensiveTest {
             int N = 6000;
             double[][] data = randomData(N, 30, 123);
             String[] ids = makeIds(N);
-            var idx = VI.buildDouble(data, ids, VecSearchOption.DEFAULT);
+            var idx = VI.build(data, ids, VecSearchOption.DEFAULT);
             assertTrue(idx instanceof LshDoubleVecIdx,
                 "Large dataset should route to LSH, got " + idx.getClass().getSimpleName());
         }
@@ -810,7 +810,7 @@ public class VecIdxComprehensiveTest {
         void testAutoFallsBackForNonEuclideanMetric() {
             double[][] data = randomData(50, 5, 42);
             String[] ids = makeIds(50);
-            var idx = VI.buildDouble(data, ids, ManhattanMetric.DOUBLE, VecSearchOption.DEFAULT);
+            var idx = VI.build(data, ids, ManhattanMetric.DOUBLE, VecSearchOption.DEFAULT);
             assertTrue(idx instanceof BruteForceDoubleVecIdx,
                 "Non-supported metric should fall back to BruteForce, got " + idx.getClass().getSimpleName());
         }
@@ -820,7 +820,7 @@ public class VecIdxComprehensiveTest {
         void testBuildLshDoubleFactory() {
             double[][] data = randomData(100, 10, 42);
             String[] ids = makeIds(100);
-            var idx = VI.buildLshDouble(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT);
+            var idx = VI.build(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT);
             assertTrue(idx instanceof LshDoubleVecIdx);
         }
 
@@ -829,7 +829,7 @@ public class VecIdxComprehensiveTest {
         void testBuildPqDoubleFactory() {
             double[][] data = randomData(100, 12, 55);
             String[] ids = makeIds(100);
-            var idx = VI.buildPqDouble(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT);
+            var idx = VI.build(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT);
             assertTrue(idx instanceof PqDoubleVecIdx);
         }
 
@@ -838,7 +838,7 @@ public class VecIdxComprehensiveTest {
         void testBuildPqHnswDoubleFactory() {
             double[][] data = randomData(200, 8, 77);
             String[] ids = makeIds(200);
-            var idx = VI.buildPqHnswDouble(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT);
+            var idx = VI.build(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT);
             assertTrue(idx instanceof PqHnswDoubleVecIdx);
         }
 
@@ -882,7 +882,7 @@ public class VecIdxComprehensiveTest {
             double[][] data = randomData(50, 5, 42);
             String[] ids = makeIds(50);
             // Use LSH for approximate first stage
-            var idx = VI.buildLshDouble(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT);
+            var idx = VI.build(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT);
 
             double[] query = data[0].clone();
             // Two-stage: LSH finds candidates, Euclidean refines
@@ -897,7 +897,7 @@ public class VecIdxComprehensiveTest {
         void testSearchWithFilter() {
             double[][] data = randomData(20, 4, 77);
             String[] ids = makeIds(20);
-            var idx = VI.buildDouble(data, ids, VecSearchOption.EXACT);
+            var idx = VI.build(data, ids, VecSearchOption.EXACT);
 
             double[] query = data[0].clone();
             // Only return even-indexed vectors
@@ -918,7 +918,7 @@ public class VecIdxComprehensiveTest {
         void testGetVectorReturnsStoredVector() {
             double[][] data = randomData(10, 3, 42);
             String[] ids = makeIds(10);
-            var idx = VI.buildDouble(data, ids, VecSearchOption.EXACT);
+            var idx = VI.build(data, ids, VecSearchOption.EXACT);
             // BruteForce supports getVector: returns the stored vector
             var vec = idx.getVector("v0");
             assertNotNull(vec);
@@ -930,7 +930,7 @@ public class VecIdxComprehensiveTest {
         void testGetVectorReturnsNullForUnknown() {
             double[][] data = randomData(10, 3, 42);
             String[] ids = makeIds(10);
-            var idx = VI.buildDouble(data, ids, VecSearchOption.EXACT);
+            var idx = VI.build(data, ids, VecSearchOption.EXACT);
             assertNull(idx.getVector("nonexistent"));
         }
 
@@ -939,7 +939,7 @@ public class VecIdxComprehensiveTest {
         void testCloseIsNoOp() {
             double[][] data = randomData(10, 3, 42);
             String[] ids = makeIds(10);
-            var idx = VI.buildDouble(data, ids, VecSearchOption.EXACT);
+            var idx = VI.build(data, ids, VecSearchOption.EXACT);
             assertDoesNotThrow(idx::close);
         }
     }
@@ -974,7 +974,7 @@ public class VecIdxComprehensiveTest {
         void testNullExcludeIds() {
             double[][] data = randomData(10, 3, 42);
             String[] ids = makeIds(10);
-            var idx = VI.buildDouble(data, ids, VecSearchOption.EXACT);
+            var idx = VI.build(data, ids, VecSearchOption.EXACT);
 
             double[] query = data[0].clone();
             var hitsNull = idx.search(query, 3, (Collection<String>) null);
@@ -988,7 +988,7 @@ public class VecIdxComprehensiveTest {
         void testKGreaterThanN() {
             double[][] data = randomData(5, 3, 42);
             String[] ids = makeIds(5);
-            var idx = VI.buildDouble(data, ids, VecSearchOption.EXACT);
+            var idx = VI.build(data, ids, VecSearchOption.EXACT);
 
             double[] query = data[0].clone();
             var hits = idx.search(query, 100); // k >> N
@@ -1017,7 +1017,7 @@ public class VecIdxComprehensiveTest {
                 {1, 0}, {1.0001, 0}, {2, 0},
             };
             String[] ids = {"a", "b", "c"};
-            var idx = VI.buildDouble(data, ids, VecSearchOption.EXACT);
+            var idx = VI.build(data, ids, VecSearchOption.EXACT);
 
             double[] query = {1, 0};
             var hits = idx.rangeSearch(query, 0.0);

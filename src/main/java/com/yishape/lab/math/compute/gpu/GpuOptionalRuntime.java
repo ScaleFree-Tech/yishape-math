@@ -585,6 +585,115 @@ public final class GpuOptionalRuntime {
         }
     }
 
+    /**
+     * Execute a cached graph step with externally-provided input leaf data.
+     * Bypasses full graph serialization and parsing — Java passes only the input leaf
+     * data (f64 array). Requires the GPU cache to be warm from a prior
+     * {@link #tryExecuteGraphBinary(byte[])} call.
+     *
+     * @param inputLeafData f64 input leaf values
+     * @param forwardOnly   true = skip backward
+     * @return result bytes, or null if cache is cold or error
+     */
+    public static byte[] tryExecuteCachedStep(float[] inputLeafData, boolean forwardOnly) {
+        if (GPU == null || !isGpuAvailable()) return null;
+        try {
+            Method m = GPU.getMethod("executeCachedStep", float[].class, boolean.class);
+            return (byte[]) m.invoke(null, inputLeafData, forwardOnly);
+        } catch (NoSuchMethodException e) {
+            // Old yishape-math-gpu without cached step support — fall through to null
+            return null;
+        } catch (ReflectiveOperationException | LinkageError e) {
+            logError("tryExecuteCachedStep", e);
+            return null;
+        }
+    }
+
+    /**
+     * Execute forward + backward + Adam optimizer step entirely on GPU.
+     * Returns only the loss scalar, eliminating gradient download.
+     *
+     * @param inputLeafData concatenated leaf data
+     * @param lr learning rate
+     * @param beta1 Adam beta1
+     * @param beta2 Adam beta2
+     * @param eps Adam epsilon
+     * @return loss value, or NaN on error or if not supported
+     */
+    /**
+     * Execute cached step with GPU-side Adam optimizer.
+     * Returns byte[] containing: [loss(8 bytes)] [leaf0_count(4 bytes)] [leaf0_data...] ...
+     * Returns null on error.
+     */
+    public static byte[] tryExecuteCachedStepWithAdamRaw(float[] inputLeafData, float lr, float beta1, float beta2, float eps) {
+        if (GPU == null || !isGpuAvailable()) return null;
+        try {
+            Method m = GPU.getMethod("executeCachedStepWithAdamRaw", float[].class, float.class, float.class, float.class, float.class);
+            return (byte[]) m.invoke(null, inputLeafData, lr, beta1, beta2, eps);
+        } catch (NoSuchMethodException e) {
+            // Old yishape-math-gpu without Adam support
+            return null;
+        } catch (ReflectiveOperationException | LinkageError e) {
+            logError("tryExecuteCachedStepWithAdamRaw", e);
+            return null;
+        }
+    }
+
+    /**
+     * Execute cached step with GPU-side Adam optimizer (loss-only mode).
+     * When lossOnly=true, skips weight download — Java only needs loss during training.
+     * Eliminates the expensive f32→f64 conversion + PCIe transfer per step.
+     *
+     * @return byte[] containing [loss(8 bytes)] only when lossOnly=true,
+     *         or full [loss][weights...] when lossOnly=false. null on error.
+     */
+    public static byte[] tryExecuteCachedStepWithAdamRaw(float[] inputLeafData, float lr, float beta1, float beta2, float eps, boolean lossOnly) {
+        if (GPU == null || !isGpuAvailable()) return null;
+        try {
+            Method m = GPU.getMethod("executeCachedStepWithAdamRaw", float[].class, float.class, float.class, float.class, float.class, boolean.class);
+            return (byte[]) m.invoke(null, inputLeafData, lr, beta1, beta2, eps, lossOnly);
+        } catch (NoSuchMethodException e) {
+            // Old yishape-math-gpu without lossOnly support — fall back to full download
+            return tryExecuteCachedStepWithAdamRaw(inputLeafData, lr, beta1, beta2, eps);
+        } catch (ReflectiveOperationException | LinkageError e) {
+            logError("tryExecuteCachedStepWithAdamRaw(lossOnly)", e);
+            return null;
+        }
+    }
+
+    /**
+     * Download current weight leaf data from GPU cache (for checkpointing in loss_only mode).
+     *
+     * @return byte[] containing: [loss(8 bytes=NaN)] [leaf0_count(4 bytes)] [leaf0_data...] ...
+     *         Returns null on error or if not supported.
+     */
+    public static byte[] tryDownloadAdamWeightsRaw() {
+        if (GPU == null || !isGpuAvailable()) return null;
+        try {
+            Method m = GPU.getMethod("downloadAdamWeightsRaw");
+            return (byte[]) m.invoke(null);
+        } catch (NoSuchMethodException e) {
+            return null;
+        } catch (ReflectiveOperationException | LinkageError e) {
+            logError("tryDownloadAdamWeightsRaw", e);
+            return null;
+        }
+    }
+
+    /**
+     * Check if the GPU cached graph execution state is warm.
+     * @return true if cache is warm
+     */
+    public static boolean isGpuCacheWarm() {
+        if (GPU == null || !isGpuAvailable()) return false;
+        try {
+            Method m = GPU.getMethod("isCacheWarm");
+            return (boolean) m.invoke(null);
+        } catch (ReflectiveOperationException | LinkageError e) {
+            return false;
+        }
+    }
+
     // ==================== Float32 (f32) methods ====================
 
     public static float[][] tryFloatMatMul(float[][] a, float[][] b) {

@@ -18,8 +18,9 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.StampedLock;
 import java.util.function.Predicate;
 import com.yishape.lab.math.vecidx.IDisMetric;
-import com.yishape.lab.math.vecidx.IFloatVecIdx;
-import com.yishape.lab.math.vecidx.IMutableVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
 
 /**
  * 基于 Rust vector-index（FFM 桥接）的 HNSW 单精度向量索引。
@@ -30,15 +31,15 @@ import com.yishape.lab.math.vecidx.IMutableVecIdx;
  * <p>仅支持 {@code euclidean}、{@code squared_euclidean}、{@code cosine} 三种度量；
  * 其余度量会在构造时抛出 {@link IllegalArgumentException}。</p>
  */
-public class RustHnswFloatVecIdx implements IFloatVecIdx, IMutableVecIdx<Float> {
+public class RustHnswFloatVecIdx implements IMutableFloatVecIdx {
 
-    private final IFloatVecIdx delegate;
-    private final IMutableVecIdx<Float> mutableDelegate;
+    private final IMutableFloatVecIdx delegate;
+    private final IMutableFloatVecIdx mutableDelegate;
 
     public RustHnswFloatVecIdx(float[][] data, String[] ids, IDisMetric<Float> metric,
             VecSearchOption options) {
-        IFloatVecIdx d = null;
-        IMutableVecIdx<Float> m = null;
+        IMutableFloatVecIdx d = null;
+        IMutableFloatVecIdx m = null;
         // 优先尝试 Rust 原生 HNSW
         if (HpcOptionalRuntime.isHnswNativeAvailable()) {
             try {
@@ -126,7 +127,7 @@ public class RustHnswFloatVecIdx implements IFloatVecIdx, IMutableVecIdx<Float> 
 
     // ==================== Rust 后端（原实现）====================
 
-    private static final class RustBackend implements IFloatVecIdx, IMutableVecIdx<Float> {
+    private static final class RustBackend implements IMutableFloatVecIdx {
 
         private static final int METRIC_L2 = 0;
         private static final int METRIC_COSINE = 1;

@@ -23,63 +23,34 @@ public class FloatDiffTensor extends RereDiffTensor {
     private float[] floatValue;
 
     public FloatDiffTensor(float[] data, int... shape) {
-        super(floatToDouble(data), shape);
+        super(data, shape);
         this.floatValue = data.clone();
-    }
-
-    /**
-     * Widening conversion: float[] -> double[].
-     * This is a type representation change (memory layout), not an arithmetic operation.
-     * No GPU/HPC/SIMD equivalent exists for float[]→double[] memory widening.
-     * JIT auto-vectorizes this loop via x86 VCVTPS2PD / AArch64 FCVTL.
-     */
-    private static double[] floatToDouble(float[] data) {
-        double[] d = new double[data.length];
-        for (int i = 0; i < data.length; i++) d[i] = data[i];
-        return d;
-    }
-
-    /**
-     * Narrowing conversion: double[] -> float[].
-     * Same as {@link #floatToDouble(float[])}: type conversion, not arithmetic.
-     * JIT auto-vectorizes via x86 VCVTPD2PS / AArch64 FCVTN.
-     */
-    private static float[] doubleToFloat(double[] data) {
-        float[] f = new float[data.length];
-        for (int i = 0; i < data.length; i++) f[i] = (float) data[i];
-        return f;
     }
 
     // ---- Master weight sync ----
 
     /**
-     * Copy master FP32 weights into the FP64 value buffer (for forward pass).
+     * Copy master FP32 weights into the value buffer (for forward pass).
      * Must be called before forward when using master weight optimization.
-     * This is a widening type conversion (float→double), not arithmetic — JIT
-     * auto-vectorizes the loop. No GPU/HPC/SIMD equivalent exists.
      *
-     * <p>Each call allocates a fresh {@code double[]} and wraps it in a new
-     * {@link com.yishape.lab.math.linalg.tensor.RereDoubleTensor}. This is
-     * mandatory: {@code RereDoubleTensor(double[], ...)} holds a <b>reference</b>
+     * <p>Each call allocates a fresh {@code float[]} and wraps it in a new
+     * {@link com.yishape.lab.math.linalg.tensor.RereFloatTensor}. This is
+     * mandatory because {@code RereFloatTensor(float[], ...)} holds a <b>reference</b>
      * to the passed array (it does not copy), so reusing a shared buffer would
      * alias the value arrays of every same-sized FP32 leaf — the second sync
-     * would silently overwrite the first's weights. The previous ThreadLocal
-     * {@code SYNC_BUF} did exactly that (C3).
+     * would silently overwrite the first's weights.
      */
     public void syncFloatToDouble() {
-        double[] dv = floatToDouble(floatValue);
-        setValue(new com.yishape.lab.math.linalg.tensor.RereDoubleTensor(dv, shape()));
+        setValue(new com.yishape.lab.math.linalg.tensor.RereFloatTensor(floatValue.clone(), shape()));
     }
 
     /**
-     * Copy FP64 weights back to master FP32 storage (after optimizer step).
+     * Copy value weights back to master FP32 storage (after optimizer step).
      * Must be called after optimizer.step() when using master weight optimization.
-     * This is a narrowing type conversion (double→float), not arithmetic — JIT
-     * auto-vectorizes the loop. No GPU/HPC/SIMD equivalent exists.
      */
     public void syncDoubleToFloat() {
-        double[] dv = value().toDoubleArray();
-        for (int i = 0; i < floatValue.length; i++) floatValue[i] = (float) dv[i];
+        float[] fv = value().toFloatArray();
+        System.arraycopy(fv, 0, floatValue, 0, floatValue.length);
     }
 
     /** @return a copy of the FP32 master weight array */

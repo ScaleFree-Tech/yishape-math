@@ -16,8 +16,8 @@ public class BackwardStopAtTest {
     /** Build x → a=2x → b=6x → loss=sum(b). Full backward: x.grad=6, a.grad=3, b.grad=1. */
     private static RereDiffTensor[] buildChain() {
         RereDiffTensor x = (RereDiffTensor) AD.leafTensor(new double[]{1, 2, 3, 4}, 4);
-        RereDiffTensor a = (RereDiffTensor) x.mul(2.0);
-        RereDiffTensor b = (RereDiffTensor) a.mul(3.0);
+        RereDiffTensor a = (RereDiffTensor) x.mul(2.0f);
+        RereDiffTensor b = (RereDiffTensor) a.mul(3.0f);
         RereDiffTensor loss = (RereDiffTensor) b.sum();
         return new RereDiffTensor[]{x, a, b, loss};
     }
@@ -28,11 +28,11 @@ public class BackwardStopAtTest {
         RereDiffTensor x = c[0], a = c[1], b = c[2], loss = c[3];
         loss.backwardStopAt(java.util.Set.of(a));
         // a received grad from b (b.grad=1, d b/d a=3 → a.grad=3) but did not propagate to x.
-        assertArrayEquals(new double[]{3, 3, 3, 3}, a.grad, 1e-12,
+        assertArrayEquals(new float[]{3, 3, 3, 3}, a.grad, 1e-6f,
             "stopAt node must still receive its gradient from upstream");
         assertNull(x.grad,
             "inputs of a stopAt node must receive NO gradient (propagation halted)");
-        assertArrayEquals(new double[]{1, 1, 1, 1}, b.grad, 1e-12,
+        assertArrayEquals(new float[]{1, 1, 1, 1}, b.grad, 1e-6f,
             "nodes above the stopAt boundary are unaffected");
     }
 
@@ -41,16 +41,16 @@ public class BackwardStopAtTest {
         // Full backward reference.
         RereDiffTensor[] ref = buildChain();
         ref[3].backward();
-        double[] aGradFull = ref[1].grad.clone();
-        double[] bGradFull = ref[2].grad.clone();
+        float[] aGradFull = ref[1].grad.clone();
+        float[] bGradFull = ref[2].grad.clone();
 
         // stopAt at a: everything from loss down to a must match the full backward.
         RereDiffTensor[] c = buildChain();
         RereDiffTensor a = c[1], b = c[2], loss = c[3];
         loss.backwardStopAt(java.util.Set.of(a));
-        assertArrayEquals(aGradFull, a.grad, 1e-12,
+        assertArrayEquals(aGradFull, a.grad, 1e-6f,
             "a.grad must match full backward (only the subgraph below a is skipped)");
-        assertArrayEquals(bGradFull, b.grad, 1e-12);
+        assertArrayEquals(bGradFull, b.grad, 1e-6f);
     }
 
     @Test
@@ -61,7 +61,7 @@ public class BackwardStopAtTest {
         RereDiffTensor x = c[0], loss = c[3];
         loss.backwardStopAt(java.util.Set.of(x));
         // Full backward would give x.grad = 6.
-        assertArrayEquals(new double[]{6, 6, 6, 6}, x.grad, 1e-12,
+        assertArrayEquals(new float[]{6, 6, 6, 6}, x.grad, 1e-6f,
             "stopping at the input leaf is equivalent to full backward for that leaf");
     }
 
@@ -70,9 +70,9 @@ public class BackwardStopAtTest {
         RereDiffTensor[] c = buildChain();
         RereDiffTensor x = c[0], a = c[1], loss = c[3];
         loss.backwardStopAt(null);
-        assertArrayEquals(new double[]{6, 6, 6, 6}, x.grad, 1e-12,
+        assertArrayEquals(new float[]{6, 6, 6, 6}, x.grad, 1e-6f,
             "null stopAt = full backward");
-        assertArrayEquals(new double[]{3, 3, 3, 3}, a.grad, 1e-12);
+        assertArrayEquals(new float[]{3, 3, 3, 3}, a.grad, 1e-6f);
     }
 
     @Test

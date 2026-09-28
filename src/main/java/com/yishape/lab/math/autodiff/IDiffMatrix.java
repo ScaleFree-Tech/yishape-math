@@ -2,8 +2,8 @@ package com.yishape.lab.math.autodiff;
 
 import java.util.function.Function;
 
-import com.yishape.lab.math.linalg.IDoubleMatrix;
-import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatMatrix;
+import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.IMatrix;
 import com.yishape.lab.math.linalg.IVector;
 import com.yishape.lab.util.Tuple2;
@@ -18,12 +18,12 @@ import com.yishape.lab.util.Tuple3;
  *
  * <p>支持矩阵乘法、逐元素运算、按轴归约、广播算术及融合的 softmax+交叉熵。</p>
  */
-public interface IDiffMatrix extends IDoubleMatrix {
+public interface IDiffMatrix extends IFloatMatrix {
 
     long serialVersionUID = 4L;
 
     /** Primal (forward) value. / 前向传播值。 */
-    IDoubleMatrix getValue();
+    IFloatMatrix getValue();
 
     @Override
     default double get(int i, int j) {
@@ -31,7 +31,7 @@ public interface IDiffMatrix extends IDoubleMatrix {
     }
 
     /** Accumulated gradient after {@link #backward()}; {@code null} if not yet computed. / 反向后的累积梯度。 */
-    IDoubleMatrix getGradient();
+    IFloatMatrix getGradient();
 
     /** Whether this node is a leaf (trainable parameter). / 是否为叶子（可训练参数）节点。 */
     boolean isLeaf();
@@ -52,13 +52,13 @@ public interface IDiffMatrix extends IDoubleMatrix {
     }
 
     /** Reverse-mode AD with a custom upstream gradient. / 以自定义上游梯度做反向传播。 */
-    void backward(IDoubleMatrix initialGradient);
+    void backward(IFloatMatrix initialGradient);
 
     /**
      * Reverse-mode AD with custom gradient and graph retention control.
      * Default throws if retainGraph=true; implementations that support it override this method.
      */
-    default void backward(IDoubleMatrix initialGradient, boolean retainGraph) {
+    default void backward(IFloatMatrix initialGradient, boolean retainGraph) {
         if (!retainGraph) { backward(initialGradient); return; }
         throw new UnsupportedOperationException(
             "backward(initialGradient, retainGraph=true) not supported on " + this.getClass().getSimpleName());
@@ -228,13 +228,13 @@ public interface IDiffMatrix extends IDoubleMatrix {
     IDiffMatrix mulInPlace(double scalar);
 
     // ======================================================================
-    // Covariant overrides from IDoubleMatrix / IMatrix
-    // Methods below bridge IDoubleMatrix signatures that do NOT directly
+    // Covariant overrides from IFloatMatrix / IMatrix
+    // Methods below bridge IFloatMatrix signatures that do NOT directly
     // correspond to an existing IDiffMatrix abstract method.
     // ======================================================================
 
     @Override
-    default double[][] getData() { return getValue().getData(); }
+    default float[][] getData() { return getValue().getData(); }
 
     @Override
     default double[][] toDoubleArray() { return getValue().toDoubleArray(); }
@@ -260,33 +260,33 @@ public interface IDiffMatrix extends IDoubleMatrix {
      */
     IDiffMatrix detach();
 
-    // ---- IDoubleMatrix binary operations (overloads for IMatrix<Double> parameter) ----
+    // ---- IFloatMatrix binary operations (overloads for IMatrix<Float> parameter) ----
 
     @Override
-    default IDiffMatrix add(IMatrix<Double> other) {
+    default IDiffMatrix add(IMatrix<Float> other) {
         throw new UnsupportedOperationException(
             "add(IMatrix) not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IDiffMatrix sub(IMatrix<Double> other) {
+    default IDiffMatrix sub(IMatrix<Float> other) {
         throw new UnsupportedOperationException(
             "sub(IMatrix) not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IDiffMatrix multiply(IMatrix<Double> other) {
+    default IDiffMatrix multiply(IMatrix<Float> other) {
         throw new UnsupportedOperationException(
             "multiply(IMatrix) not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IDiffMatrix divide(IMatrix<Double> other) {
+    default IDiffMatrix divide(IMatrix<Float> other) {
         throw new UnsupportedOperationException(
             "divide(IMatrix) not supported on " + this.getClass().getSimpleName());
     }
 
-    // ---- Scalar ops with IDoubleMatrix names ----
+    // ---- Scalar ops with IFloatMatrix names ----
 
     @Override
     default IDiffMatrix multiplyByScalar(double scalar) { return this.mul(scalar); }
@@ -294,10 +294,10 @@ public interface IDiffMatrix extends IDoubleMatrix {
     @Override
     default IDiffMatrix divideByScalar(double scalar) { return this.div(scalar); }
 
-    // ---- IDoubleMatrix matrix ops without AD equivalent ----
+    // ---- IFloatMatrix matrix ops without AD equivalent ----
 
     @Override
-    default IDiffMatrix mmul(IMatrix<Double> other) {
+    default IDiffMatrix mmul(IMatrix<Float> other) {
         throw new UnsupportedOperationException(
             "mmul not supported on " + this.getClass().getSimpleName());
     }
@@ -333,61 +333,61 @@ public interface IDiffMatrix extends IDoubleMatrix {
     }
 
     @Override
-    default Tuple2<IMatrix<Double>, IMatrix<Double>> qr() {
+    default Tuple2<IMatrix<Float>, IMatrix<Float>> qr() {
         throw new UnsupportedOperationException(
             "qr not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default Tuple3<IMatrix<Double>, IVector<Double>, IMatrix<Double>> svd() {
+    default Tuple3<IMatrix<Float>, IVector<Float>, IMatrix<Float>> svd() {
         throw new UnsupportedOperationException(
             "svd not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default Tuple2<IVector<Double>, IMatrix<Double>> eigen() {
+    default Tuple2<IVector<Float>, IMatrix<Float>> eigen() {
         throw new UnsupportedOperationException(
             "eigen not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default Tuple2<IMatrix<Double>, IMatrix<Double>> lu() {
+    default Tuple2<IMatrix<Float>, IMatrix<Float>> lu() {
         throw new UnsupportedOperationException(
             "lu not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default Tuple2<IMatrix<Double>, IMatrix<Double>> schur() {
+    default Tuple2<IMatrix<Float>, IMatrix<Float>> schur() {
         throw new UnsupportedOperationException(
             "schur not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default Tuple3<IMatrix<Double>, IMatrix<Double>, IMatrix<Double>> biDiag() {
+    default Tuple3<IMatrix<Float>, IMatrix<Float>, IMatrix<Float>> biDiag() {
         throw new UnsupportedOperationException(
             "biDiag not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default Tuple2<IMatrix<Double>, IMatrix<Double>> triDiag() {
+    default Tuple2<IMatrix<Float>, IMatrix<Float>> triDiag() {
         throw new UnsupportedOperationException(
             "triDiag not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default Tuple2<IMatrix<Double>, IMatrix<Double>> hessenberg() {
+    default Tuple2<IMatrix<Float>, IMatrix<Float>> hessenberg() {
         throw new UnsupportedOperationException(
             "hessenberg not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IDiffMatrix solve(IMatrix<Double> B) {
+    default IDiffMatrix solve(IMatrix<Float> B) {
         throw new UnsupportedOperationException(
             "solve not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IVector<Double> solve(IVector<Double> b) {
+    default IVector<Float> solve(IVector<Float> b) {
         throw new UnsupportedOperationException(
             "solve(IVector) not supported on " + this.getClass().getSimpleName());
     }
@@ -477,25 +477,25 @@ public interface IDiffMatrix extends IDoubleMatrix {
     // ---- Stack / slice / index ----
 
     @Override
-    default IDiffMatrix hstack(IMatrix<Double> other) {
+    default IDiffMatrix hstack(IMatrix<Float> other) {
         throw new UnsupportedOperationException(
             "hstack not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IDiffMatrix vstack(IMatrix<Double> other) {
+    default IDiffMatrix vstack(IMatrix<Float> other) {
         throw new UnsupportedOperationException(
             "vstack not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IMatrix<Double>[] vsplit(int[] indices) {
+    default IMatrix<Float>[] vsplit(int[] indices) {
         throw new UnsupportedOperationException(
             "vsplit not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IMatrix<Double>[] hsplit(int[] indices) {
+    default IMatrix<Float>[] hsplit(int[] indices) {
         throw new UnsupportedOperationException(
             "hsplit not supported on " + this.getClass().getSimpleName());
     }
@@ -557,33 +557,33 @@ public interface IDiffMatrix extends IDoubleMatrix {
     // ---- Map / broadcast ----
 
     @Override
-    default IDiffMatrix applyMap(Function<Double, Double> fun) {
+    default IDiffMatrix applyMap(Function<Float, Float> fun) {
         throw new UnsupportedOperationException(
             "applyMap not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IDiffMatrix broadcastColumn(IVector<Double> colVector,
-            java.util.function.BiFunction<IVector<Double>, IVector<Double>, IVector<Double>> fun) {
+    default IDiffMatrix broadcastColumn(IVector<Float> colVector,
+            java.util.function.BiFunction<IVector<Float>, IVector<Float>, IVector<Float>> fun) {
         throw new UnsupportedOperationException(
             "broadcastColumn not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IDiffMatrix broadcastRow(IVector<Double> rowVector,
-            java.util.function.BiFunction<IVector<Double>, IVector<Double>, IVector<Double>> fun) {
+    default IDiffMatrix broadcastRow(IVector<Float> rowVector,
+            java.util.function.BiFunction<IVector<Float>, IVector<Float>, IVector<Float>> fun) {
         throw new UnsupportedOperationException(
             "broadcastColumn not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IDiffMatrix addColumn(IVector<Double> colVector) {
+    default IDiffMatrix addColumn(IVector<Float> colVector) {
         throw new UnsupportedOperationException(
             "addColumn not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IDiffMatrix addRow(IVector<Double> rowVector) {
+    default IDiffMatrix addRow(IVector<Float> rowVector) {
         throw new UnsupportedOperationException(
             "addRow not supported on " + this.getClass().getSimpleName());
     }
@@ -615,10 +615,10 @@ public interface IDiffMatrix extends IDoubleMatrix {
     default double frobeniusNorm() { return getValue().frobeniusNorm(); }
 
     @Override
-    default double frobeniusDistance(IMatrix<Double> other) { return getValue().frobeniusDistance(other); }
+    default double frobeniusDistance(IMatrix<Float> other) { return getValue().frobeniusDistance(other); }
 
     @Override
-    default double frobeniusInnerProduct(IMatrix<Double> other) {
+    default double frobeniusInnerProduct(IMatrix<Float> other) {
         throw new UnsupportedOperationException(
             "frobeniusInnerProduct not supported on " + this.getClass().getSimpleName());
     }
@@ -637,33 +637,33 @@ public interface IDiffMatrix extends IDoubleMatrix {
 
     // ---- Element-wise comparison (inherited from IMatrix) ----
     @Override
-    default boolean[][] ge(IMatrix<Double> other) {
+    default boolean[][] ge(IMatrix<Float> other) {
         return getValue().ge(other);
     }
 
     @Override
-    default boolean[][] le(IMatrix<Double> other) {
+    default boolean[][] le(IMatrix<Float> other) {
         return getValue().le(other);
     }
 
     @Override
-    default boolean[][] gt(IMatrix<Double> other) {
+    default boolean[][] gt(IMatrix<Float> other) {
         return getValue().gt(other);
     }
 
     @Override
-    default boolean[][] lt(IMatrix<Double> other) {
+    default boolean[][] lt(IMatrix<Float> other) {
         return getValue().lt(other);
     }
 
     @Override
-    default boolean[][] eq(IMatrix<Double> other) {
+    default boolean[][] eq(IMatrix<Float> other) {
         return getValue().eq(other);
     }
 
     // ---- Mutation operations not supported on AD nodes ----
     @Override
-    default void setDiag(IVector<Double> diagonal) {
+    default void setDiag(IVector<Float> diagonal) {
         throw new UnsupportedOperationException(
             "setDiag not supported on " + this.getClass().getSimpleName());
     }
@@ -677,7 +677,7 @@ public interface IDiffMatrix extends IDoubleMatrix {
     // ---- pow(Double) vs pow(double) ----
 
     @Override
-    default IDiffMatrix pow(Double power) {
+    default IDiffMatrix pow(Float power) {
         throw new UnsupportedOperationException(
             "pow(Double) not supported on " + this.getClass().getSimpleName()
             + "; use pow(double) instead");
@@ -686,114 +686,114 @@ public interface IDiffMatrix extends IDoubleMatrix {
     // ---- Vector-access methods from IMatrix ----
 
     @Override
-    default IVector<Double> mmul(IVector<Double> other) {
+    default IVector<Float> mmul(IVector<Float> other) {
         throw new UnsupportedOperationException(
             "mmul(IVector) not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IMatrix<Double> kron(IMatrix<Double> other) {
+    default IMatrix<Float> kron(IMatrix<Float> other) {
         throw new UnsupportedOperationException(
             "kron not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IVector<Double> rowSums() {
+    default IVector<Float> rowSums() {
         throw new UnsupportedOperationException(
             "rowSums not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IVector<Double> rowMeans() {
+    default IVector<Float> rowMeans() {
         throw new UnsupportedOperationException(
             "rowMeans not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IVector<Double> colSums() {
+    default IVector<Float> colSums() {
         throw new UnsupportedOperationException(
             "colSums not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IVector<Double> colMeans() {
+    default IVector<Float> colMeans() {
         throw new UnsupportedOperationException(
             "colMeans not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IVector<Double> min(int axis) {
+    default IVector<Float> min(int axis) {
         throw new UnsupportedOperationException(
             "min(int) not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IVector<Double> mean(int axis) {
+    default IVector<Float> mean(int axis) {
         throw new UnsupportedOperationException(
             "mean(int) not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IVector<Double> rowMins() {
+    default IVector<Float> rowMins() {
         throw new UnsupportedOperationException(
             "rowMins not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IVector<Double> rowMaxs() {
+    default IVector<Float> rowMaxs() {
         throw new UnsupportedOperationException(
             "rowMaxs not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IVector<Double> colMins() {
+    default IVector<Float> colMins() {
         throw new UnsupportedOperationException(
             "colMins not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IVector<Double> colMaxs() {
+    default IVector<Float> colMaxs() {
         throw new UnsupportedOperationException(
             "colMaxs not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IVector<Double> apply(Function<IVector<Double>, Double> fun, int axis) {
+    default IVector<Float> apply(Function<IVector<Float>, Float> fun, int axis) {
         return getValue().apply(fun, axis);
     }
 
     @Override
-    default IVector<Double> getColumn(int i) {
+    default IVector<Float> getColumn(int i) {
         throw new UnsupportedOperationException(
             "getColumn not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IVector<Double> getRow(int i) {
+    default IVector<Float> getRow(int i) {
         throw new UnsupportedOperationException(
             "getRow not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default void putColumn(int colIndex, IMatrix<Double> column) {
+    default void putColumn(int colIndex, IMatrix<Float> column) {
         throw new UnsupportedOperationException(
             "putColumn not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default void setColumn(int colIndex, IVector<Double> column) {
+    default void setColumn(int colIndex, IVector<Float> column) {
         throw new UnsupportedOperationException(
             "setColumn not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default void setRow(int rowIndex, IVector<Double> row) {
+    default void setRow(int rowIndex, IVector<Float> row) {
         throw new UnsupportedOperationException(
             "setRow not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default IVector<Double>[] getColumns(int[] indices) {
+    default IVector<Float>[] getColumns(int[] indices) {
         throw new UnsupportedOperationException(
             "getColumns not supported on " + this.getClass().getSimpleName());
     }
@@ -819,23 +819,23 @@ public interface IDiffMatrix extends IDoubleMatrix {
 
     // --- Diag (inherited from IMatrix) ---
     @Override
-    default IVector<Double> diag() { return getValue().diag(); }
+    default IVector<Float> diag() { return getValue().diag(); }
 
     // --- Mutation operations not supported on AD nodes ---
     @Override
-    default void fancySet(int[] rowIndices, int[] colIndices, Double[] values) {
+    default void fancySet(int[] rowIndices, int[] colIndices, Float[] values) {
         throw new UnsupportedOperationException(
             "fancySet not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default void fancySetScalar(int[] rowIndices, int[] colIndices, Double value) {
+    default void fancySetScalar(int[] rowIndices, int[] colIndices, Float value) {
         throw new UnsupportedOperationException(
             "fancySetScalar not supported on " + this.getClass().getSimpleName());
     }
 
     @Override
-    default void setSubMatrix(int startRow, int endRow, int startCol, int endCol, IMatrix<Double> subMatrix) {
+    default void setSubMatrix(int startRow, int endRow, int startCol, int endCol, IMatrix<Float> subMatrix) {
         throw new UnsupportedOperationException(
             "setSubMatrix not supported on " + this.getClass().getSimpleName());
     }

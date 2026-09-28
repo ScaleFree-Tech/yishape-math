@@ -51,15 +51,15 @@ public class EinsumFixTest {
         IDiffTensor c = a.einsum("ij,jk->ik", b);
 
         assertArrayEquals(new int[]{2, 4}, c.shape());
-        double[] result = c.toDoubleArray();
-        assertEquals(74, result[0], 1e-9);
-        assertEquals(80, result[1], 1e-9);
-        assertEquals(86, result[2], 1e-9);
-        assertEquals(92, result[3], 1e-9);
-        assertEquals(173, result[4], 1e-9);
-        assertEquals(188, result[5], 1e-9);
-        assertEquals(203, result[6], 1e-9);
-        assertEquals(218, result[7], 1e-9);
+        float[] result = c.toFloatArray();
+        assertEquals(74f, result[0], 1e-5f);
+        assertEquals(80f, result[1], 1e-5f);
+        assertEquals(86f, result[2], 1e-5f);
+        assertEquals(92f, result[3], 1e-5f);
+        assertEquals(173f, result[4], 1e-5f);
+        assertEquals(188f, result[5], 1e-5f);
+        assertEquals(203f, result[6], 1e-5f);
+        assertEquals(218f, result[7], 1e-5f);
     }
 
     // ==================== RereFloatTensor (non-diff float) ====================
@@ -101,7 +101,7 @@ public class EinsumFixTest {
     void testDiffErf() {
         IDiffTensor x = AD.tensor(new double[]{0, 1, -1, 0.5}, 4);
         IDiffTensor y = x.erf();
-        double[] r = y.toDoubleArray();
+        float[] r = y.toFloatArray();
         assertEquals(0.0, r[0], 1e-7);
         assertEquals(0.84270079, r[1], 1e-5);
         assertEquals(-0.84270079, r[2], 1e-5);
@@ -109,7 +109,7 @@ public class EinsumFixTest {
 
         // Check gradient: d/dx erf(x) = 2/sqrt(pi) * exp(-x²)
         y.sum().backward();
-        double[] grad = x.grad().toDoubleArray();
+        float[] grad = x.grad().toFloatArray();
         double d0 = 2.0 / Math.sqrt(Math.PI); // at x=0: 2/sqrt(pi) ≈ 1.128
         assertEquals(d0, grad[0], 1e-4);
         double d1 = 2.0 / Math.sqrt(Math.PI) * Math.exp(-1); // at x=1

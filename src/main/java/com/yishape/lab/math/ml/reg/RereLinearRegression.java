@@ -11,6 +11,7 @@ import com.yishape.lab.math.optimize.regularization.RereL1Regularization;
 import com.yishape.lab.math.optimize.regularization.RereL2Regularization;
 import com.yishape.lab.math.linalg.IDoubleMatrix;
 import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.IMatrix;
 import com.yishape.lab.math.linalg.IVector;
 import com.yishape.lab.math.linalg.Linalg;
@@ -390,14 +391,27 @@ public class RereLinearRegression implements IRegression, IGradientFunction, IOb
         this.augmentedFeatures = augmentFeatures(feature);
 
         int weightCount = this.augmentedFeatures.getColNum();
-        IDiffMatrix Xc = AD.matrix((IDoubleMatrix) this.augmentedFeatures);
-        IDiffVector yc = AD.constant((IDoubleVector) labels);
+        int m = this.sampleCount;
+        int d = this.featureCount;
+        double[][] augData = new double[m][d + 1];
+        for (int i = 0; i < m; i++) {
+            for (int j = 0; j < d; j++) {
+                augData[i][j] = (double) this.augmentedFeatures.get(i, j);
+            }
+            augData[i][d] = 1.0;
+        }
+        IDiffMatrix Xc = AD.matrix(augData);
+        double[] labelArr = new double[m];
+        for (int i = 0; i < m; i++) {
+            labelArr[i] = (double) labels.get(i);
+        }
+        IDiffVector yc = AD.vector(labelArr);
 
         IVector w0 = IVector.zeros(weightCount);
         var optResult = AD.optimize(w0, w -> {
             IDiffVector predictions = Xc.matmul(w);
             IDiffVector errors = predictions.sub(yc);
-            return errors.square().mean().div(2.0);
+            return errors.square().mean().div(2.0f);
         }, this.optimizer);
 
         this.trainedWeights = optResult.getOptimalPoint();

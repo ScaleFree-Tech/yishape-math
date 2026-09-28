@@ -8,6 +8,11 @@ import com.yishape.lab.util.Tuple3;
 import com.yishape.lab.math.vecidx.SearchHit;
 import com.yishape.lab.math.vecidx.VecSearchOption;
 
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -22,8 +27,10 @@ import java.util.Set;
 import java.util.concurrent.locks.StampedLock;
 import java.util.function.Predicate;
 import com.yishape.lab.math.vecidx.IDisMetric;
-import com.yishape.lab.math.vecidx.IFloatVecIdx;
-import com.yishape.lab.math.vecidx.IMutableVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
+import com.yishape.lab.math.vecidx.IMutableFloatVecIdx;
+
 
 /**
  * 乘积量化（Product Quantization）单精度向量索引，支持 OPQ 旋转优化。
@@ -46,7 +53,7 @@ import com.yishape.lab.math.vecidx.IMutableVecIdx;
  *
  * <p>线程安全：{@link StampedLock} 实现多读单写。</p>
  */
-public class PqFloatVecIdx implements IFloatVecIdx, IMutableVecIdx<Float> {
+public class PqFloatVecIdx implements IMutableFloatVecIdx {
 
     private static final long serialVersionUID = 1L;
 
@@ -165,6 +172,14 @@ public class PqFloatVecIdx implements IFloatVecIdx, IMutableVecIdx<Float> {
      */
     public PqFloatVecIdx(int dimensions, IDisMetric<Float> metric,
             boolean useOpq) {
+        this(dimensions, metric, useOpq,
+                computeSubspaceDims(dimensions, Math.max(1, Math.min(dimensions, 8))),
+                DEFAULT_CODEBOOK_SIZE, 200);
+    }
+
+    /** 内部构造器（供 loadFromDisk 和空索引共用） */
+    private PqFloatVecIdx(int dimensions, IDisMetric<Float> metric, boolean useOpq,
+                           int[] subspaceDims, int codebookSize, int adcEf) {
         if (dimensions <= 0) {
             throw new IllegalArgumentException("dimensions 必须为正");
         }
@@ -179,12 +194,11 @@ public class PqFloatVecIdx implements IFloatVecIdx, IMutableVecIdx<Float> {
         this.distanceIsSquared = mt == MetricType.SQUARED_EUCLIDEAN;
         this.normalize = mt == MetricType.COSINE;
 
-        int suggestedSubspaceDim = Math.max(1, Math.min(dimensions, 8));
-        this.subspaceDims = computeSubspaceDims(dimensions, suggestedSubspaceDim);
+        this.subspaceDims = subspaceDims;
         this.numSubspaces = subspaceDims.length;
         this.subspaceOffsets = computeOffsets(subspaceDims);
-        this.codebookSize = DEFAULT_CODEBOOK_SIZE;
-        this.adcEf = 200;
+        this.codebookSize = codebookSize;
+        this.adcEf = adcEf;
 
         this.vectors = new HashMap<>();
     }
@@ -854,6 +868,187 @@ public class PqFloatVecIdx implements IFloatVecIdx, IMutableVecIdx<Float> {
         } finally {
             lock.unlockWrite(stamp);
         }
+    }
+
+    // ==================== 持久化 ====================
+
+    @Override
+    public void save(Path directory) throws IOException {
+        long stamp = lock.readLock();
+        try {
+            Files.createDirectories(directory);
+
+            // 1. 保存 meta
+            int n = codesCount;
+            ByteBuffer meta = ByteBuffer.allocate(64);
+            meta.order(ByteOrder.LITTLE_ENDIAN);
+            meta.putInt(dimensions);
+            meta.putInt(numSubspaces);
+            meta.putInt(codebookSize);
+            meta.putInt(n);
+            meta.put(useOpq ? (byte) 1 : (byte) 0);
+            meta.put(normalize ? (byte) 1 : (byte) 0);
+            meta.put(distanceIsSquared ? (byte) 1 : (byte) 0);
+            meta.putInt(adcEf);
+            meta.put(new byte[64 - meta.position()]); // padding to 64
+            Files.write(directory.resolve("index.pq.meta"), meta.array());
+
+            // 2. 保存码本 centroids[subspace][code][dim]
+            ByteBuffer cbuf = ByteBuffer.allocate(numSubspaces * codebookSize * dimensions * 4);
+            cbuf.order(ByteOrder.LITTLE_ENDIAN);
+            for (int s = 0; s < numSubspaces; s++) {
+                for (int c = 0; c < codebookSize; c++) {
+                    for (int d = 0; d < subspaceDims[s]; d++) {
+                        cbuf.putFloat(centroids[s][c][d]);
+                    }
+                    // 对齐到固定长度（用最大子空间维度）
+                    for (int d = subspaceDims[s]; d < dimensions; d++) {
+                        cbuf.putFloat(0);
+                    }
+                }
+            }
+            Files.write(directory.resolve("index.pq.centroids"), cbuf.array());
+
+            // 3. 保存旋转矩阵（如果有）
+            if (rotation != null) {
+                ByteBuffer rbuf = ByteBuffer.allocate(dimensions * dimensions * 4);
+                rbuf.order(ByteOrder.LITTLE_ENDIAN);
+                for (int i = 0; i < dimensions; i++) {
+                    for (int j = 0; j < dimensions; j++) {
+                        rbuf.putFloat(rotation[i][j]);
+                    }
+                }
+                Files.write(directory.resolve("index.pq.rotation"), rbuf.array());
+            }
+
+            // 4. 保存 PQ 码 + ID 表
+            int codesSize = n * numSubspaces; // n * bytes per code
+            int idsSize = 0;
+            byte[][] idBytes = new byte[n][];
+            for (int i = 0; i < n; i++) {
+                idBytes[i] = codesIds[i].getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                idsSize += 2 + idBytes[i].length;
+            }
+            ByteBuffer dbuf = ByteBuffer.allocate(4 + codesSize + idsSize);
+            dbuf.order(ByteOrder.LITTLE_ENDIAN);
+            dbuf.putInt(n);
+            for (int i = 0; i < n; i++) {
+                dbuf.put(codesArr[i]);
+            }
+            for (int i = 0; i < n; i++) {
+                dbuf.putShort((short) idBytes[i].length);
+                dbuf.put(idBytes[i]);
+            }
+            Files.write(directory.resolve("index.pq.codes"), dbuf.array());
+
+            // 5. 保存原始向量
+            ByteBuffer vbuf = ByteBuffer.allocate(n * dimensions * 4);
+            vbuf.order(ByteOrder.LITTLE_ENDIAN);
+            for (int i = 0; i < n; i++) {
+                float[] vec = vectors.get(codesIds[i]);
+                if (vec != null) {
+                    for (int j = 0; j < dimensions; j++) vbuf.putFloat(vec[j]);
+                } else {
+                    for (int j = 0; j < dimensions; j++) vbuf.putFloat(0);
+                }
+            }
+            Files.write(directory.resolve("index.pq.vectors"), vbuf.array());
+        } finally {
+            lock.unlockRead(stamp);
+        }
+    }
+
+    /**
+     * 从磁盘加载 PQ 索引。
+     */
+    public static PqFloatVecIdx loadFromDisk(Path directory, IDisMetric<Float> metric) throws IOException {
+        // 1. 读 meta
+        byte[] metaBytes = Files.readAllBytes(directory.resolve("index.pq.meta"));
+        ByteBuffer meta = ByteBuffer.wrap(metaBytes).order(ByteOrder.LITTLE_ENDIAN);
+        int dim = meta.getInt();
+        int numSub = meta.getInt();
+        int cbSize = meta.getInt();
+        int n = meta.getInt();
+        boolean opq = meta.get() != 0;
+        boolean norm = meta.get() != 0;
+        boolean sqDist = meta.get() != 0;
+        int ef = meta.getInt();
+
+        // 2. 重建 subspaceDims（从 numSub 和 dim 推导）
+        int[] subDims = new int[numSub];
+        int base = dim / numSub;
+        int rem = dim % numSub;
+        for (int i = 0; i < numSub; i++) subDims[i] = base + (i < rem ? 1 : 0);
+
+        // 3. 用内部构造器创建索引
+        PqFloatVecIdx idx = new PqFloatVecIdx(dim, metric, opq, subDims, cbSize, ef);
+        // 覆盖 normalize 和 distanceIsSquared（构造器根据 metric.type 设置，但 meta 中可能不同）
+        // 注意：这些是 final 字段，构造器已正确设置
+
+        // 3. 读码本
+        byte[] cBytes = Files.readAllBytes(directory.resolve("index.pq.centroids"));
+        ByteBuffer cbuf = ByteBuffer.wrap(cBytes).order(ByteOrder.LITTLE_ENDIAN);
+        idx.centroids = new float[numSub][cbSize][];
+        for (int s = 0; s < numSub; s++) {
+            idx.centroids[s] = new float[cbSize][];
+            for (int c = 0; c < cbSize; c++) {
+                float[] cent = new float[idx.subspaceDims[s]];
+                // 读取时跳过对齐填充
+                float[] buf = new float[dim];
+                for (int d = 0; d < dim; d++) buf[d] = cbuf.getFloat();
+                System.arraycopy(buf, 0, cent, 0, idx.subspaceDims[s]);
+                idx.centroids[s][c] = cent;
+            }
+        }
+
+        // 4. 读旋转矩阵（如果有）
+        Path rotFile = directory.resolve("index.pq.rotation");
+        if (Files.exists(rotFile)) {
+            byte[] rBytes = Files.readAllBytes(rotFile);
+            ByteBuffer rbuf = ByteBuffer.wrap(rBytes).order(ByteOrder.LITTLE_ENDIAN);
+            idx.rotation = new float[dim][dim];
+            idx.rotationT = new float[dim][dim];
+            for (int i = 0; i < dim; i++) {
+                for (int j = 0; j < dim; j++) {
+                    idx.rotation[i][j] = rbuf.getFloat();
+                }
+            }
+            for (int i = 0; i < dim; i++) {
+                for (int j = 0; j < dim; j++) {
+                    idx.rotationT[i][j] = idx.rotation[j][i];
+                }
+            }
+        }
+
+        // 5. 读 PQ 码 + ID 表
+        byte[] dBytes = Files.readAllBytes(directory.resolve("index.pq.codes"));
+        ByteBuffer dbuf = ByteBuffer.wrap(dBytes).order(ByteOrder.LITTLE_ENDIAN);
+        int dn = dbuf.getInt();
+        idx.codesArr = new byte[dn][];
+        idx.codesIds = new String[dn];
+        idx.codesCount = dn;
+        for (int i = 0; i < dn; i++) {
+            idx.codesArr[i] = new byte[numSub];
+            dbuf.get(idx.codesArr[i]);
+        }
+        for (int i = 0; i < dn; i++) {
+            short len = dbuf.getShort();
+            byte[] strBytes = new byte[len];
+            dbuf.get(strBytes);
+            idx.codesIds[i] = new String(strBytes, java.nio.charset.StandardCharsets.UTF_8);
+            idx.idToCodeIndex.put(idx.codesIds[i], i);
+        }
+
+        // 6. 读原始向量
+        byte[] vBytes = Files.readAllBytes(directory.resolve("index.pq.vectors"));
+        ByteBuffer vbuf = ByteBuffer.wrap(vBytes).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < dn; i++) {
+            float[] vec = new float[dim];
+            for (int j = 0; j < dim; j++) vec[j] = vbuf.getFloat();
+            idx.vectors.put(idx.codesIds[i], vec);
+        }
+
+        return idx;
     }
 
     @Override

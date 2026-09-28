@@ -10,8 +10,8 @@ import java.util.function.DoubleUnaryOperator;
 
 import com.yishape.lab.math.autodiff.IDiffTensor;
 import com.yishape.lab.math.autodiff.IDiffVector;
-import com.yishape.lab.math.compute.DoubleFlatGemm;
-import com.yishape.lab.math.compute.DoubleVectorComputer;
+import com.yishape.lab.math.compute.FloatFlatGemm;
+import com.yishape.lab.math.compute.FloatVectorComputer;
 import com.yishape.lab.math.compute.gpu.GpuActivation;
 import com.yishape.lab.math.compute.gpu.GpuReduce;
 import com.yishape.lab.math.compute.hpc.HpcIm2col;
@@ -20,11 +20,11 @@ import com.yishape.lab.math.compute.hpc.HpcCross;
 import com.yishape.lab.math.compute.hpc.HpcGridSample;
 import com.yishape.lab.math.compute.hpc.HpcTrapezoidalScan;
 import com.yishape.lab.math.compute.ops.UniversalOperation;
-import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.IMatrix;
 import com.yishape.lab.math.linalg.tensor.EinsumParser;
-import com.yishape.lab.math.linalg.tensor.IDoubleTensor;
-import com.yishape.lab.math.linalg.tensor.RereDoubleTensor;
+import com.yishape.lab.math.linalg.tensor.IFloatTensor;
+import com.yishape.lab.math.linalg.tensor.RereFloatTensor;
 import com.yishape.lab.math.linalg.tensor.TensorShape;
 import com.yishape.lab.math.compute.gpu.GpuGroupNorm;
 import com.yishape.lab.math.linalg.Linalg;
@@ -47,8 +47,10 @@ public static IDiffTensor logDet(RereDiffTensor tensor) {
             "logDet requires square 2D matrix, got shape " + Arrays.toString(s));
     }
     int n = s[0];
-    double[] xd = tensor.value.toDoubleArray();
-    IMatrix<Double> A = Linalg.fromArray(xd, n, n);
+    float[] xd = tensor.value.toFloatArray();
+    double[] xdd = new double[xd.length];
+    for (int i = 0; i < xd.length; i++) xdd[i] = xd[i];
+    IMatrix<Double> A = Linalg.fromArray(xdd, n, n);
     double logDet;
     com.yishape.lab.math.linalg.decomposition.ILUDecomposition cachedLU = null;
     try {
@@ -60,7 +62,7 @@ public static IDiffTensor logDet(RereDiffTensor tensor) {
         // Singular matrix: log|det| = -inf
         logDet = Double.NEGATIVE_INFINITY;
     }
-    double[] result = {logDet};
+    float[] result = {(float) logDet};
     final int fN = n;
     final double fLogDet = logDet;
     final var fLU = cachedLU;
@@ -68,19 +70,21 @@ public static IDiffTensor logDet(RereDiffTensor tensor) {
     Consumer<RereDiffTensor> bw = self -> {
         if (Double.isInfinite(fLogDet)) return; // no gradient for singular matrix
         RereDiffTensor inp = self.inputs.get(0);
-        double gradOut = self.grad[0];
+        float gradOut = self.grad[0];
         // ∂log|det(A)|/∂A = A^{-T} — reuse cached LU from forward pass
         IMatrix<Double> I = Linalg.eye(fN);
         IMatrix<Double> Ainv;
         if (fLU != null) {
             Ainv = fLU.getSolver().solve(I);
         } else {
-            double[] inpData = inp.value.toDoubleArray();
-            IMatrix<Double> Amat = Linalg.fromArray(inpData, fN, fN);
+            float[] inpData = inp.value.toFloatArray();
+            double[] inpD = new double[inpData.length];
+            for (int i = 0; i < inpData.length; i++) inpD[i] = inpData[i];
+            IMatrix<Double> Amat = Linalg.fromArray(inpD, fN, fN);
             Ainv = Amat.solve(I);
         }
         IMatrix<Double> AinvT = Ainv.transpose();
-        double[] gradA = AinvT.flatten().toDoubleArray();
+        float[] gradA = AinvT.flatten().toFloatArray();
         for (int i = 0; i < gradA.length; i++) gradA[i] *= gradOut;
         inp.accGrad(gradA);
     };
@@ -95,15 +99,17 @@ public static IDiffTensor[] slogDet(RereDiffTensor tensor) {
             "slogDet requires square 2D matrix, got shape " + Arrays.toString(s));
     }
     int n = s[0];
-    double[] xd = tensor.value.toDoubleArray();
-    IMatrix<Double> A = Linalg.fromArray(xd, n, n);
+    float[] xd = tensor.value.toFloatArray();
+    double[] xdd = new double[xd.length];
+    for (int i = 0; i < xd.length; i++) xdd[i] = xd[i];
+    IMatrix<Double> A = Linalg.fromArray(xdd, n, n);
     var luDecomp = com.yishape.lab.math.linalg.decomposition.Decomps.createLU();
     luDecomp.decompose(A);
     double det = luDecomp.getDeterminant();
     double signVal = Math.signum(det);
     double logDet = Math.log(Math.abs(det));
-    double[] signArr = {signVal};
-    double[] logDetArr = {logDet};
+    float[] signArr = {(float) signVal};
+    float[] logDetArr = {(float) logDet};
     final int fN = n;
     final var fLU = luDecomp;
 
@@ -114,11 +120,11 @@ public static IDiffTensor[] slogDet(RereDiffTensor tensor) {
     // logDet tensor — differentiable
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor inp = self.inputs.get(0);
-        double gradOut = self.grad[0];
+        float gradOut = self.grad[0];
         IMatrix<Double> I = Linalg.eye(fN);
         IMatrix<Double> Ainv = fLU.getSolver().solve(I);
         IMatrix<Double> AinvT = Ainv.transpose();
-        double[] gradA = AinvT.flatten().toDoubleArray();
+        float[] gradA = AinvT.flatten().toFloatArray();
         for (int i = 0; i < gradA.length; i++) gradA[i] *= gradOut;
         inp.accGrad(gradA);
     };
@@ -134,38 +140,44 @@ public static IDiffTensor nuclearNorm(RereDiffTensor tensor) {
             "nuclearNorm requires 2D matrix, got rank " + tensor.rank());
     }
     int m = s[0], nDim = s[1];
-    double[] xd = tensor.value.toDoubleArray();
-    IMatrix<Double> A = Linalg.fromArray(xd, m, nDim);
+    float[] xd = tensor.value.toFloatArray();
+    double[] xdd = new double[xd.length];
+    for (int i = 0; i < xd.length; i++) xdd[i] = xd[i];
+    IMatrix<Double> A = Linalg.fromArray(xdd, m, nDim);
     var svdResult = A.svd();
     IMatrix<Double> U = svdResult.getFirst();
     var Svec = svdResult.getSecond();
     IMatrix<Double> VT = svdResult.getThird();
 
-    double[] sVals = Svec.toDoubleArray();
+    float[] sVals = Svec.toFloatArray();
     double nuclear = 0;
-    for (double sv : sVals) nuclear += sv;
-    double[] result = {nuclear};
+    for (float sv : sVals) nuclear += sv;
+    float[] result = {(float) nuclear};
     final int fM = m;
     final int fN = nDim;
     final int k = sVals.length;
 
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor inp = self.inputs.get(0);
-        double gradOut = self.grad[0];
+        float gradOut = self.grad[0];
         // ∂||A||_* / ∂A = U @ V^T (using thin SVD factors)
-        double[][] uData = U.toDoubleArray();    // m×k (2D)
-        double[][] vtData = VT.toDoubleArray();   // n×n (2D)
+        float[][] uData = U.toFloatArray();    // m×k (2D)
+        float[][] vtData = VT.toFloatArray();   // n×n (2D)
         // Extract V from V^T: V_hat = first k rows of VT (shape k×n)
-        double[] vFlat = new double[k * fN];
+        float[] vFlat = new float[k * fN];
         for (int i = 0; i < k; i++) {
             System.arraycopy(vtData[i], 0, vFlat, i * fN, fN);
         }
         // Compute U(m×k) @ V_hat(k×n) via matrix multiply
-        IMatrix<Double> Umat = Linalg.fromArray(
-            U.flatten().toDoubleArray(), fM, k);
-        IMatrix<Double> Vmat = Linalg.fromArray(vFlat, k, fN);
+        float[] uFlat = U.flatten().toFloatArray();
+        double[] uD = new double[uFlat.length];
+        for (int i = 0; i < uFlat.length; i++) uD[i] = uFlat[i];
+        IMatrix<Double> Umat = Linalg.fromArray(uD, fM, k);
+        double[] vD = new double[vFlat.length];
+        for (int i = 0; i < vFlat.length; i++) vD[i] = vFlat[i];
+        IMatrix<Double> Vmat = Linalg.fromArray(vD, k, fN);
         IMatrix<Double> gradMat = Umat.mmul(Vmat);
-        double[] gradA = gradMat.flatten().toDoubleArray();
+        float[] gradA = gradMat.flatten().toFloatArray();
         for (int i = 0; i < gradA.length; i++) gradA[i] *= gradOut;
         inp.accGrad(gradA);
     };
@@ -173,21 +185,28 @@ public static IDiffTensor nuclearNorm(RereDiffTensor tensor) {
     return new RereDiffTensor(result, new int[]{1}, List.of(tensor), bw, "nuclearNorm");
 }
 
-public static IDiffTensor ctcLoss(RereDiffTensor tensor, IDiffTensor targets, IDiffTensor inputLengths, IDiffTensor targetLengths) {
+public static IDiffTensor ctcLoss(RereDiffTensor tensor, IDiffTensor targets, IDiffTensor inputLengths, IDiffTensor targetLengths, int blank) {
     int[] s = tensor.shape();
     if (tensor.rank() != 3) {
         throw new IllegalArgumentException(
             "ctcLoss requires 3D input [T, N, C], got shape " + Arrays.toString(s));
     }
     int T = s[0], N = s[1], C = s[2];
-    double[] xd = tensor.value.toDoubleArray();          // [T, N, C] row-major
-    double[] tgtData = targets.toDoubleArray();    // [N, S] row-major
-    double[] inLenData = inputLengths.toDoubleArray(); // [N]
-    double[] tgtLenData = targetLengths.toDoubleArray(); // [N]
+    if (blank < 0 || blank >= C) {
+        throw new IllegalArgumentException("blank=" + blank + " out of range [0, " + C + ")");
+    }
+    float[] xd = tensor.value.toFloatArray();          // [T, N, C] row-major
+    float[] tgtData = targets.toFloatArray();    // [N, S] row-major
+    float[] inLenData = inputLengths.toFloatArray(); // [N]
+    float[] tgtLenData = targetLengths.toFloatArray(); // [N]
     int S = targets.shape()[targets.rank() - 1];
 
+    // If blank != 0, remap: swap class 0 ↔ blank in logProbs and labels.
+    // Both HpcLoss and CtcLossJava assume blank=0 internally.
+    final boolean needsRemap = (blank != 0);
+
     double totalLoss = 0;
-    double[][] batchGrads = new double[N][];
+    float[][] batchGrads = new float[N][];
 
     for (int batch = 0; batch < N; batch++) {
         int inLen = (int) inLenData[batch];
@@ -195,7 +214,7 @@ public static IDiffTensor ctcLoss(RereDiffTensor tensor, IDiffTensor targets, ID
         if (inLen <= 0 || inLen > T) inLen = T;
 
         // Extract logProbs for this batch: [T, C] row-major → flat [T*C]
-        double[] batchLP = new double[T * C];
+        float[] batchLP = new float[T * C];
         for (int t = 0; t < T; t++) {
             for (int c = 0; c < C; c++) {
                 batchLP[t * C + c] = xd[t * (N * C) + batch * C + c];
@@ -208,36 +227,72 @@ public static IDiffTensor ctcLoss(RereDiffTensor tensor, IDiffTensor targets, ID
             labels[i] = (int) tgtData[batch * S + i];
         }
 
-        double[] lossOut = new double[1];
-        double[] gradOut = new double[T * C];
-        boolean ok = HpcLoss.tryCtcForwardBackward(batchLP, labels, tgtLen, inLen, C, lossOut, gradOut);
+        // Remap blank ↔ 0 if needed (HPC and Java CTC both assume blank=0)
+        if (needsRemap) {
+            // Swap columns 0 and blank in logProbs for every time step
+            for (int t = 0; t < inLen; t++) {
+                int off = t * C;
+                float tmp = batchLP[off + 0];
+                batchLP[off + 0] = batchLP[off + blank];
+                batchLP[off + blank] = tmp;
+            }
+            // Remap labels: 0→blank, blank→0
+            for (int i = 0; i < tgtLen; i++) {
+                if (labels[i] == 0) labels[i] = blank;
+                else if (labels[i] == blank) labels[i] = 0;
+            }
+        }
+
+        float[] lossOut = new float[1];
+        float[] gradOut = new float[T * C];
+        // HpcLoss and CtcLossJava expect double[] arrays
+        double[] batchLPd = new double[batchLP.length];
+        for (int i = 0; i < batchLP.length; i++) batchLPd[i] = batchLP[i];
+        double[] lossOutd = new double[1];
+        double[] gradOutd = new double[T * C];
+        boolean ok = HpcLoss.tryCtcForwardBackward(batchLPd, labels, tgtLen, inLen, C, lossOutd, gradOutd);
         if (!ok) {
             ok = com.yishape.lab.math.autodiff.loss.CtcLossJava.tryForwardBackward(
-                    batchLP, labels, tgtLen, inLen, C, lossOut, gradOut);
+                    batchLPd, labels, tgtLen, inLen, C, lossOutd, gradOutd);
+        }
+        if (ok) {
+            lossOut[0] = (float) lossOutd[0];
+            for (int i = 0; i < gradOutd.length; i++) gradOut[i] = (float) gradOutd[i];
         }
         if (!ok) {
             throw new IllegalStateException(
                     "CTC computation failed: both HPC native and Java fallback returned false.");
         }
+
+        // Un-remap gradients: swap columns 0 and blank back
+        if (needsRemap) {
+            for (int t = 0; t < inLen; t++) {
+                int off = t * C;
+                float tmp = gradOut[off + 0];
+                gradOut[off + 0] = gradOut[off + blank];
+                gradOut[off + blank] = tmp;
+            }
+        }
+
         batchGrads[batch] = gradOut;
         totalLoss += lossOut[0];
     }
 
     double avgLoss = totalLoss / N;
-    double[] lossArr = {avgLoss};
+    float[] lossArr = {(float) avgLoss};
     final int fT = T, fN = N, fC = C;
-    final double[][] fBatchGrads = batchGrads;
-    final double[] fInLenData = inLenData;
+    final float[][] fBatchGrads = batchGrads;
+    final float[] fInLenData = inLenData;
 
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor inp = self.inputs.get(0);
-        double gradOut = self.grad[0];
-        double[] dx = new double[(int) inp.value.totalSize()];
+        float gradOut = self.grad[0];
+        float[] dx = new float[(int) inp.value.totalSize()];
 
         for (int batch = 0; batch < fN; batch++) {
             int inLen = (int) fInLenData[batch];
             if (inLen <= 0 || inLen > fT) inLen = fT;
-            double[] g = fBatchGrads[batch];
+            float[] g = fBatchGrads[batch];
             if (g != null) {
                 for (int t = 0; t < inLen; t++) {
                     for (int c = 0; c < fC; c++) {

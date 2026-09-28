@@ -26,8 +26,8 @@ public class CheckpointTensorTest {
         IDiffTensor wRef = AD.leafTensor(new double[]{1, 1, 1, 1}, 4);
         IDiffTensor lossRef = xRef.mul(wRef).sum();
         lossRef.backward();
-        double[] xGradRef = xRef.grad().toDoubleArray();
-        double[] wGradRef = wRef.grad().toDoubleArray();
+        float[] xGradRef = xRef.grad().toFloatArray();
+        float[] wGradRef = wRef.grad().toFloatArray();
 
         // Checkpointed — fresh leaves with the same values
         IDiffTensor x = AD.leafTensor(new double[]{1, 2, 3, 4}, 4);
@@ -36,9 +36,9 @@ public class CheckpointTensorTest {
         IDiffTensor loss = cp.sum();
         loss.backward();
 
-        assertArrayEquals(xGradRef, x.grad().toDoubleArray(), 1e-12,
+        assertArrayEquals(xGradRef, x.grad().toFloatArray(), 1e-6f,
             "input gradient must match non-checkpointed reference");
-        assertArrayEquals(wGradRef, w.grad().toDoubleArray(), 1e-12,
+        assertArrayEquals(wGradRef, w.grad().toFloatArray(), 1e-6f,
             "weight gradient must match non-checkpointed reference");
     }
 
@@ -49,9 +49,9 @@ public class CheckpointTensorTest {
         IDiffTensor cp = AD.checkpointTensor(mulFn(w), x);
         cp.sum().backward();
         // d sum(x*w)/dx = w
-        assertArrayEquals(new double[]{2, 2, 2, 2}, x.grad().toDoubleArray(), 1e-12);
+        assertArrayEquals(new float[]{2, 2, 2, 2}, x.grad().toFloatArray(), 1e-6f);
         // d sum(x*w)/dw = x
-        assertArrayEquals(new double[]{1, 2, 3, 4}, w.grad().toDoubleArray(), 1e-12);
+        assertArrayEquals(new float[]{1, 2, 3, 4}, w.grad().toFloatArray(), 1e-6f);
     }
 
     @Test
@@ -60,7 +60,7 @@ public class CheckpointTensorTest {
         IDiffTensor w = AD.leafTensor(new double[]{5, 6, 7, 8}, 4);
         IDiffTensor cp = AD.checkpointTensor(mulFn(w), x);
         // Forward value = x*w (computed once at construction, cached).
-        assertArrayEquals(new double[]{5, 12, 21, 32}, cp.toDoubleArray(), 1e-12);
+        assertArrayEquals(new float[]{5, 12, 21, 32}, cp.toFloatArray(), 1e-6f);
     }
 
     @Test
@@ -71,9 +71,9 @@ public class CheckpointTensorTest {
         IDiffTensor bRef = AD.leafTensor(new double[]{0, 3, 0, 3}, 4);
         IDiffTensor lossRef = xRef.mul(wRef).add(bRef).relu().sum();
         lossRef.backward();
-        double[] xGradRef = xRef.grad().toDoubleArray();
-        double[] wGradRef = wRef.grad().toDoubleArray();
-        double[] bGradRef = bRef.grad().toDoubleArray();
+        float[] xGradRef = xRef.grad().toFloatArray();
+        float[] wGradRef = wRef.grad().toFloatArray();
+        float[] bGradRef = bRef.grad().toFloatArray();
 
         IDiffTensor x = AD.leafTensor(new double[]{1, -2, 3, -4}, 4);
         IDiffTensor w = AD.leafTensor(new double[]{1, 1, 1, 1}, 4);
@@ -83,11 +83,11 @@ public class CheckpointTensorTest {
         IDiffTensor loss = lin.relu().sum();
         loss.backward();
 
-        assertArrayEquals(xGradRef, x.grad().toDoubleArray(), 1e-12,
+        assertArrayEquals(xGradRef, x.grad().toFloatArray(), 1e-6f,
             "x grad must match reference through checkpointed linear + relu");
-        assertArrayEquals(wGradRef, w.grad().toDoubleArray(), 1e-12,
+        assertArrayEquals(wGradRef, w.grad().toFloatArray(), 1e-6f,
             "w grad must match reference");
-        assertArrayEquals(bGradRef, b.grad().toDoubleArray(), 1e-12,
+        assertArrayEquals(bGradRef, b.grad().toFloatArray(), 1e-6f,
             "b grad must match reference");
     }
 }

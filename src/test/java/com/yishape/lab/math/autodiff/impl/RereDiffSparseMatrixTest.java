@@ -316,7 +316,7 @@ public class RereDiffSparseMatrixTest {
         double[] vecData = {2, 3};
         RereDiffVector x = new RereDiffVector(vecData);
         IDiffVector z = A.matmul(x);
-        assertArrayEquals(new double[]{2, 6, 6}, z.getValue().getData(), TOL);
+        assertArrayEquals(new float[]{2f, 6f, 6f}, z.getValue().getData(), (float) TOL);
     }
 
     @Test
@@ -444,7 +444,7 @@ public class RereDiffSparseMatrixTest {
         RereDiffSparseMatrix x = leaf(mat(new double[][]{{1, 2}, {3, 4}}));
         IDiffTensor dense = x.asDenseDiffTensor();
         assertArrayEquals(new int[]{2, 2}, dense.shape());
-        assertArrayEquals(new double[]{1, 2, 3, 4}, dense.toDoubleArray(), TOL);
+        assertArrayEquals(new float[]{1f, 2f, 3f, 4f}, dense.toFloatArray(), (float) TOL);
     }
 
     @Test
@@ -463,7 +463,7 @@ public class RereDiffSparseMatrixTest {
         RereDiffSparseMatrix x = leaf(mat(new double[][]{{1, 2}, {3, 4}}));
         IDiffTensor dense = x.asDenseDiffTensor();
         // dense graph: dense.mul(2).relu().sum()
-        IDiffTensor loss = dense.mul(2.0).relu().sum();
+        IDiffTensor loss = dense.mul(2.0f).relu().sum();
         loss.backward();
         // gradient chain: d(sum(relu(2*x)))/dx = relu'(2x) * 2
         // relu'(2x) = 1 for 2x>0 i.e., every element since all positive
@@ -488,7 +488,7 @@ public class RereDiffSparseMatrixTest {
         assertMatrixEquals(new double[][]{{3, 4}, {3, 4}}, A.getGradient().toDenseArray(), TOL);
 
         // v should get gradient: A^T @ ones = [1, 2]
-        assertArrayEquals(new double[]{1, 2}, v.getGradient().getData(), TOL);
+        assertArrayEquals(new float[]{1f, 2f}, v.getGradient().getData(), (float) TOL);
     }
 
     @Test

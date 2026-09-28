@@ -2,8 +2,8 @@ package com.yishape.lab.math.autodiff;
 
 import java.util.function.Function;
 
-import com.yishape.lab.math.linalg.IDoubleMatrix;
-import com.yishape.lab.math.linalg.IDoubleVector;
+import com.yishape.lab.math.linalg.IFloatMatrix;
+import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.autodiff.impl.TangentDiffVector;
 
 /**
@@ -35,7 +35,7 @@ public final class MixedMode {
      * @param v   direction vector
      * @return H @ v as double[]
      */
-    public static double[] hvp(Function<IDiffVector, IDiffVector> fn, IDiffVector x, IDoubleVector v) {
+    public static float[] hvp(Function<IDiffVector, IDiffVector> fn, IDiffVector x, IFloatVector v) {
         return hvp(fn, x, v, AD.Backend.CPU);
     }
 
@@ -61,8 +61,8 @@ public final class MixedMode {
      *
      * @param prefer  backend to try first for the second-order backward
      */
-    public static double[] hvp(Function<IDiffVector, IDiffVector> fn, IDiffVector x,
-                               IDoubleVector v, AD.Backend prefer) {
+    public static float[] hvp(Function<IDiffVector, IDiffVector> fn, IDiffVector x,
+                               IFloatVector v, AD.Backend prefer) {
         IDiffVector y = fn.apply(x);
         IDiffVector[] grads = AD.grad(y, x);
         IDiffVector gradVec = grads[0];
@@ -114,12 +114,13 @@ public final class MixedMode {
      * @param v   direction vector (length n)
      * @return J @ v as double[] (length m)
      */
-    public static double[] jvp(Function<IDiffVector, IDiffVector> fn, IDiffVector x, IDoubleVector v) {
+    public static float[] jvp(Function<IDiffVector, IDiffVector> fn, IDiffVector x, IFloatVector v) {
         IDiffVector tangentV = AD.vector(v);
         IDiffVector tangentX = AD.tangent(x, tangentV);
         IDiffVector result = fn.apply(tangentX);
         if (result instanceof TangentDiffVector tdv) {
-            return tdv.getTangent().getData();
+            float[] d = tdv.getTangent().getData();
+            return d;
         }
         return result.getValue().getData();
     }
@@ -128,28 +129,28 @@ public final class MixedMode {
      * Full Hessian matrix computed via n HVP calls.
      * Only practical for small n (e.g., n &lt; 100).
      */
-    public static IDoubleMatrix hessian(Function<IDiffVector, IDiffVector> fn, IDiffVector x) {
+    public static IFloatMatrix hessian(Function<IDiffVector, IDiffVector> fn, IDiffVector x) {
         return hessian(fn, x, AD.Backend.CPU);
     }
 
     /**
      * Full Hessian with a preferred native backend for each column's HVP.
      *
-     * @see #hvp(Function, IDiffVector, IDoubleVector, AD.Backend)
+     * @see #hvp(Function, IDiffVector, IFloatVector, AD.Backend)
      */
-    public static IDoubleMatrix hessian(Function<IDiffVector, IDiffVector> fn, IDiffVector x,
+    public static IFloatMatrix hessian(Function<IDiffVector, IDiffVector> fn, IDiffVector x,
                                         AD.Backend prefer) {
         int n = x.getValue().length();
-        double[][] H = new double[n][n];
+        float[][] H = new float[n][n];
         for (int i = 0; i < n; i++) {
-            double[] ei = new double[n];
-            ei[i] = 1.0;
-            double[] col = hvp(fn, x, IDoubleVector.of(ei), prefer);
+            float[] ei = new float[n];
+            ei[i] = 1.0f;
+            float[] col = hvp(fn, x, IFloatVector.of(ei), prefer);
             for (int j = 0; j < n; j++) {
                 H[j][i] = col[j];
             }
         }
-        return IDoubleMatrix.of(H);
+        return IFloatMatrix.of(H);
     }
 
     /**
@@ -164,8 +165,8 @@ public final class MixedMode {
      * @param upstreamGradient  upstream gradient vector (length m)
      * @return J<sup>T</sup> @ g as double[] (length n)
      */
-    public static double[] vjp(Function<IDiffVector, IDiffVector> fn, IDiffVector x,
-            IDoubleVector upstreamGradient) {
+    public static float[] vjp(Function<IDiffVector, IDiffVector> fn, IDiffVector x,
+            IFloatVector upstreamGradient) {
         var result = AD.vjp(fn, x);
         return result.vjpFn().apply(AD.vector(upstreamGradient)).getValue().getData();
     }
@@ -174,19 +175,19 @@ public final class MixedMode {
      * Full Jacobian matrix computed via n JVP calls.
      * Only practical for small n.
      */
-    public static IDoubleMatrix jacobianFull(Function<IDiffVector, IDiffVector> fn, IDiffVector x) {
+    public static IFloatMatrix jacobianFull(Function<IDiffVector, IDiffVector> fn, IDiffVector x) {
         int n = x.getValue().length();
         IDiffVector y = fn.apply(x);
         int m = y.getValue().length();
-        double[][] J = new double[m][n];
+        float[][] J = new float[m][n];
         for (int i = 0; i < n; i++) {
-            double[] ei = new double[n];
-            ei[i] = 1.0;
-            double[] col = jvp(fn, x, IDoubleVector.of(ei));
+            float[] ei = new float[n];
+            ei[i] = 1.0f;
+            float[] col = jvp(fn, x, IFloatVector.of(ei));
             for (int j = 0; j < m; j++) {
                 J[j][i] = col[j];
             }
         }
-        return IDoubleMatrix.of(J);
+        return IFloatMatrix.of(J);
     }
 }

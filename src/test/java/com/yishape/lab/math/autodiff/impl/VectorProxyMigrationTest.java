@@ -54,18 +54,18 @@ class VectorProxyMigrationTest {
 
     @Test void remainder() {
         // straight-through estimator: gradient is identity
-        assertTrue(chk(v -> v.remainder(1.0).sum(), new double[]{0.3, 1.2, 2.7, -0.4}));
+        assertTrue(chk(v -> v.remainder(1.0f).sum(), new double[]{0.3, 1.2, 2.7, -0.4}));
     }
 
     @Test void cross() {
         // cross with a constant vector; sum to scalar
-        var other = Linalg.vector(new double[]{0.0, 1.0, 0.0});
+        var other = Linalg.vector(new float[]{0.0f, 1.0f, 0.0f});
         assertTrue(chk(v -> v.cross(other).sum(), new double[]{1.0, 2.0, 3.0}));
     }
 
     @Test void mmul() {
         // y = mat @ x, mat constant [3x2], x is the diff vector of length 2
-        var mat = Linalg.matrix(new double[][]{{1, 2}, {0, -1}, {3, 1}});
+        var mat = Linalg.matrix(new float[][]{{1f, 2f}, {0f, -1f}, {3f, 1f}});
         assertTrue(chk(v -> v.mmul(mat).sum(), new double[]{0.5, -1.5}));
     }
 
@@ -155,7 +155,7 @@ class VectorProxyMigrationTest {
     }
 
     @Test void whereScalar() {
-        assertTrue(chkAbs(v -> v.where(new boolean[]{true, false, true, false}, 0.0, 9.0).sum(),
+        assertTrue(chkAbs(v -> v.where(new boolean[]{true, false, true, false}, 0.0f, 9.0f).sum(),
                 new double[]{1.0, 2.0, 3.0, 4.0}));
     }
 
@@ -167,7 +167,7 @@ class VectorProxyMigrationTest {
     }
 
     @Test void concat() {
-        var other = Linalg.vector(new double[]{10.0, 20.0});
+        var other = Linalg.vector(new float[]{10.0f, 20.0f});
         assertTrue(chkAbs(v -> v.concat(other).sum(), new double[]{1.0, 2.0, 3.0}));
     }
 
@@ -193,7 +193,7 @@ class VectorProxyMigrationTest {
     }
 
     @Test void dot() {
-        var other = Linalg.vector(new double[]{2.0, -1.0, 3.0, 0.5});
+        var other = Linalg.vector(new float[]{2.0f, -1.0f, 3.0f, 0.5f});
         assertTrue(chk(v -> v.dot(other), new double[]{1.0, 2.0, 3.0, 4.0}));
     }
 }

@@ -14,11 +14,11 @@ public class RereOnlineRMSprop implements IOnlineOptimizer {
 
     private static final YishapeLogger log = YishapeLogger.getLogger(RereOnlineRMSprop.class);
 
-    private double learningRate = 0.001;
-    private double alpha = 0.99;          // 梯度平方的衰减率
-    private double epsilon = 1e-8;
-    private double weightDecay = 0.0;
-    private double momentum = 0.0;         // 可选的动量因子
+    private float learningRate = 0.001f;
+    private float alpha = 0.99f;          // 梯度平方的衰减率
+    private float epsilon = 1e-8f;
+    private float weightDecay = 0.0f;
+    private float momentum = 0.0f;         // 可选的动量因子
     private boolean centered = false;      // 是否使用中心化版本（减去均值）
     private boolean verbose = false;
     private boolean skipGradientValidation = false;
@@ -32,12 +32,12 @@ public class RereOnlineRMSprop implements IOnlineOptimizer {
 
     public RereOnlineRMSprop() {}
 
-    public RereOnlineRMSprop(double learningRate) {
-        setLearningRate(learningRate);
+    public RereOnlineRMSprop(float learningRate) {
+        setLearningRate((float)learningRate);
     }
 
-    public RereOnlineRMSprop(double learningRate, double alpha) {
-        setLearningRate(learningRate);
+    public RereOnlineRMSprop(float learningRate, float alpha) {
+        setLearningRate((float)learningRate);
         setAlpha(alpha);
     }
 
@@ -74,8 +74,8 @@ public class RereOnlineRMSprop implements IOnlineOptimizer {
         }
         if (!skipGradientValidation) {
             for (int i = 0; i < gradient.size(); i++) {
-                double val = gradient.get(i);
-                if (Double.isNaN(val) || Double.isInfinite(val)) {
+                float val = (float)gradient.get(i);
+                if (Float.isNaN(val) || Float.isInfinite(val)) {
                     throw new IllegalArgumentException("梯度包含无效值 (NaN 或 Infinity)");
                 }
             }
@@ -83,40 +83,40 @@ public class RereOnlineRMSprop implements IOnlineOptimizer {
 
         currentStep++;
 
-        double[] p = ((com.yishape.lab.math.linalg.IDoubleVector) currentParams).getData();
-        double[] vArr = ((com.yishape.lab.math.linalg.IDoubleVector) v).getData();
-        double[] g = ((com.yishape.lab.math.linalg.IDoubleVector) gradient).getData();
+        float[] p = ((com.yishape.lab.math.linalg.IFloatVector) currentParams).getData();
+        float[] vArr = ((com.yishape.lab.math.linalg.IFloatVector) v).getData();
+        float[] g = ((com.yishape.lab.math.linalg.IFloatVector) gradient).getData();
         int n = p.length;
 
-        double[] newV = new double[n];
-        double[] newMg = centered ? new double[n] : null;
-        double[] mgArr = (centered && mg != null) ? ((com.yishape.lab.math.linalg.IDoubleVector) mg).getData() : null;
-        double[] newMomBuf = (momentum > 0.0) ? new double[n] : null;
-        double[] momArr = (momentum > 0.0 && momentumBuf != null) ? ((com.yishape.lab.math.linalg.IDoubleVector) momentumBuf).getData() : null;
-        double[] newP = new double[n];
+        float[] newV = new float[n];
+        float[] newMg = centered ? new float[n] : null;
+        float[] mgArr = (centered && mg != null) ? ((com.yishape.lab.math.linalg.IFloatVector) mg).getData() : null;
+        float[] newMomBuf = (momentum > 0.0) ? new float[n] : null;
+        float[] momArr = (momentum > 0.0 && momentumBuf != null) ? ((com.yishape.lab.math.linalg.IFloatVector) momentumBuf).getData() : null;
+        float[] newP = new float[n];
 
-        double alp = this.alpha;
-        double oneMinusAlpha = 1.0 - alp;
-        double eps = epsilon;
-        double wd = weightDecay;
-        double lr = learningRate;
-        double mom = momentum;
+        float alp = this.alpha;
+        float oneMinusAlpha = 1.0f - alp;
+        float eps = epsilon;
+        float wd = weightDecay;
+        float lr = learningRate;
+        float mom = momentum;
 
         for (int i = 0; i < n; i++) {
-            double gi = g[i] + wd * p[i];
-            double vi = alp * vArr[i] + oneMinusAlpha * gi * gi;
+            float gi = g[i] + wd * p[i];
+            float vi = alp * vArr[i] + oneMinusAlpha * gi * gi;
             newV[i] = vi;
-            double denomI;
+            float denomI;
             if (centered) {
-                double mgi = alp * mgArr[i] + oneMinusAlpha * gi;
+                float mgi = alp * mgArr[i] + oneMinusAlpha * gi;
                 newMg[i] = mgi;
-                denomI = Math.sqrt(Math.max(0, vi - mgi * mgi)) + eps;
+                denomI = (float)Math.sqrt(Math.max(0, vi - mgi * mgi)) + eps;
             } else {
-                denomI = Math.sqrt(vi) + eps;
+                denomI = (float)Math.sqrt(vi) + eps;
             }
-            double updateI = lr * gi / denomI;
+            float updateI = lr * gi / denomI;
             if (mom > 0.0) {
-                double newMomI = mom * momArr[i] + updateI;
+                float newMomI = mom * momArr[i] + updateI;
                 newMomBuf[i] = newMomI;
                 newP[i] = p[i] - newMomI;
             } else {
@@ -124,20 +124,20 @@ public class RereOnlineRMSprop implements IOnlineOptimizer {
             }
         }
 
-        currentParams = com.yishape.lab.math.linalg.IDoubleVector.of(newP);
-        v = com.yishape.lab.math.linalg.IDoubleVector.of(newV);
+        currentParams = com.yishape.lab.math.linalg.IFloatVector.of(newP);
+        v = com.yishape.lab.math.linalg.IFloatVector.of(newV);
         if (centered) {
-            mg = com.yishape.lab.math.linalg.IDoubleVector.of(newMg);
+            mg = com.yishape.lab.math.linalg.IFloatVector.of(newMg);
         }
         if (momentum > 0.0) {
-            momentumBuf = com.yishape.lab.math.linalg.IDoubleVector.of(newMomBuf);
+            momentumBuf = com.yishape.lab.math.linalg.IFloatVector.of(newMomBuf);
         }
 
         return currentParams.copy();
     }
 
     @Override
-    public IVector step(IVector gradient, double loss) {
+    public IVector step(IVector gradient, float loss) {
         return step(gradient);
     }
 
@@ -160,11 +160,11 @@ public class RereOnlineRMSprop implements IOnlineOptimizer {
     }
 
     @Override
-    public double getCurrentLearningRate() { return learningRate; }
+    public float getCurrentLearningRate() { return (float)learningRate; }
 
     @Override
-    public void setLearningRate(double learningRate) {
-        if (learningRate <= 0.0 || Double.isNaN(learningRate) || Double.isInfinite(learningRate)) {
+    public void setLearningRate(float learningRate) {
+        if (learningRate <= 0.0 || Float.isNaN(learningRate) || Float.isInfinite(learningRate)) {
             throw new IllegalArgumentException("学习率必须大于0");
         }
         this.learningRate = learningRate;
@@ -207,29 +207,29 @@ public class RereOnlineRMSprop implements IOnlineOptimizer {
 
     // ---- getters/setters ----
 
-    public double getAlpha() { return alpha; }
-    public RereOnlineRMSprop setAlpha(double alpha) {
+    public float getAlpha() { return alpha; }
+    public RereOnlineRMSprop setAlpha(float alpha) {
         if (alpha < 0.0 || alpha >= 1.0) throw new IllegalArgumentException("alpha 必须在 [0, 1) 范围内");
         this.alpha = alpha;
         return this;
     }
 
-    public double getEpsilon() { return epsilon; }
-    public RereOnlineRMSprop setEpsilon(double epsilon) {
+    public float getEpsilon() { return epsilon; }
+    public RereOnlineRMSprop setEpsilon(float epsilon) {
         if (epsilon <= 0.0) throw new IllegalArgumentException("epsilon 必须大于0");
         this.epsilon = epsilon;
         return this;
     }
 
-    public double getWeightDecay() { return weightDecay; }
-    public RereOnlineRMSprop setWeightDecay(double weightDecay) {
+    public float getWeightDecay() { return weightDecay; }
+    public RereOnlineRMSprop setWeightDecay(float weightDecay) {
         if (weightDecay < 0.0) throw new IllegalArgumentException("权重衰减必须 >= 0");
         this.weightDecay = weightDecay;
         return this;
     }
 
-    public double getMomentum() { return momentum; }
-    public RereOnlineRMSprop setMomentum(double momentum) {
+    public float getMomentum() { return momentum; }
+    public RereOnlineRMSprop setMomentum(float momentum) {
         if (momentum < 0.0) throw new IllegalArgumentException("动量必须 >= 0");
         this.momentum = momentum;
         return this;
@@ -254,10 +254,10 @@ public class RereOnlineRMSprop implements IOnlineOptimizer {
     }
 
     @Override
-    public Map<String, double[]> optimizerStateDict() {
-        Map<String, double[]> state = new LinkedHashMap<>();
+    public Map<String, float[]> optimizerStateDict() {
+        Map<String, float[]> state = new LinkedHashMap<>();
         state.put("v", toPrimitiveArray(v));
-        state.put("step", new double[]{currentStep});
+        state.put("step", new float[]{currentStep});
         if (centered && mg != null) {
             state.put("mg", toPrimitiveArray(mg));
         }
@@ -268,25 +268,25 @@ public class RereOnlineRMSprop implements IOnlineOptimizer {
     }
 
     @Override
-    public void loadOptimizerStateDict(Map<String, double[]> stateDict) {
-        double[] vData = stateDict.get("v");
-        double[] stepData = stateDict.get("step");
-        double[] mgData = stateDict.get("mg");
-        double[] momData = stateDict.get("momentum_buffer");
+    public void loadOptimizerStateDict(Map<String, float[]> stateDict) {
+        float[] vData = stateDict.get("v");
+        float[] stepData = stateDict.get("step");
+        float[] mgData = stateDict.get("mg");
+        float[] momData = stateDict.get("momentum_buffer");
         if (vData != null) setVectorData(v, vData);
         if (stepData != null && stepData.length > 0) this.currentStep = (int) stepData[0];
         if (mgData != null && mg != null) setVectorData(mg, mgData);
         if (momData != null && momentumBuf != null) setVectorData(momentumBuf, momData);
     }
 
-    private static double[] toPrimitiveArray(IVector vec) {
-        if (vec == null) return new double[0];
-        double[] arr = new double[vec.size()];
-        for (int i = 0; i < vec.size(); i++) arr[i] = vec.get(i);
+    private static float[] toPrimitiveArray(IVector vec) {
+        if (vec == null) return new float[0];
+        float[] arr = new float[vec.size()];
+        for (int i = 0; i < vec.size(); i++) arr[i] = (float)vec.get(i);
         return arr;
     }
 
-    private static void setVectorData(IVector vec, double[] data) {
+    private static void setVectorData(IVector vec, float[] data) {
         if (vec == null || data == null) return;
         int n = Math.min(vec.size(), data.length);
         for (int i = 0; i < n; i++) vec.set(i, data[i]);
