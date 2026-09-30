@@ -79,6 +79,12 @@ public class RereDiffTensor implements IDiffTensor {
     public boolean requiresGrad = true;
     public boolean isLeaf;
     /**
+     * Set when a backward pass releases this node's graph edges (inputs/backwardFn).
+     * A subsequent backward that reaches a released node that still {@code requiresGrad}
+     * throws — previously it silently propagated nothing (PyTorch throws in this case too).
+     */
+    boolean graphReleased;
+    /**
      * Op-specific scalar parameter. Semantics depend on {@link #opTag()}:
      * <ul>
      *   <li>{@code pow/powSum/powMean} — exponent</li>
@@ -147,6 +153,10 @@ public class RereDiffTensor implements IDiffTensor {
         } else {
             value = new RereFloatTensor(newData.clone(), value != null ? value.shape() : new int[]{newData.length});
         }
+        // M12: stale gradients from before the data refresh must not survive — the next
+        // backward would accGrad onto gradients that describe the OLD parameter values
+        // (double-counting across optimizer steps when the caller doesn't zeroGrad).
+        this.grad = null;
     }
 
     /** Backward-compatible double[] refresh — converts to float. */
@@ -375,10 +385,15 @@ public class RereDiffTensor implements IDiffTensor {
             HashSet<RereDiffTensor> visited = TOPO_SET.get();
             visited.clear();
             buildTopo(order, visited);
-            // Zero intermediate gradients before accumulation
+            // Loud failure on released-graph reuse (previously silent no-op — the second
+            // backward just skipped released nodes and left stale/missing leaf gradients).
+            assertGraphNotReleased(order);
+            // PyTorch semantics: only clear NON-LEAF gradients. Leaves accumulate across
+            // backward() calls (micro-batch gradient accumulation); callers must invoke
+            // zeroGradient()/zeroGrad() explicitly between accumulation windows.
             for (int i = order.size() - 1; i >= 0; i--) {
                 RereDiffTensor v = order.get(i);
-                if (v != this) v.grad = null;
+                if (v != this && !v.isLeaf) v.grad = null;
             }
             for (int i = order.size() - 1; i >= 0; i--) {
                 RereDiffTensor v = order.get(i);
@@ -398,6 +413,7 @@ public class RereDiffTensor implements IDiffTensor {
                         v.inputs = null;
                         v.backwardFn = null;
                         v.symbolicBackwardFn = null;
+                        v.graphReleased = true;
                     }
                 }
             }
@@ -406,6 +422,21 @@ public class RereDiffTensor implements IDiffTensor {
             TOPO_LIST.get().clear();
             TOPO_SET.get().clear();
             FloatAutodiffBufferPool.cleanupThread();
+        }
+    }
+
+    /** C4: throw if this backward reaches an intermediate whose graph edges were already
+     *  released by a previous backward pass (multi-loss on a shared graph without
+     *  retainGraph, or backward-on-backward). */
+    private static void assertGraphNotReleased(List<RereDiffTensor> order) {
+        for (int i = 0; i < order.size(); i++) {
+            RereDiffTensor v = order.get(i);
+            if (v.graphReleased && v.requiresGrad) {
+                throw new IllegalStateException(
+                    "Cannot backward through a graph whose intermediate nodes were already released by a previous backward(). "
+                    + "Call backward(retainGraph=true) on the first pass, or combine the losses into a single scalar before backward(). "
+                    + "Offending node opTag=" + v.opTag);
+            }
         }
     }
 
@@ -437,9 +468,10 @@ public class RereDiffTensor implements IDiffTensor {
             ArrayList<RereDiffTensor> order = new ArrayList<>();
             HashSet<RereDiffTensor> visited = new HashSet<>();
             buildTopo(order, visited);
+            assertGraphNotReleased(order);
             for (int i = order.size() - 1; i >= 0; i--) {
                 RereDiffTensor v = order.get(i);
-                if (v != this) v.grad = null;
+                if (v != this && !v.isLeaf) v.grad = null;
             }
             for (int i = order.size() - 1; i >= 0; i--) {
                 RereDiffTensor v = order.get(i);
@@ -467,9 +499,13 @@ public class RereDiffTensor implements IDiffTensor {
             ArrayList<RereDiffTensor> order = new ArrayList<>();
             HashSet<RereDiffTensor> visited = new HashSet<>();
             buildTopo(order, visited);
+            assertGraphNotReleased(order);
+            // Nested pass: never zero LEAF gradients (they may hold contributions the outer
+            // pass or another branch already accumulated — zeroing here wiped shared
+            // parameters during checkpoint recompute / ODE adjoint / nested VJP).
             for (int i = order.size() - 1; i >= 0; i--) {
                 RereDiffTensor v = order.get(i);
-                if (v != this) v.grad = null;
+                if (v != this && !v.isLeaf) v.grad = null;
             }
             for (int i = order.size() - 1; i >= 0; i--) {
                 RereDiffTensor v = order.get(i);
@@ -477,18 +513,9 @@ public class RereDiffTensor implements IDiffTensor {
                     v.backwardFn.accept(v);
                 }
             }
-            // IC5: suppress release when the grad-assertion debug gate is on (see backwardImpl).
-            if (!retainGraph && !assertGradsEnabled()) {
-                // Release graph references to prevent cross-iteration memory accumulation.
-                for (int i = order.size() - 1; i >= 0; i--) {
-                    RereDiffTensor v = order.get(i);
-                    if (v != this && !v.isLeaf) {
-                        v.inputs = null;
-                        v.backwardFn = null;
-                        v.symbolicBackwardFn = null;
-                    }
-                }
-            }
+            // Nested pass NEVER releases graph edges: the outer backward (or another
+            // consumer of shared nodes) still needs them. Release remains the outer
+            // pass's responsibility, gated by its own retainGraph flag.
         } finally {
             FloatAutodiffBufferPool.cleanupThread();
         }
@@ -506,11 +533,13 @@ public class RereDiffTensor implements IDiffTensor {
         ArrayList<RereDiffTensor> order = new ArrayList<>();
         HashSet<RereDiffTensor> visited = new HashSet<>();
         buildTopo(order, visited);
+        assertGraphNotReleased(order);
 
-        // Zero intermediate gradients (skip root — its grad was set by the caller)
+        // Zero intermediate gradients only (skip root — its grad was set by the caller;
+        // skip leaves — they accumulate across passes, PyTorch semantics).
         for (int i = order.size() - 1; i >= 0; i--) {
             RereDiffTensor v = order.get(i);
-            if (v != this) v.grad = null;
+            if (v != this && !v.isLeaf) v.grad = null;
         }
         // Propagate backward through sub-graph INCLUDING the root.
         for (int i = order.size() - 1; i >= 0; i--) {
@@ -519,13 +548,17 @@ public class RereDiffTensor implements IDiffTensor {
                 v.backwardFn.accept(v);
             }
         }
-        // Release graph references to prevent cross-iteration memory accumulation.
-        for (int i = order.size() - 1; i >= 0; i--) {
-            RereDiffTensor v = order.get(i);
-            if (v != this && !v.isLeaf) {
-                v.inputs = null;
-                v.backwardFn = null;
-                v.symbolicBackwardFn = null;
+        // Release graph references to prevent cross-iteration memory accumulation —
+        // but never while an outer backward is still traversing shared nodes.
+        if (!IN_BACKWARD_IMPL.get()) {
+            for (int i = order.size() - 1; i >= 0; i--) {
+                RereDiffTensor v = order.get(i);
+                if (v != this && !v.isLeaf) {
+                    v.inputs = null;
+                    v.backwardFn = null;
+                    v.symbolicBackwardFn = null;
+                    v.graphReleased = true;
+                }
             }
         }
     }
@@ -1301,14 +1334,14 @@ GPU/HPC dispatch unchanged.
             Consumer<RereDiffTensor> bw = self -> {
                 float g = self.grad[0];
                 float[] dxBuf = FloatAutodiffBufferPool.acquire(m);
-                for (int i = 0; i < m; i++) dxBuf[i] = xData[i] > 0 ? g : (float)(g * a);
+                for (int i = 0; i < m; i++) dxBuf[i] = xData[i] >= 0 ? g : (float)(g * a);
                 x.accGradFromPooled(dxBuf, m);
             };
             RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("leakyRelu", "sum"));
             r.exportShape = x.shape();
             int[] lrShape = x.shape().clone();
             float[] lrFactor = new float[m];
-            for (int i = 0; i < m; i++) lrFactor[i] = xData[i] > 0 ? 1.0f : (float) a;
+            for (int i = 0; i < m; i++) lrFactor[i] = xData[i] >= 0 ? 1.0f : (float) a;
             RereDiffTensor xRefLR = x;
             r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(xRefLR.mul(0.0f).add(IDiffTensor.constantTensor(lrFactor, lrShape)))};
             return r;
@@ -1320,14 +1353,14 @@ GPU/HPC dispatch unchanged.
             Consumer<RereDiffTensor> bw = self -> {
                 float g = self.grad[0];
                 float[] dxBuf = FloatAutodiffBufferPool.acquire(m);
-                for (int i = 0; i < m; i++) dxBuf[i] = xData[i] > 0 ? g : (float)(g * a * Math.exp(xData[i]));
+                for (int i = 0; i < m; i++) dxBuf[i] = xData[i] >= 0 ? g : (float)(g * a * Math.exp(xData[i]));
                 x.accGradFromPooled(dxBuf, m);
             };
             RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("elu", "sum"));
             r.exportShape = x.shape();
             int[] eluShape = x.shape().clone();
             float[] eluFactor = new float[m];
-            for (int i = 0; i < m; i++) eluFactor[i] = xData[i] > 0 ? 1.0f : (float)(a * Math.exp(xData[i]));
+            for (int i = 0; i < m; i++) eluFactor[i] = xData[i] >= 0 ? 1.0f : (float)(a * Math.exp(xData[i]));
             RereDiffTensor xRefElu = x;
             r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(xRefElu.mul(0.0f).add(IDiffTensor.constantTensor(eluFactor, eluShape)))};
             return r;
@@ -1340,7 +1373,7 @@ GPU/HPC dispatch unchanged.
                 float g = self.grad[0];
                 float[] dxBuf = FloatAutodiffBufferPool.acquire(m);
                 for (int i = 0; i < m; i++)
-                    dxBuf[i] = xData[i] > 0 ? (float)(g * seluLambda) : (float)(g * seluLambda * seluAlpha * Math.exp(xData[i]));
+                    dxBuf[i] = xData[i] >= 0 ? (float)(g * seluLambda) : (float)(g * seluLambda * seluAlpha * Math.exp(xData[i]));
                 x.accGradFromPooled(dxBuf, m);
             };
             RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("selu", "sum"));
@@ -1348,7 +1381,7 @@ GPU/HPC dispatch unchanged.
             int[] seluShape = x.shape().clone();
             float[] seluFactor = new float[m];
             for (int i = 0; i < m; i++)
-                seluFactor[i] = xData[i] > 0 ? (float) seluLambda : (float)(seluLambda * seluAlpha * Math.exp(xData[i]));
+                seluFactor[i] = xData[i] >= 0 ? (float) seluLambda : (float)(seluLambda * seluAlpha * Math.exp(xData[i]));
             RereDiffTensor xRefSelu = x;
             r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(xRefSelu.mul(0.0f).add(IDiffTensor.constantTensor(seluFactor, seluShape)))};
             return r;
@@ -1537,14 +1570,14 @@ GPU/HPC dispatch unchanged.
         if ("leakyRelu".equals(opTag)) {
             double alpha = Double.isNaN(scalarParam) ? 0.01 : scalarParam;
             RereDiffTensor r = buildFusedSumDim(x, result, resultShape, dim, keepdim, GraphOpSchema.FusedTag.of("leakyRelu", "sum"),
-                (g, xv) -> xv > 0 ? g : g * alpha, xData, fOuter, fReduce, fInner, total);
+                (g, xv) -> xv >= 0 ? g : g * alpha, xData, fOuter, fReduce, fInner, total);
             return r;
         }
         // -- elu().sum(dim) --
         if ("elu".equals(opTag)) {
             double alpha = Double.isNaN(scalarParam) ? 1.0 : scalarParam;
             RereDiffTensor r = buildFusedSumDim(x, result, resultShape, dim, keepdim, GraphOpSchema.FusedTag.of("elu", "sum"),
-                (g, xv) -> xv > 0 ? g : g * alpha * Math.exp(xv), xData, fOuter, fReduce, fInner, total);
+                (g, xv) -> xv >= 0 ? g : g * alpha * Math.exp(xv), xData, fOuter, fReduce, fInner, total);
             return r;
         }
         // -- selu().sum(dim) --
@@ -1552,7 +1585,7 @@ GPU/HPC dispatch unchanged.
             final double seluL = 1.0507009873554804934193349852946;
             final double seluA = 1.6732632423543772848170429916717;
             RereDiffTensor r = buildFusedSumDim(x, result, resultShape, dim, keepdim, GraphOpSchema.FusedTag.of("selu", "sum"),
-                (g, xv) -> xv > 0 ? g * seluL : g * seluL * seluA * Math.exp(xv), xData, fOuter, fReduce, fInner, total);
+                (g, xv) -> xv >= 0 ? g * seluL : g * seluL * seluA * Math.exp(xv), xData, fOuter, fReduce, fInner, total);
             return r;
         }
         // -- softplus().sum(dim) --
@@ -1741,20 +1774,20 @@ GPU/HPC dispatch unchanged.
         if ("leakyRelu".equals(opTag)) {
             double alpha = Double.isNaN(scalarParam) ? 0.01 : scalarParam;
             return buildFusedSumDim(x, result, resultShape, dim, keepdim, GraphOpSchema.FusedTag.of("leakyRelu", "mean"),
-                (g, xv) -> xv > 0 ? g * invR : g * invR * alpha, xData, outer, reduce, inner, total);
+                (g, xv) -> xv >= 0 ? g * invR : g * invR * alpha, xData, outer, reduce, inner, total);
         }
         // -- elu().mean(dim) --
         if ("elu".equals(opTag)) {
             double alpha = Double.isNaN(scalarParam) ? 1.0 : scalarParam;
             return buildFusedSumDim(x, result, resultShape, dim, keepdim, GraphOpSchema.FusedTag.of("elu", "mean"),
-                (g, xv) -> xv > 0 ? g * invR : g * invR * alpha * Math.exp(xv), xData, outer, reduce, inner, total);
+                (g, xv) -> xv >= 0 ? g * invR : g * invR * alpha * Math.exp(xv), xData, outer, reduce, inner, total);
         }
         // -- selu().mean(dim) --
         if ("selu".equals(opTag)) {
             final double seluL = 1.0507009873554804934193349852946;
             final double seluA = 1.6732632423543772848170429916717;
             return buildFusedSumDim(x, result, resultShape, dim, keepdim, GraphOpSchema.FusedTag.of("selu", "mean"),
-                (g, xv) -> xv > 0 ? g * invR * seluL : g * invR * seluL * seluA * Math.exp(xv),
+                (g, xv) -> xv >= 0 ? g * invR * seluL : g * invR * seluL * seluA * Math.exp(xv),
                 xData, outer, reduce, inner, total);
         }
         // -- softplus().mean(dim) --
@@ -2133,7 +2166,7 @@ GPU/HPC dispatch unchanged.
 
     @Override
     public List<IFloatTensor> unstack(int dim) {
-        return value.unstack(dim);
+        return DiffTensorAdvanced.unstack(this, dim);
     }
 
     @Override public IDiffTensor normalize(float p, int dim) { return DiffTensorAdvanced.normalize(this, p, dim); }

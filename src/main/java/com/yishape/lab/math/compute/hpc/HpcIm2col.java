@@ -354,6 +354,31 @@ public final class HpcIm2col {
     }
 
     /**
+     * Attempt HPC batch im2col f32: process B samples in a single call, native f32 path.
+     */
+    public static boolean tryBatchIm2colF32(float[] input, int B, int C, int H, int W,
+            int Kh, int Kw, int stride, int pad, int dilation, float[] out) {
+        if (input == null || out == null) {
+            return false;
+        }
+        long total = (long) B * C * H * W;
+        if (total < HpcConfig.convMinElements()) {
+            return false;
+        }
+        if (!HpcConfig.allowAttempts()) {
+            return false;
+        }
+        if (!HpcOptionalRuntime.isNativeRuntimeAvailable()) {
+            return false;
+        }
+        try {
+            try { int rc = com.yishape.lab.math.hpc.YishapeHpc.batchIm2colF32(input, B, C, H, W, Kh, Kw, stride, pad, dilation, out); return rc == com.yishape.lab.math.hpc.YishapeHpcStatus.OK; } catch (Throwable t) { return false; }
+        } catch (LinkageError | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
      * Attempt HPC batch col2im: scatter B samples' column gradients back to image space.
      */
     public static boolean tryBatchCol2im(double[] colGrad, int B, int C, int H, int W,
@@ -390,6 +415,140 @@ public final class HpcIm2col {
 
     public static boolean isFusedGemmSiluAvailable() {
         return com.yishape.lab.math.hpc.YishapeHpc.isFusedGemmSiluAvailable();
+    }
+
+    // ==================== f32 GEMM variants ====================
+
+    /**
+     * Attempt HPC f32 GEMM with transpose flags: C[m×n] = op(A) @ op(B).
+     * transpA/transpB: 0=normal, 1=transposed.
+     *
+     * @return true if HPC succeeded, false to fall back to Java
+     */
+    public static boolean tryFlatSgemmTransp(int m, int n, int k, float[] a, float[] b, float[] cOut,
+                                              int transpA, int transpB) {
+        if (a == null || b == null || cOut == null) {
+            return false;
+        }
+        long flops = (long) m * n * k;
+        if (flops < HpcConfig.flatGemmMinFlops()) {
+            return false;
+        }
+        if (!HpcConfig.allowAttempts()) {
+            return false;
+        }
+        if (!com.yishape.lab.math.hpc.internal.YishapeMathRust.isFlatSgemmTranspAvailable()) {
+            return false;
+        }
+        try {
+            try { int rc = com.yishape.lab.math.hpc.YishapeHpc.flatSgemmTransp(m, n, k, a, b, cOut, transpA, transpB); return rc == com.yishape.lab.math.hpc.YishapeHpcStatus.OK; } catch (Throwable t) { return false; }
+        } catch (LinkageError | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Attempt HPC batch f32 GEMM: for each batch b, C_b[m×n] = A_b[m×k] @ B_b[k×n].
+     *
+     * @return true if HPC succeeded, false to fall back to Java
+     */
+    public static boolean tryFlatSgemmBatch(int batch, int m, int n, int k, float[] a, float[] b, float[] cOut) {
+        if (a == null || b == null || cOut == null || batch <= 0) {
+            return false;
+        }
+        long flops = (long) batch * m * n * k;
+        if (flops < HpcConfig.flatGemmMinFlops()) {
+            return false;
+        }
+        if (!HpcConfig.allowAttempts()) {
+            return false;
+        }
+        if (!com.yishape.lab.math.hpc.internal.YishapeMathRust.isFlatSgemmBatchAvailable()) {
+            return false;
+        }
+        try {
+            try { int rc = com.yishape.lab.math.hpc.YishapeHpc.flatSgemmBatch(batch, m, n, k, a, b, cOut); return rc == com.yishape.lab.math.hpc.YishapeHpcStatus.OK; } catch (Throwable t) { return false; }
+        } catch (LinkageError | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Attempt HPC fused f32 sgemm+relu: C = relu(A × B).
+     *
+     * @return true if HPC succeeded, false to fall back to Java
+     */
+    public static boolean tryFlatSgemmRelu(int m, int n, int k, float[] a, float[] b, float[] cOut) {
+        if (a == null || b == null || cOut == null) {
+            return false;
+        }
+        long flops = (long) m * n * k;
+        if (flops < HpcConfig.flatGemmMinFlops()) {
+            return false;
+        }
+        if (!HpcConfig.allowAttempts()) {
+            return false;
+        }
+        if (!isFusedGemmReluAvailable()) {
+            return false;
+        }
+        try {
+            try { int rc = com.yishape.lab.math.hpc.YishapeHpc.flatSgemmRelu(m, n, k, a, b, cOut); return rc == com.yishape.lab.math.hpc.YishapeHpcStatus.OK; } catch (Throwable t) { return false; }
+        } catch (LinkageError | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Attempt HPC fused f32 sgemm+gelu: C = gelu(A × B).
+     *
+     * @return true if HPC succeeded, false to fall back to Java
+     */
+    public static boolean tryFlatSgemmGelu(int m, int n, int k, float[] a, float[] b, float[] cOut) {
+        if (a == null || b == null || cOut == null) {
+            return false;
+        }
+        long flops = (long) m * n * k;
+        if (flops < HpcConfig.flatGemmMinFlops()) {
+            return false;
+        }
+        if (!HpcConfig.allowAttempts()) {
+            return false;
+        }
+        if (!isFusedGemmGeluAvailable()) {
+            return false;
+        }
+        try {
+            try { int rc = com.yishape.lab.math.hpc.YishapeHpc.flatSgemmGelu(m, n, k, a, b, cOut); return rc == com.yishape.lab.math.hpc.YishapeHpcStatus.OK; } catch (Throwable t) { return false; }
+        } catch (LinkageError | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Attempt HPC fused f32 sgemm+silu: C = silu(A × B).
+     *
+     * @return true if HPC succeeded, false to fall back to Java
+     */
+    public static boolean tryFlatSgemmSilu(int m, int n, int k, float[] a, float[] b, float[] cOut) {
+        if (a == null || b == null || cOut == null) {
+            return false;
+        }
+        long flops = (long) m * n * k;
+        if (flops < HpcConfig.flatGemmMinFlops()) {
+            return false;
+        }
+        if (!HpcConfig.allowAttempts()) {
+            return false;
+        }
+        if (!isFusedGemmSiluAvailable()) {
+            return false;
+        }
+        try {
+            try { int rc = com.yishape.lab.math.hpc.YishapeHpc.flatSgemmSilu(m, n, k, a, b, cOut); return rc == com.yishape.lab.math.hpc.YishapeHpcStatus.OK; } catch (Throwable t) { return false; }
+        } catch (LinkageError | RuntimeException e) {
+            return false;
+        }
     }
 
     // ==================== Batched ConvTranspose2d (B folded into column axis) ====================
@@ -526,6 +685,186 @@ public final class HpcIm2col {
             } catch (Throwable t) {
                 return false;
             }
+        } catch (LinkageError | RuntimeException e) {
+            return false;
+        }
+    }
+
+    // ==================== f32 DepthwiseConv1d ====================
+
+    /**
+     * Attempt HPC depthwiseConv1d forward in float32.
+     *
+     * @return true if HPC f32 succeeded, false to fall back
+     */
+    public static boolean tryDepthwiseConv1dForwardF32(float[] input, float[] weight, float[] bias,
+                                                        int seqLen, int channels, int kDim, float[] output) {
+        if (input == null || weight == null || output == null) {
+            return false;
+        }
+        long total = (long) seqLen * channels;
+        if (total < HpcConfig.convMinElements()) {
+            return false;
+        }
+        if (!HpcConfig.allowAttempts()) {
+            return false;
+        }
+        if (!com.yishape.lab.math.hpc.internal.YishapeMathRust.isDepthwiseConv1dF32Available()) {
+            return false;
+        }
+        try {
+            try { int rc = com.yishape.lab.math.hpc.YishapeHpc.depthwiseConv1dF32(
+                    input, weight, bias, seqLen, channels, kDim, output);
+                return rc == com.yishape.lab.math.hpc.YishapeHpcStatus.OK; } catch (Throwable t) { return false; }
+        } catch (LinkageError | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Attempt HPC depthwiseConv1d backward in float32.
+     *
+     * @return true if HPC f32 succeeded, false to fall back
+     */
+    public static boolean tryDepthwiseConv1dBackwardF32(float[] input, float[] weight,
+                                                        float[] gradOutput, int seqLen, int channels,
+                                                        int kDim, int stride, int pad,
+                                                        float[] dInput, float[] dWeight) {
+        if (input == null || weight == null || gradOutput == null || dInput == null || dWeight == null) {
+            return false;
+        }
+        long total = (long) seqLen * channels;
+        if (total < HpcConfig.convMinElements()) {
+            return false;
+        }
+        if (!HpcConfig.allowAttempts()) {
+            return false;
+        }
+        if (!com.yishape.lab.math.hpc.internal.YishapeMathRust.isDepthwiseConv1dBackwardF32Available()) {
+            return false;
+        }
+        try {
+            try { int rc = com.yishape.lab.math.hpc.YishapeHpc.depthwiseConv1dBackwardF32(
+                    input, weight, gradOutput, seqLen, channels, kDim, stride, pad, dInput, dWeight);
+                return rc == com.yishape.lab.math.hpc.YishapeHpcStatus.OK; } catch (Throwable t) { return false; }
+        } catch (LinkageError | RuntimeException e) {
+            return false;
+        }
+    }
+
+    // ==================== f32 Interpolate ====================
+
+    /**
+     * Attempt HPC bilinear interpolation forward in float32.
+     *
+     * @return true if HPC f32 succeeded, false to fall back
+     */
+    public static boolean tryInterpolateBilinearForwardF32(float[] input, int B, int C, int H, int W,
+                                                            int outH, int outW, float[] output) {
+        if (input == null || output == null) {
+            return false;
+        }
+        long total = (long) B * C * H * W;
+        if (total < HpcConfig.convMinElements()) {
+            return false;
+        }
+        if (!HpcConfig.allowAttempts()) {
+            return false;
+        }
+        if (!com.yishape.lab.math.hpc.internal.YishapeMathRust.isInterpolateBilinearF32Available()) {
+            return false;
+        }
+        try {
+            try { int rc = com.yishape.lab.math.hpc.YishapeHpc.interpolateBilinearForwardF32(
+                    input, B, C, H, W, outH, outW, output);
+                return rc == com.yishape.lab.math.hpc.YishapeHpcStatus.OK; } catch (Throwable t) { return false; }
+        } catch (LinkageError | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Attempt HPC bilinear interpolation backward in float32.
+     *
+     * @return true if HPC f32 succeeded, false to fall back
+     */
+    public static boolean tryInterpolateBilinearBackwardF32(float[] gradOutput, int B, int C, int H, int W,
+                                                             int outH, int outW, float[] gradInput) {
+        if (gradOutput == null || gradInput == null) {
+            return false;
+        }
+        long total = (long) B * C * H * W;
+        if (total < HpcConfig.convMinElements()) {
+            return false;
+        }
+        if (!HpcConfig.allowAttempts()) {
+            return false;
+        }
+        if (!com.yishape.lab.math.hpc.internal.YishapeMathRust.isInterpolateBilinearF32Available()) {
+            return false;
+        }
+        try {
+            try { int rc = com.yishape.lab.math.hpc.YishapeHpc.interpolateBilinearBackwardF32(
+                    gradOutput, B, C, H, W, outH, outW, gradInput);
+                return rc == com.yishape.lab.math.hpc.YishapeHpcStatus.OK; } catch (Throwable t) { return false; }
+        } catch (LinkageError | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Attempt HPC nearest-neighbor interpolation forward in float32.
+     *
+     * @return true if HPC f32 succeeded, false to fall back
+     */
+    public static boolean tryInterpolateNearestForwardF32(float[] input, int B, int C, int H, int W,
+                                                           int outH, int outW, float[] output) {
+        if (input == null || output == null) {
+            return false;
+        }
+        long total = (long) B * C * H * W;
+        if (total < HpcConfig.convMinElements()) {
+            return false;
+        }
+        if (!HpcConfig.allowAttempts()) {
+            return false;
+        }
+        if (!com.yishape.lab.math.hpc.internal.YishapeMathRust.isInterpolateNearestF32Available()) {
+            return false;
+        }
+        try {
+            try { int rc = com.yishape.lab.math.hpc.YishapeHpc.interpolateNearestForwardF32(
+                    input, B, C, H, W, outH, outW, output);
+                return rc == com.yishape.lab.math.hpc.YishapeHpcStatus.OK; } catch (Throwable t) { return false; }
+        } catch (LinkageError | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Attempt HPC nearest-neighbor interpolation backward in float32.
+     *
+     * @return true if HPC f32 succeeded, false to fall back
+     */
+    public static boolean tryInterpolateNearestBackwardF32(float[] gradOutput, int B, int C, int H, int W,
+                                                            int outH, int outW, float[] gradInput) {
+        if (gradOutput == null || gradInput == null) {
+            return false;
+        }
+        long total = (long) B * C * H * W;
+        if (total < HpcConfig.convMinElements()) {
+            return false;
+        }
+        if (!HpcConfig.allowAttempts()) {
+            return false;
+        }
+        if (!com.yishape.lab.math.hpc.internal.YishapeMathRust.isInterpolateNearestF32Available()) {
+            return false;
+        }
+        try {
+            try { int rc = com.yishape.lab.math.hpc.YishapeHpc.interpolateNearestBackwardF32(
+                    gradOutput, B, C, H, W, outH, outW, gradInput);
+                return rc == com.yishape.lab.math.hpc.YishapeHpcStatus.OK; } catch (Throwable t) { return false; }
         } catch (LinkageError | RuntimeException e) {
             return false;
         }

@@ -583,7 +583,13 @@ public class AD {
         for (RereDiffVector rv : rvInputs) tensorInputs.add(rv.tensor);
         Consumer<RereDiffTensor> tensorBackwardFn = (self) -> {
             IFloatVector[] grads = gradFn.apply(IFloatVector.of(self.gradData()));
-            for (int j = 0; j < tensorInputs.size() && j < grads.length; j++) {
+            // H12: fail loudly on short/mismatched gradient arrays.
+            if (grads == null || grads.length != tensorInputs.size()) {
+                throw new IllegalStateException("AD.custom '" + name + "' backward returned "
+                        + (grads == null ? 0 : grads.length) + " gradient(s) for " + tensorInputs.size()
+                        + " input(s) — must match exactly.");
+            }
+            for (int j = 0; j < tensorInputs.size(); j++) {
                 if (grads[j] != null) {
                     tensorInputs.get(j).accGrad(grads[j].getData());
                 }
@@ -1034,6 +1040,13 @@ public class AD {
         return checkGradientDetailed(lossFn, x, tolerance).passed();
     }
 
+    /**
+     * Absolute-error floor for gradient checks (f32-aware). Relative error is meaningless
+     * at near-zero gradients under float32 finite-difference noise; a coordinate passes
+     * when EITHER relErr <= tolerance OR absErr <= ABS_TOL.
+     */
+    private static final double ABS_TOL = 1e-4;
+
     public static GradientCheckResult checkGradientDetailed(Function<IDiffVector, IDiffVector> lossFn,
             IDiffVector x, double tolerance) {
         // f32 precision: use larger epsilon for reliable finite-difference gradient
@@ -1088,14 +1101,18 @@ public class AD {
             maxRelError = Math.max(maxRelError, relErr);
             sumAbsError += absErr;
 
-            if (relErr > tolerance || (Double.isNaN(aGrad[i]) != Double.isNaN(nGrad[i]))) {
+            // M14: dual threshold — at near-zero gradients (saturated units, dead zones,
+            // symmetric points) relative error is meaningless under f32 finite-difference
+            // noise; accept when EITHER the relative or the absolute error is within bounds.
+            boolean nanMismatch = Double.isNaN(aGrad[i]) != Double.isNaN(nGrad[i]);
+            if ((relErr > tolerance && absErr > ABS_TOL) || nanMismatch) {
                 suspiciousTemp[suspiciousCount++] = i;
             }
         }
 
         int[] suspicious = java.util.Arrays.copyOf(suspiciousTemp, suspiciousCount);
         double meanAbsError = sumAbsError / n;
-        boolean passed = maxRelError <= tolerance;
+        boolean passed = suspiciousCount == 0;
 
         return new GradientCheckResult(passed, maxAbsError, maxRelError, meanAbsError,
                 suspicious, aGrad, nGrad);
@@ -1146,21 +1163,48 @@ public class AD {
     // ---- optimizer integration ----
 
     /**
+     * Bridge: optimizer package works in double ({@link IVector}), the AD graph is float.
+     * Converts any IVector into a fresh float-backed diff vector leaf.
+     */
+    private static IDiffVector diffVectorFromIVector(IVector src) {
+        if (src instanceof IFloatVector fv) return new RereDiffVector(fv);
+        int n = src.length();
+        float[] f = new float[n];
+        if (src instanceof IDoubleVector dv) {
+            double[] d = dv.getData();
+            for (int i = 0; i < n; i++) f[i] = (float) d[i];
+        } else {
+            for (int i = 0; i < n; i++) f[i] = (float) src.get(i);
+        }
+        return new RereDiffVector(f);
+    }
+
+    /** Bridge: convert an AD float gradient back to the double vector the optimizers consume. */
+    private static IDoubleVector toDoubleVector(IFloatVector src) {
+        if (src == null) return null;
+        float[] f = src.getData();
+        double[] d = new double[f.length];
+        for (int i = 0; i < f.length; i++) d[i] = f[i];
+        return IDoubleVector.of(d);
+    }
+
+    /**
      * Minimizes scalar loss built from {@code lossBuilder} using {@code optimizer} and autodiff gradients.
      * 用自动微分梯度配合 {@code optimizer} 最小化 {@code lossBuilder} 定义的标量损失。
      */
     public static OptResult optimize(IVector initX, Function<IDiffVector, IDiffVector> lossBuilder,
             IOptimizer optimizer) {
         IObjectiveFunction objFun = x -> {
-            IDiffVector var = new RereDiffVector((IFloatVector) x);
+            IDiffVector var = diffVectorFromIVector(x);
             return lossBuilder.apply(var).getValue().get(0);
         };
 
         IGradientFunction grdFun = x -> {
-            IDiffVector var = new RereDiffVector((IFloatVector) x);
+            IDiffVector var = diffVectorFromIVector(x);
             IDiffVector loss = lossBuilder.apply(var);
             backwardWithNativeFallback(loss);
-            return var.getGradient();
+            IFloatVector g = var.getGradient();
+            return g == null ? IDoubleVector.zeros(x.length()) : toDoubleVector(g);
         };
 
         return optimizer.optimize(initX, objFun, grdFun);
@@ -1183,7 +1227,7 @@ public class AD {
                 T t = (T) sample;
                 lastSample = t;
                 IVector params = base.getCurrentParams();
-                IDiffVector var = new RereDiffVector((IFloatVector) params);
+                IDiffVector var = diffVectorFromIVector(params);
                 IDiffVector loss = lossBuilder.apply(var, t);
                 // GPU → HPC → CPU fallback chain
                 if (!tryGpuExecute(loss)) {
@@ -1191,7 +1235,8 @@ public class AD {
                         loss.backward();
                     }
                 }
-                return base.step(var.getGradient());
+                IFloatVector g = var.getGradient();
+                return base.step(g == null ? IDoubleVector.zeros(params.length()) : toDoubleVector(g));
             }
 
             @Override public IVector getCurrentParams() { return base.getCurrentParams(); }
@@ -1211,7 +1256,7 @@ public class AD {
         for (int epoch = 0; epoch < epochs; epoch++) {
             for (T sample : data) {
                 IVector params = optimizer.getCurrentParams();
-                IDiffVector var = new RereDiffVector((IFloatVector) params);
+                IDiffVector var = diffVectorFromIVector(params);
                 IDiffVector loss = lossBuilder.apply(var, sample);
                 // GPU → HPC → CPU fallback chain
                 if (!tryGpuExecute(loss)) {
@@ -1219,7 +1264,9 @@ public class AD {
                         loss.backward();
                     }
                 }
-                optimizer.step(var.getGradient(), (float)loss.getValue().get(0));
+                IFloatVector g = var.getGradient();
+                optimizer.step(g == null ? IDoubleVector.zeros(params.length()) : toDoubleVector(g),
+                        (float) loss.getValue().get(0));
             }
         }
         return optimizer.getCurrentParams();

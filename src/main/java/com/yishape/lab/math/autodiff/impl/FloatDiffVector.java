@@ -3,8 +3,8 @@ package com.yishape.lab.math.autodiff.impl;
 import com.yishape.lab.math.linalg.IFloatVector;
 
 /**
- * Mixed-precision differentiable vector: FP32 primal, FP64 gradient accumulation.
- * 混合精度可微向量：FP32 前向值，FP64 梯度累加。
+ * Differentiable vector with FP32 primal and FP32 gradient storage.
+ * FP32 可微向量：FP32 前向值，FP32 梯度累加。
  *
  * <p>Extends {@link RereDiffVector} for seamless DAG integration.
  * 继承 {@link RereDiffVector}，与现有计算图无缝集成。</p>

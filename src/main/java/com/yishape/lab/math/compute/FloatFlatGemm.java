@@ -21,8 +21,7 @@ public final class FloatFlatGemm {
 
     private static final YishapeLogger log = YishapeLogger.getLogger(FloatFlatGemm.class);
 
-    /** Minimum FLOPS to use HPC f32 GEMM — below this, SIMD (no JNI overhead) is faster. */
-    private static final long HPC_F32_MIN_FLOPS = 500_000_000L; // 500M FLOPS
+    // HPC f32 GEMM tried unconditionally (matching DoubleFlatGemm — no FLOPS gate)
 
     private FloatFlatGemm() {}
 
@@ -32,11 +31,14 @@ public final class FloatFlatGemm {
     private static final MethodHandle MH_FLAT_MMUL_BATCHED;
     /** Cached MethodHandle for SIMDFloatComputer.flatTranspose — null if unavailable */
     private static final MethodHandle MH_FLAT_TRANSPOSE;
+    /** Cached MethodHandle for SIMDFloatComputer.fusedDaxpyInPlace — null if unavailable */
+    private static final MethodHandle MH_FUSED_DAXPY;
 
     static {
         MethodHandle mmul = null;
         MethodHandle batched = null;
         MethodHandle transpose = null;
+        MethodHandle daxpy = null;
         if (ComputerConfig.checkIfSIMDSupported()) {
             try {
                 Class<?> cls = Class.forName("com.yishape.lab.math.compute.SIMDFloatComputer");
@@ -50,15 +52,20 @@ public final class FloatFlatGemm {
 
                 Method m3 = cls.getMethod("flatTranspose", float[].class, int.class, int.class);
                 transpose = lookup.unreflect(m3);
+
+                Method m4 = cls.getMethod("fusedDaxpyInPlace", float.class, float[].class, float.class, float[].class);
+                daxpy = lookup.unreflect(m4);
             } catch (Throwable t) {
                 mmul = null;
                 batched = null;
                 transpose = null;
+                daxpy = null;
             }
         }
         MH_FLAT_MMUL = mmul;
         MH_FLAT_MMUL_BATCHED = batched;
         MH_FLAT_TRANSPOSE = transpose;
+        MH_FUSED_DAXPY = daxpy;
     }
 
     /**
@@ -84,10 +91,8 @@ public final class FloatFlatGemm {
                 return gpuResult;
             }
         }
-        // 1. Try HPC native f32 for large GEMMs (JNI overhead ~3-5ms; only worth it above ~500M FLOPS).
-        // For smaller matrices, SIMD (pure Java, no JNI) is faster — skip straight to path 2.
-        long flops = 2L * m * k * n;
-        if (flops >= HPC_F32_MIN_FLOPS && HpcIm2col.tryFlatSgemm(m, n, k, a, b, c)) {
+        // 1. Try HPC native f32 sgemm (unconditional, matching DoubleFlatGemm).
+        if (HpcIm2col.tryFlatSgemm(m, n, k, a, b, c)) {
             if (logFine) log.debug("flatMmul HPC f32 [{},{}]@[{},{}]", m, k, k, n);
             return c;
         }
@@ -102,7 +107,7 @@ public final class FloatFlatGemm {
                 return c;
             }
         }
-        // 2. Try SIMD via reflection
+        // 3. Try SIMD via reflection
         if (MH_FLAT_MMUL != null) {
             try {
                 float[] simdResult = (float[]) MH_FLAT_MMUL.invoke(a, m, k, b, n);
@@ -112,7 +117,7 @@ public final class FloatFlatGemm {
                 // SIMD invoke failed — fall through to scalar
             }
         }
-        // 3. Scalar fallback
+        // 4. Scalar fallback
         if (logFine) log.debug("flatMmul SCALAR [{},{}]@[{},{}]", m, k, k, n);
         flatMmulScalar(a, 0, m, k, b, 0, n, c, 0);
         return c;
@@ -136,9 +141,13 @@ public final class FloatFlatGemm {
                 return c;
             }
         }
-        // 1. If no transpose needed, use full dispatch
+        // 1. Try HPC native f32 sgemm with transpose
+        if (HpcIm2col.tryFlatSgemmTransp(m, n, k, a, b, c, transp & 1, (transp >> 1) & 1)) {
+            return c;
+        }
+        // 2. If no transpose needed, use full dispatch
         if (transp == 0) return flatMmul(a, m, k, b, n);
-        // 2. Transpose inputs as needed, then use fast dispatch
+        // 3. Transpose inputs as needed, then use fast dispatch
         boolean ta = (transp & 1) != 0;
         boolean tb = (transp & 2) != 0;
         float[] aEff = ta ? flatTranspose(a, k, m) : a;
@@ -177,25 +186,79 @@ public final class FloatFlatGemm {
             return flatMmul(a, m, k, b, n);
         }
         float[] c = new float[m * n];
-        long flops = 2L * m * k * n;
-        if (flops >= HPC_F32_MIN_FLOPS && HpcIm2col.tryFlatSgemm(m, n, k,
-                java.util.Arrays.copyOfRange(a, aOff, aOff + m * k),
-                java.util.Arrays.copyOfRange(b, bOff, bOff + k * n), c)) {
+        // Copy slices for HPC/SIMD dispatch (zero-copy scalar path exists below)
+        float[] aSlice = java.util.Arrays.copyOfRange(a, aOff, aOff + m * k);
+        float[] bSlice = java.util.Arrays.copyOfRange(b, bOff, bOff + k * n);
+        // 1. Try HPC native f32 sgemm
+        if (HpcIm2col.tryFlatSgemm(m, n, k, aSlice, bSlice, c)) {
             return c;
         }
-        // Below HPC threshold: use scalar with offsets (zero-copy, small GEMM)
+        // 2. Try SIMD via reflection
+        if (MH_FLAT_MMUL != null) {
+            try {
+                float[] simdResult = (float[]) MH_FLAT_MMUL.invoke(aSlice, m, k, bSlice, n);
+                return simdResult;
+            } catch (Throwable t) {
+                // fall through to scalar
+            }
+        }
+        // 3. Scalar fallback with offsets (zero-copy)
         flatMmulScalar(a, aOff, m, k, b, bOff, n, c, 0);
         return c;
     }
 
     /**
      * C[m×n] = A[m×k] @ B[k×n] writing into a pre-allocated output buffer.
-     * <p>Use this to avoid allocation when the caller owns a pooled buffer.</p>
+     * <p>Use this to avoid allocation when the caller owns a pooled buffer.
+     * Dispatches directly into {@code c} at {@code cOff} &mdash; no temp array.</p>
      */
     public static void flatMmul(float[] a, int m, int k, float[] b, int n,
                                  float[] c, int cOff) {
-        float[] tmp = flatMmul(a, m, k, b, n);
-        System.arraycopy(tmp, 0, c, cOff, m * n);
+        boolean logFine = log.isDebugEnabled();
+        int mn = m * n;
+        // 0. Try GPU f32 directly (write into c at cOff)
+        if (cOff == 0 && GpuConfig.allowAttempts() && GpuOptionalRuntime.isGpuAvailable()) {
+            long maxBufferElems = GpuConfig.maxBufferElements();
+            long maxElems = Math.max(Math.max((long) m * k, (long) k * n), (long) m * n);
+            if (maxElems <= maxBufferElems) {
+                float[] gpuResult = GpuOptionalRuntime.tryFloatFlatMatMul(a, b, m, k, n);
+                if (gpuResult != null) {
+                    System.arraycopy(gpuResult, 0, c, 0, mn);
+                    if (logFine) log.debug("flatMmul(out) GPU f32 [{},{}]@[{},{}]", m, k, k, n);
+                    return;
+                }
+            }
+        }
+        // 1. Try HPC native f32 sgemm directly into c
+        if (cOff == 0 && HpcIm2col.tryFlatSgemm(m, n, k, a, b, c)) {
+            if (logFine) log.debug("flatMmul(out) HPC f32 [{},{}]@[{},{}]", m, k, k, n);
+            return;
+        }
+        // 2. Try HPC native via double bridge
+        if (cOff == 0 && HpcConfig.allowAttempts() && HpcOptionalRuntime.isNativeRuntimeAvailable()) {
+            double[] aD = toDouble(a);
+            double[] bD = toDouble(b);
+            double[] cD = new double[mn];
+            if (HpcIm2col.tryFlatDgemm(m, n, k, aD, bD, cD)) {
+                toFloatInPlace(cD, c);
+                if (logFine) log.debug("flatMmul(out) HPC f64 [{},{}]@[{},{}]", m, k, k, n);
+                return;
+            }
+        }
+        // 3. Try SIMD via reflection
+        if (MH_FLAT_MMUL != null) {
+            try {
+                float[] simdResult = (float[]) MH_FLAT_MMUL.invoke(a, m, k, b, n);
+                System.arraycopy(simdResult, 0, c, cOff, mn);
+                if (logFine) log.debug("flatMmul(out) SIMD [{},{}]@[{},{}]", m, k, k, n);
+                return;
+            } catch (Throwable t) {
+                // fall through to scalar
+            }
+        }
+        // 4. Scalar fallback
+        if (logFine) log.debug("flatMmul(out) SCALAR [{},{}]@[{},{}]", m, k, k, n);
+        flatMmulScalar(a, 0, m, k, b, 0, n, c, cOff);
     }
 
     /**
@@ -228,7 +291,11 @@ public final class FloatFlatGemm {
             // GPU failed mid-batch — reset and fall through
             java.util.Arrays.fill(c, 0.0f);
         }
-        // 1. Try SIMD batch via reflection
+        // 1. Try HPC native f32 batch sgemm
+        if (HpcIm2col.tryFlatSgemmBatch(batch, m, n, k, a, b, c)) {
+            return c;
+        }
+        // 2. Try SIMD batch via reflection
         if (MH_FLAT_MMUL_BATCHED != null) {
             try {
                 return (float[]) MH_FLAT_MMUL_BATCHED.invoke(a, b, batch, m, k, n);
@@ -236,7 +303,7 @@ public final class FloatFlatGemm {
                 // fall through to scalar
             }
         }
-        // 2. Scalar fallback: per-batch
+        // 3. Scalar fallback: per-batch
         for (int bi = 0; bi < batch; bi++) {
             flatMmulScalar(a, bi * mk, m, k, b, bi * kn, n, c, bi * mn);
         }
@@ -322,6 +389,16 @@ public final class FloatFlatGemm {
         if (x.length != len) {
             throw new IllegalArgumentException("x.length=" + x.length + " != y.length=" + len);
         }
+        // 0. Try SIMD via reflection
+        if (MH_FUSED_DAXPY != null) {
+            try {
+                MH_FUSED_DAXPY.invoke(a, x, b, y);
+                return;
+            } catch (Throwable t) {
+                // fall through to scalar
+            }
+        }
+        // 1. Scalar fallback
         if (b == 0.0f) {
             if (a == 1.0f) {
                 System.arraycopy(x, 0, y, 0, len);
@@ -339,6 +416,7 @@ public final class FloatFlatGemm {
 
     /** Fused GEMM+ReLU: C = relu(A × B). */
     public static void flatMmulRelu(float[] a, float[] b, float[] cOut, int m, int n, int k) {
+        if (HpcIm2col.tryFlatSgemmRelu(m, n, k, a, b, cOut)) return;
         flatMmul(a, m, k, b, n, cOut, 0);
         for (int i = 0; i < cOut.length; i++) {
             if (cOut[i] < 0) cOut[i] = 0;
@@ -347,6 +425,7 @@ public final class FloatFlatGemm {
 
     /** Fused GEMM+GELU: C = gelu(A × B). */
     public static void flatMmulGelu(float[] a, float[] b, float[] cOut, int m, int n, int k) {
+        if (HpcIm2col.tryFlatSgemmGelu(m, n, k, a, b, cOut)) return;
         flatMmul(a, m, k, b, n, cOut, 0);
         for (int i = 0; i < cOut.length; i++) {
             float x = cOut[i];
@@ -357,6 +436,7 @@ public final class FloatFlatGemm {
 
     /** Fused GEMM+SiLU: C = silu(A × B) = (A×B) * sigmoid(A×B). */
     public static void flatMmulSilu(float[] a, float[] b, float[] cOut, int m, int n, int k) {
+        if (HpcIm2col.tryFlatSgemmSilu(m, n, k, a, b, cOut)) return;
         flatMmul(a, m, k, b, n, cOut, 0);
         for (int i = 0; i < cOut.length; i++) {
             float x = cOut[i];

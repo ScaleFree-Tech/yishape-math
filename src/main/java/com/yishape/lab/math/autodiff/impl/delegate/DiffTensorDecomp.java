@@ -48,6 +48,8 @@ public static IDiffTensor logDet(RereDiffTensor tensor) {
     }
     int n = s[0];
     float[] xd = tensor.value.toFloatArray();
+    // Double precision required: LU decomposition and determinant computation are
+    // numerically unstable in float32 (catastrophic cancellation for large matrices).
     double[] xdd = new double[xd.length];
     for (int i = 0; i < xd.length; i++) xdd[i] = xd[i];
     IMatrix<Double> A = Linalg.fromArray(xdd, n, n);
@@ -100,6 +102,8 @@ public static IDiffTensor[] slogDet(RereDiffTensor tensor) {
     }
     int n = s[0];
     float[] xd = tensor.value.toFloatArray();
+    // Double precision required: LU decomposition and determinant computation are
+    // numerically unstable in float32 (catastrophic cancellation for large matrices).
     double[] xdd = new double[xd.length];
     for (int i = 0; i < xd.length; i++) xdd[i] = xd[i];
     IMatrix<Double> A = Linalg.fromArray(xdd, n, n);
@@ -245,19 +249,24 @@ public static IDiffTensor ctcLoss(RereDiffTensor tensor, IDiffTensor targets, ID
 
         float[] lossOut = new float[1];
         float[] gradOut = new float[T * C];
-        // HpcLoss and CtcLossJava expect double[] arrays
-        double[] batchLPd = new double[batchLP.length];
-        for (int i = 0; i < batchLP.length; i++) batchLPd[i] = batchLP[i];
-        double[] lossOutd = new double[1];
-        double[] gradOutd = new double[T * C];
-        boolean ok = HpcLoss.tryCtcForwardBackward(batchLPd, labels, tgtLen, inLen, C, lossOutd, gradOutd);
+        // Try float CTC first (no double conversion needed)
+        boolean ok = com.yishape.lab.math.autodiff.loss.CtcLossJava.tryForwardBackwardFloat(
+                batchLP, labels, tgtLen, inLen, C, lossOut, gradOut);
         if (!ok) {
-            ok = com.yishape.lab.math.autodiff.loss.CtcLossJava.tryForwardBackward(
-                    batchLPd, labels, tgtLen, inLen, C, lossOutd, gradOutd);
-        }
-        if (ok) {
-            lossOut[0] = (float) lossOutd[0];
-            for (int i = 0; i < gradOutd.length; i++) gradOut[i] = (float) gradOutd[i];
+            // Fallback to HPC (requires double conversion)
+            double[] batchLPd = new double[batchLP.length];
+            for (int i = 0; i < batchLP.length; i++) batchLPd[i] = batchLP[i];
+            double[] lossOutd = new double[1];
+            double[] gradOutd = new double[T * C];
+            ok = HpcLoss.tryCtcForwardBackward(batchLPd, labels, tgtLen, inLen, C, lossOutd, gradOutd);
+            if (!ok) {
+                ok = com.yishape.lab.math.autodiff.loss.CtcLossJava.tryForwardBackward(
+                        batchLPd, labels, tgtLen, inLen, C, lossOutd, gradOutd);
+            }
+            if (ok) {
+                lossOut[0] = (float) lossOutd[0];
+                for (int i = 0; i < gradOutd.length; i++) gradOut[i] = (float) gradOutd[i];
+            }
         }
         if (!ok) {
             throw new IllegalStateException(

@@ -84,10 +84,31 @@ public class GradScaler {
      * Unscale gradients in-place using GPU→HPC→SIMD→SISD dispatch.
      * Multiplies each gradient array by 1/scaleFactor.
      */
+    /**
+     * H14: resolve a param to the RereDiffTensor that owns its mutable grad array.
+     * BatchedDiffTensor delegates to its underlying data tensor. Anything else that
+     * still carries a gradient must fail loudly — silently skipping would leave that
+     * param's gradients scaled by up to 65536×.
+     */
+    private static RereDiffTensor resolveGradOwner(IDiffTensor p) {
+        if (p instanceof RereDiffTensor rp) return rp;
+        if (p instanceof com.yishape.lab.math.autodiff.BatchedDiffTensor bd) {
+            IDiffTensor u = bd.unwrap();
+            if (u instanceof RereDiffTensor rp) return rp;
+        }
+        if (p.grad() != null) {
+            throw new IllegalStateException("GradScaler cannot unscale parameter of type "
+                    + p.getClass().getSimpleName() + " — its gradients would stay scaled by the loss scale factor"
+                    + ". Wrap parameters as RereDiffTensor/BatchedDiffTensor, or unscale manually.");
+        }
+        return null;
+    }
+
     public void unscale(List<IDiffTensor> params) {
         float invScale = (float) (1.0 / scaleFactor);
         for (IDiffTensor p : params) {
-            if (!(p instanceof RereDiffTensor rp)) continue;
+            RereDiffTensor rp = resolveGradOwner(p);
+            if (rp == null) continue;
             float[] g = rp.gradData();
             if (g != null && g.length > 0) {
                 // In-place scale via fused Daxpy: y = a*x + b*y with a=0, b=invScale → y = invScale * y.
@@ -104,7 +125,8 @@ public class GradScaler {
      */
     public boolean hasNanOrInf(List<IDiffTensor> params) {
         for (IDiffTensor p : params) {
-            if (!(p instanceof RereDiffTensor rp)) continue;
+            RereDiffTensor rp = resolveGradOwner(p);
+            if (rp == null) continue;
             float[] g = rp.gradData();
             if (g == null) continue;
             for (int i = 0; i < g.length; i++) {
@@ -122,7 +144,8 @@ public class GradScaler {
         boolean hasOverflow = false;
         float invScale = (float) (1.0 / scaleFactor);
         for (IDiffTensor p : params) {
-            if (!(p instanceof RereDiffTensor rp)) continue;
+            RereDiffTensor rp = resolveGradOwner(p);
+            if (rp == null) continue;
             float[] g = rp.gradData();
             if (g == null) continue;
             for (int i = 0; i < g.length; i++) {

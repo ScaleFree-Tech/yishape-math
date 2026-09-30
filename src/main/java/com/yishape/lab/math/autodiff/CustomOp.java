@@ -254,9 +254,24 @@ public abstract class CustomOp {
                 com.yishape.lab.math.autodiff.impl.EvalTensorFactory.wrap(
                     self.gradData(), outShape), false);
             IFloatVector[] grads = backward(IFloatVector.of(self.gradData()), ctx);
-            for (int j = 0; j < tNodes.length && j < grads.length; j++) {
+            // H12: a short/mismatched grads array silently dropped the remaining inputs'
+            // gradients (a layer would just stop learning with no error). Fail loudly.
+            if (grads == null || grads.length != tNodes.length) {
+                throw new IllegalStateException("CustomOp '" + (graphOpTag != null ? graphOpTag : "CustomOp")
+                        + "' backward returned " + (grads == null ? 0 : grads.length)
+                        + " gradient(s) for " + tNodes.length
+                        + " input(s) — must match exactly (null element = no gradient for that input).");
+            }
+            for (int j = 0; j < tNodes.length; j++) {
                 if (grads[j] != null) {
-                    tNodes[j].accGrad(grads[j].getData());
+                    float[] gData = grads[j].getData();
+                    int expect = (int) tNodes[j].value.totalSize();
+                    if (gData.length != expect) {
+                        throw new IllegalStateException("CustomOp '" + (graphOpTag != null ? graphOpTag : "CustomOp")
+                                + "' backward gradient[" + j + "] has length " + gData.length
+                                + " but input[" + j + "] has " + expect + " elements.");
+                    }
+                    tNodes[j].accGrad(gData);
                 }
             }
         };

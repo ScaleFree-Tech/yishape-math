@@ -21,6 +21,8 @@ import com.yishape.lab.math.compute.hpc.HpcCross;
 import com.yishape.lab.math.compute.hpc.HpcGridSample;
 import com.yishape.lab.math.compute.hpc.HpcTrapezoidalScan;
 import com.yishape.lab.math.compute.ops.UniversalOperation;
+import com.yishape.lab.math.compute.ops.BinaryOperation;
+import com.yishape.lab.math.compute.ops.ReduceOperation;
 import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.IMatrix;
 import com.yishape.lab.math.linalg.tensor.EinsumParser;
@@ -64,43 +66,38 @@ public static IDiffTensor instanceNorm(RereDiffTensor tensor, IDiffTensor gamma,
     float[] means = new float[N * C];
     float[] sigmas = new float[N * C];
 
-    // Try HPC accelerated path first (HPC expects double[])
-    double[] xdd = new double[xd.length];
-    double[] gdd = new double[gd.length];
-    double[] bdd = (bd != null) ? new double[bd.length] : null;
-    double[] yd = new double[y.length];
-    for (int i = 0; i < xd.length; i++) xdd[i] = xd[i];
-    for (int i = 0; i < gd.length; i++) gdd[i] = gd[i];
-    if (bd != null) for (int i = 0; i < bd.length; i++) bdd[i] = bd[i];
-    boolean hpcOk = com.yishape.lab.math.compute.hpc.HpcNorm.tryInstanceNormForward(
-            xdd, gdd, bdd, N, C, spatial, eps, yd);
-    if (hpcOk) {
-        for (int i = 0; i < y.length; i++) y[i] = (float) yd[i];
+    // Try HPC accelerated path (f32 native, no double roundtrip)
+    boolean hpcOk = com.yishape.lab.math.compute.hpc.HpcNorm.tryInstanceNormForwardF32(
+            xd, gd, bd, N, C, spatial, (float) eps, y);
+
+    // Always compute per-instance stats for the backward pass — the HPC forward writes
+    // only y, leaving means/sigmas zero; the SISD backward would then divide by sigma=0
+    // (Inf/NaN gradients) whenever the native backward is unavailable.
+    // §7a: reductions go through FloatVectorComputer (no hand-written accumulation loops).
+    FloatVectorComputer statsVc = new FloatVectorComputer();
+    float[] instSlice = new float[spatial];
+    for (int n = 0; n < N; n++) {
+        for (int c = 0; c < C; c++) {
+            int instIdx = n * C + c;
+            System.arraycopy(xd, instIdx * spatial, instSlice, 0, spatial);
+            float mean = statsVc.reduceOperate(instSlice, ReduceOperation.SUM) / spatial;
+            means[instIdx] = mean;
+            float[] centered = statsVc.binaryOperate(instSlice, mean, BinaryOperation.SUBTRACT);
+            float[] sq = statsVc.binaryOperate(centered, centered, BinaryOperation.MULTIPLY);
+            float var = statsVc.reduceOperate(sq, ReduceOperation.SUM) / spatial;
+            sigmas[instIdx] = (float) Math.sqrt(var + eps);
+        }
     }
 
     if (!hpcOk) {
-        // SISD fallback
+        // SISD fallback forward using the stats above
         for (int n = 0; n < N; n++) {
             for (int c = 0; c < C; c++) {
                 int instIdx = n * C + c;
-                float mean = 0f;
-                for (int sp = 0; sp < spatial; sp++) {
-                    mean += xd[(n * C + c) * spatial + sp];
-                }
-                mean /= spatial;
-                means[instIdx] = mean;
-                float var = 0f;
-                for (int sp = 0; sp < spatial; sp++) {
-                    float d = xd[(n * C + c) * spatial + sp] - mean;
-                    var += d * d;
-                }
-                var /= spatial;
-                float sigma = (float) Math.sqrt(var + eps);
-                sigmas[instIdx] = sigma;
-                float inv = 1.0f / sigma;
+                float inv = 1.0f / sigmas[instIdx];
                 for (int sp = 0; sp < spatial; sp++) {
                     int idx = (n * C + c) * spatial + sp;
-                    y[idx] = (xd[idx] - mean) * inv * gd[c] + (bd != null ? bd[c] : 0f);
+                    y[idx] = (xd[idx] - means[instIdx]) * inv * gd[c] + (bd != null ? bd[c] : 0f);
                 }
             }
         }
@@ -122,21 +119,27 @@ public static IDiffTensor instanceNorm(RereDiffTensor tensor, IDiffTensor gamma,
         float[] lXd = xd.clone();
         float[] lGd = gd.clone();
 
-        // Convert to double[] for HPC call
-        double[] lXdD = new double[lXd.length]; for (int i = 0; i < lXd.length; i++) lXdD[i] = lXd[i];
-        double[] lGdD = new double[lGd.length]; for (int i = 0; i < lGd.length; i++) lGdD[i] = lGd[i];
-        double[] gD = new double[g.length]; for (int i = 0; i < g.length; i++) gD[i] = g[i];
-        double[] dxD = new double[dx.length];
-        double[] dGammaD = new double[dGamma.length];
-        double[] dBetaD = (dBeta != null) ? new double[dBeta.length] : new double[fC];
-        boolean hpcBwdOk = com.yishape.lab.math.compute.hpc.HpcNorm.tryInstanceNormBackward(
-                lXdD, lGdD, gD, fN, fC, fSpatial, eps, dxD, dGammaD, dBetaD);
-        if (hpcBwdOk) {
-            // HPC success: copy back from double[] to float[]
-            for (int i = 0; i < dx.length; i++) dx[i] = (float) dxD[i];
-            for (int i = 0; i < dGamma.length; i++) dGamma[i] = (float) dGammaD[i];
-            if (dBeta != null) for (int i = 0; i < dBeta.length; i++) dBeta[i] = (float) dBetaD[i];
-        } else {
+        // Try f32 HPC backward first (zero conversion overhead)
+        boolean hpcBwdOk = com.yishape.lab.math.compute.hpc.HpcNorm.tryInstanceNormBackwardF32(
+                lXd, lGd, g, fN, fC, fSpatial, (float) eps, dx, dGamma, dBeta != null ? dBeta : new float[fC]);
+        if (!hpcBwdOk) {
+            // Fall back to double[] HPC, then SISD
+            double[] lXdD = new double[lXd.length]; for (int i = 0; i < lXd.length; i++) lXdD[i] = lXd[i];
+            double[] lGdD = new double[lGd.length]; for (int i = 0; i < lGd.length; i++) lGdD[i] = lGd[i];
+            double[] gD = new double[g.length]; for (int i = 0; i < g.length; i++) gD[i] = g[i];
+            double[] dxD = new double[dx.length];
+            double[] dGammaD = new double[dGamma.length];
+            double[] dBetaD = (dBeta != null) ? new double[dBeta.length] : new double[fC];
+            boolean hpcDblOk = com.yishape.lab.math.compute.hpc.HpcNorm.tryInstanceNormBackward(
+                    lXdD, lGdD, gD, fN, fC, fSpatial, eps, dxD, dGammaD, dBetaD);
+            if (hpcDblOk) {
+                for (int i = 0; i < dx.length; i++) dx[i] = (float) dxD[i];
+                for (int i = 0; i < dGamma.length; i++) dGamma[i] = (float) dGammaD[i];
+                if (dBeta != null) for (int i = 0; i < dBeta.length; i++) dBeta[i] = (float) dBetaD[i];
+                hpcBwdOk = true;
+            }
+        }
+        if (!hpcBwdOk) {
             // SISD fallback - compute in float directly
             for (int n2 = 0; n2 < fN; n2++) {
                 for (int c2 = 0; c2 < fC; c2++) {
@@ -303,28 +306,33 @@ public static IDiffTensor depthwiseConv1d(RereDiffTensor tensor, IDiffTensor wei
     float[] wd = w.value.toFloatArray();
     float[] y = new float[N * C * outL];
 
-    // C14: try HPC-accelerated forward first, fall back to SISD (HPC expects double[])
-    double[] xdD = new double[xd.length]; for (int i = 0; i < xd.length; i++) xdD[i] = xd[i];
-    double[] wdD = new double[wd.length]; for (int i = 0; i < wd.length; i++) wdD[i] = wd[i];
-    double[] yd = new double[y.length];
-    if (!com.yishape.lab.math.compute.hpc.HpcDepthwiseConv1d.tryForward(
-            xdD, wdD, null, L, C, kSize, yd)) {
-        for (int n = 0; n < N; n++) {
-            for (int c = 0; c < C; c++) {
-                for (int ol = 0; ol < outL; ol++) {
-                    float sum = 0f;
-                    for (int k = 0; k < kSize; k++) {
-                        int inIdx = ol * effStride + k - padding;
-                        if (inIdx >= 0 && inIdx < L) {
-                            sum += xd[(n * C + c) * L + inIdx] * wd[c * kSize + k];
+    // Try f32 HPC forward first (zero conversion overhead)
+    boolean hpcFwdOk = com.yishape.lab.math.compute.hpc.HpcIm2col.tryDepthwiseConv1dForwardF32(
+            xd, wd, null, L, C, kSize, y);
+    if (!hpcFwdOk) {
+        // Fall back to double[] HPC, then SISD
+        double[] xdD = new double[xd.length]; for (int i = 0; i < xd.length; i++) xdD[i] = xd[i];
+        double[] wdD = new double[wd.length]; for (int i = 0; i < wd.length; i++) wdD[i] = wd[i];
+        double[] yd = new double[y.length];
+        if (!com.yishape.lab.math.compute.hpc.HpcDepthwiseConv1d.tryForward(
+                xdD, wdD, null, L, C, kSize, yd)) {
+            for (int n = 0; n < N; n++) {
+                for (int c = 0; c < C; c++) {
+                    for (int ol = 0; ol < outL; ol++) {
+                        float sum = 0f;
+                        for (int k = 0; k < kSize; k++) {
+                            int inIdx = ol * effStride + k - padding;
+                            if (inIdx >= 0 && inIdx < L) {
+                                sum += xd[(n * C + c) * L + inIdx] * wd[c * kSize + k];
+                            }
                         }
+                        y[(n * C + c) * outL + ol] = sum;
                     }
-                    y[(n * C + c) * outL + ol] = sum;
                 }
             }
+        } else {
+            for (int i = 0; i < y.length; i++) y[i] = (float) yd[i];
         }
-    } else {
-        for (int i = 0; i < y.length; i++) y[i] = (float) yd[i];
     }
 
     int[] outShape = new int[]{N, C, outL};
@@ -347,32 +355,36 @@ public static IDiffTensor depthwiseConv1d(RereDiffTensor tensor, IDiffTensor wei
             System.arraycopy(xd, n2 * perSampleIn, xSlice, 0, perSampleIn);
             System.arraycopy(g, n2 * perSampleOut, gSlice, 0, perSampleOut);
 
-            // Convert to double[] for HPC call
-            double[] xSliceD = new double[xSlice.length]; for (int ii = 0; ii < xSlice.length; ii++) xSliceD[ii] = xSlice[ii];
-            double[] wdD2 = new double[wd.length]; for (int ii = 0; ii < wd.length; ii++) wdD2[ii] = wd[ii];
-            double[] gSliceD = new double[gSlice.length]; for (int ii = 0; ii < gSlice.length; ii++) gSliceD[ii] = gSlice[ii];
-            double[] dxSliceD = new double[dxSlice.length];
-            double[] dwSliceD = new double[dwSlice.length];
-            if (!com.yishape.lab.math.compute.hpc.HpcDepthwiseConv1d.tryBackward(
-                    xSliceD, wdD2, gSliceD, fL, fC, fK, fStride, fPad, dxSliceD, dwSliceD)) {
-                // SISD fallback for this sample
-                for (int c2 = 0; c2 < fC; c2++) {
-                    for (int ol2 = 0; ol2 < fOutL; ol2++) {
-                        float gradVal = gSlice[(c2) * fOutL + ol2];
-                        for (int k2 = 0; k2 < fK; k2++) {
-                            int inIdx2 = ol2 * fStride + k2 - fPad;
-                            if (inIdx2 >= 0 && inIdx2 < fL) {
-                                int xIdx = c2 * fL + inIdx2;
-                                dxSlice[xIdx] += gradVal * wd[c2 * fK + k2];
-                                dwSlice[c2 * fK + k2] += gradVal * xSlice[xIdx];
+            // Try f32 HPC backward first (zero conversion overhead)
+            if (!com.yishape.lab.math.compute.hpc.HpcIm2col.tryDepthwiseConv1dBackwardF32(
+                    xSlice, wd, gSlice, fL, fC, fK, fStride, fPad, dxSlice, dwSlice)) {
+                // Fall back to double[] HPC, then SISD
+                double[] xSliceD = new double[xSlice.length]; for (int ii = 0; ii < xSlice.length; ii++) xSliceD[ii] = xSlice[ii];
+                double[] wdD2 = new double[wd.length]; for (int ii = 0; ii < wd.length; ii++) wdD2[ii] = wd[ii];
+                double[] gSliceD = new double[gSlice.length]; for (int ii = 0; ii < gSlice.length; ii++) gSliceD[ii] = gSlice[ii];
+                double[] dxSliceD = new double[dxSlice.length];
+                double[] dwSliceD = new double[dwSlice.length];
+                if (!com.yishape.lab.math.compute.hpc.HpcDepthwiseConv1d.tryBackward(
+                        xSliceD, wdD2, gSliceD, fL, fC, fK, fStride, fPad, dxSliceD, dwSliceD)) {
+                    // SISD fallback for this sample
+                    for (int c2 = 0; c2 < fC; c2++) {
+                        for (int ol2 = 0; ol2 < fOutL; ol2++) {
+                            float gradVal = gSlice[(c2) * fOutL + ol2];
+                            for (int k2 = 0; k2 < fK; k2++) {
+                                int inIdx2 = ol2 * fStride + k2 - fPad;
+                                if (inIdx2 >= 0 && inIdx2 < fL) {
+                                    int xIdx = c2 * fL + inIdx2;
+                                    dxSlice[xIdx] += gradVal * wd[c2 * fK + k2];
+                                    dwSlice[c2 * fK + k2] += gradVal * xSlice[xIdx];
+                                }
                             }
                         }
                     }
+                } else {
+                    // HPC success: copy back from double[] to float[]
+                    for (int i = 0; i < dxSlice.length; i++) dxSlice[i] = (float) dxSliceD[i];
+                    for (int i = 0; i < dwSlice.length; i++) dwSlice[i] = (float) dwSliceD[i];
                 }
-            } else {
-                // HPC success: copy back from double[] to float[]
-                for (int i = 0; i < dxSlice.length; i++) dxSlice[i] = (float) dxSliceD[i];
-                for (int i = 0; i < dwSlice.length; i++) dwSlice[i] = (float) dwSliceD[i];
             }
             // Accumulate back
             for (int i = 0; i < perSampleIn; i++) dx[n2 * perSampleIn + i] += dxSlice[i];
@@ -410,19 +422,31 @@ public static IDiffTensor depthwiseConv1d(RereDiffTensor tensor, IDiffTensor wei
 	    final int[] savedIndicesFlat;
 	    final int savedStride; // 4 for bilinear, 1 for nearest
 
-	    // Try HPC forward first (HPC expects double[])
-	    double[] xdD = new double[xd.length]; for (int i = 0; i < xd.length; i++) xdD[i] = xd[i];
-	    double[] yd = new double[y.length];
+    // Try f32 HPC forward first (zero conversion overhead)
 	    boolean hpcFwdOk = false;
 	    if (bilinear) {
-	        hpcFwdOk = com.yishape.lab.math.compute.hpc.HpcInterpolate.tryBilinearForward(
-	                xdD, N, C, H, W, outH, outW, yd);
+	        hpcFwdOk = com.yishape.lab.math.compute.hpc.HpcIm2col.tryInterpolateBilinearForwardF32(
+	                xd, N, C, H, W, outH, outW, y);
 	    } else {
-	        hpcFwdOk = com.yishape.lab.math.compute.hpc.HpcInterpolate.tryNearestForward(
-	                xdD, N, C, H, W, outH, outW, yd);
+	        hpcFwdOk = com.yishape.lab.math.compute.hpc.HpcIm2col.tryInterpolateNearestForwardF32(
+	                xd, N, C, H, W, outH, outW, y);
 	    }
-	    if (hpcFwdOk) {
-	        for (int i = 0; i < y.length; i++) y[i] = (float) yd[i];
+	    if (!hpcFwdOk) {
+	        // Fall back to double[] HPC, then SISD
+	        double[] xdD = new double[xd.length]; for (int i = 0; i < xd.length; i++) xdD[i] = xd[i];
+	        double[] yd = new double[y.length];
+	        boolean hpcDblOk = false;
+	        if (bilinear) {
+	            hpcDblOk = com.yishape.lab.math.compute.hpc.HpcInterpolate.tryBilinearForward(
+	                    xdD, N, C, H, W, outH, outW, yd);
+	        } else {
+	            hpcDblOk = com.yishape.lab.math.compute.hpc.HpcInterpolate.tryNearestForward(
+	                    xdD, N, C, H, W, outH, outW, yd);
+	        }
+	        if (hpcDblOk) {
+	            for (int i = 0; i < y.length; i++) y[i] = (float) yd[i];
+	            hpcFwdOk = true;
+	        }
 	    }
 
 	    if (!hpcFwdOk) {
@@ -491,19 +515,31 @@ public static IDiffTensor depthwiseConv1d(RereDiffTensor tensor, IDiffTensor wei
 	        float[] g = self.grad;
 	        float[] dx = new float[(int) inp.value.totalSize()];
 
-	        // Try HPC backward first (HPC expects double[])
-	        double[] gD = new double[g.length]; for (int i = 0; i < g.length; i++) gD[i] = g[i];
-	        double[] dxD = new double[dx.length];
+	        // Try f32 HPC backward first (zero conversion overhead)
 	        boolean hpcBwdOk = false;
 	        if (fBilinear) {
-	            hpcBwdOk = com.yishape.lab.math.compute.hpc.HpcInterpolate.tryBilinearBackward(
-	                    gD, fN, fC, fH, fW, fOutH, fOutW, dxD);
+	            hpcBwdOk = com.yishape.lab.math.compute.hpc.HpcIm2col.tryInterpolateBilinearBackwardF32(
+	                    g, fN, fC, fH, fW, fOutH, fOutW, dx);
 	        } else {
-	            hpcBwdOk = com.yishape.lab.math.compute.hpc.HpcInterpolate.tryNearestBackward(
-	                    gD, fN, fC, fH, fW, fOutH, fOutW, dxD);
+	            hpcBwdOk = com.yishape.lab.math.compute.hpc.HpcIm2col.tryInterpolateNearestBackwardF32(
+	                    g, fN, fC, fH, fW, fOutH, fOutW, dx);
 	        }
-	        if (hpcBwdOk) {
-	            for (int i = 0; i < dx.length; i++) dx[i] = (float) dxD[i];
+	        if (!hpcBwdOk) {
+	            // Fall back to double[] HPC, then SISD
+	            double[] gD = new double[g.length]; for (int i = 0; i < g.length; i++) gD[i] = g[i];
+	            double[] dxD = new double[dx.length];
+	            boolean hpcDblOk = false;
+	            if (fBilinear) {
+	                hpcDblOk = com.yishape.lab.math.compute.hpc.HpcInterpolate.tryBilinearBackward(
+	                        gD, fN, fC, fH, fW, fOutH, fOutW, dxD);
+	            } else {
+	                hpcDblOk = com.yishape.lab.math.compute.hpc.HpcInterpolate.tryNearestBackward(
+	                        gD, fN, fC, fH, fW, fOutH, fOutW, dxD);
+	            }
+	            if (hpcDblOk) {
+	                for (int i = 0; i < dx.length; i++) dx[i] = (float) dxD[i];
+	                hpcBwdOk = true;
+	            }
 	        }
 
 	        if (!hpcBwdOk) {

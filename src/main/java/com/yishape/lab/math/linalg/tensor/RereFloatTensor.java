@@ -398,32 +398,25 @@ public class RereFloatTensor implements IFloatTensor {
     @Override
     public IFloatTensor expand(int... shape) {
         int[] current = shape();
+        int[] currentStrides = strides;
+        // Support rank expansion: left-pad current shape with 1s to match target rank
         if (shape.length != current.length) {
-            // Rank expansion: left-pad current shape with 1s
             if (shape.length < current.length) {
                 throw new IllegalArgumentException("expand: target rank " + shape.length + " < current rank " + current.length);
             }
-            int pad = shape.length - current.length;
-            int[] newStrides = new int[shape.length];
-            int[] newShape = new int[shape.length];
-            // Left-pad with 1s (stride 0 for broadcast)
-            for (int i = 0; i < pad; i++) {
-                newShape[i] = shape[i];
-                newStrides[i] = 0;
+            int diff = shape.length - current.length;
+            int[] padded = new int[shape.length];
+            int[] paddedStrides = new int[shape.length];
+            for (int i = 0; i < diff; i++) {
+                padded[i] = 1;
+                paddedStrides[i] = 0;
             }
-            // Copy current dims
-            for (int i = 0; i < current.length; i++) {
-                int ax = pad + i;
-                newShape[ax] = shape[ax];
-                if (current[i] == 1) {
-                    newStrides[ax] = 0;
-                } else {
-                    newStrides[ax] = strides[i];
-                }
-            }
-            return new RereFloatTensor(data, offset, newShape, newStrides);
+            System.arraycopy(current, 0, padded, diff, current.length);
+            System.arraycopy(currentStrides, 0, paddedStrides, diff, currentStrides.length);
+            current = padded;
+            currentStrides = paddedStrides;
         }
-        int[] newStrides = strides.clone();
+        int[] newStrides = currentStrides.clone();
         int[] newShape = shape.clone();
         for (int i = 0; i < shape.length; i++) {
             if (shape[i] == current[i]) {
@@ -1801,6 +1794,9 @@ public class RereFloatTensor implements IFloatTensor {
 
     private void copyInto(float[] target, IFloatTensor src, int[] targetShape,
                            int dimOffset, int dim) {
+        // Fast path: RereFloatTensor has O(1) linearGet
+        // Fallback: extract data once to avoid per-element toFloatArray() copies
+        float[] srcData = (src instanceof RereFloatTensor rt) ? null : src.toFloatArray();
         for (long i = 0; i < src.totalSize(); i++) {
             int[] srcIdx = unlinearize((int) i, src.shape());
             int[] tgtIdx = new int[targetShape.length];
@@ -1808,7 +1804,8 @@ public class RereFloatTensor implements IFloatTensor {
                 tgtIdx[j] = j == dim ? srcIdx[j] + dimOffset : srcIdx[j];
             }
             long linear = linearIndex(tgtIdx, targetShape);
-            target[(int) linear] = ((RereFloatTensor) src).linearGet(i);
+            target[(int) linear] = (srcData != null) ? srcData[(int) i]
+                : ((RereFloatTensor) src).linearGet(i);
         }
     }
 

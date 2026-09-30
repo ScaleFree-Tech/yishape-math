@@ -44,11 +44,25 @@ public final class ConstantDiffTensor implements IDiffTensor {
     @Override public IFloatVector toVector() { return value.toVector(); }
     @Override public IFloatVector toVectorCopy() { return value.toVectorCopy(); }
 
-    // Non-diff ops delegate to value, wrap result
-    @Override public IDiffTensor add(IFloatTensor other) { return wrap(value.add(detachOther(other))); }
-    @Override public IDiffTensor sub(IFloatTensor other) { return wrap(value.sub(detachOther(other))); }
-    @Override public IDiffTensor mul(IFloatTensor other) { return wrap(value.mul(detachOther(other))); }
-    @Override public IDiffTensor div(IFloatTensor other) { return wrap(value.div(detachOther(other))); }
+    // Non-diff ops delegate to value, wrap result.
+    // H8: when the OTHER operand requires gradients, do NOT detach it — delegate through
+    // a non-diff carrier so the diff path builds backward edges to that operand.
+    @Override public IDiffTensor add(IFloatTensor other) {
+        if (requiresGradOf(other)) return diffCarrier().add(other);
+        return wrap(value.add(detachOther(other)));
+    }
+    @Override public IDiffTensor sub(IFloatTensor other) {
+        if (requiresGradOf(other)) return diffCarrier().sub(other);
+        return wrap(value.sub(detachOther(other)));
+    }
+    @Override public IDiffTensor mul(IFloatTensor other) {
+        if (requiresGradOf(other)) return diffCarrier().mul(other);
+        return wrap(value.mul(detachOther(other)));
+    }
+    @Override public IDiffTensor div(IFloatTensor other) {
+        if (requiresGradOf(other)) return diffCarrier().div(other);
+        return wrap(value.div(detachOther(other)));
+    }
     @Override public IDiffTensor add(float scalar) { return wrap(value.add(scalar)); }
     @Override public IDiffTensor sub(float scalar) { return wrap(value.sub(scalar)); }
     @Override public IDiffTensor mul(float scalar) { return wrap(value.mul(scalar)); }
@@ -696,8 +710,14 @@ public final class ConstantDiffTensor implements IDiffTensor {
         }
         return wrap(new RereFloatTensor(y, s));
     }
-    @Override public IDiffTensor mmul(IFloatTensor other) { return wrap(value.mmul(detachOther(other))); }
-    @Override public IDiffTensor bmm(IFloatTensor other) { return wrap(value.bmm(detachOther(other))); }
+    @Override public IDiffTensor mmul(IFloatTensor other) {
+        if (requiresGradOf(other)) return diffCarrier().mmul(other);
+        return wrap(value.mmul(detachOther(other)));
+    }
+    @Override public IDiffTensor bmm(IFloatTensor other) {
+        if (requiresGradOf(other)) return diffCarrier().bmm(other);
+        return wrap(value.bmm(detachOther(other)));
+    }
     @Override public IDiffTensor einsum(String subscript, IFloatTensor... others) {
         IFloatTensor[] detOthers = new IFloatTensor[others.length];
         for (int i = 0; i < others.length; i++) {
@@ -723,9 +743,18 @@ public final class ConstantDiffTensor implements IDiffTensor {
     @Override public IDiffTensor gather(int dim, IFloatTensor index) { return wrap(value.gather(dim, detachOther(index))); }
     @Override public IDiffTensor indexSelect(int dim, IFloatTensor index) { return wrap(value.indexSelect(dim, detachOther(index))); }
     @Override public IDiffTensor argsort(int dim, boolean descending) { return wrap(value.argsort(dim, descending)); }
-    @Override public IDiffTensor scatter(int dim, IFloatTensor index, IFloatTensor source) { return wrap(value.scatter(dim, detachOther(index), detachOther(source))); }
-    @Override public IDiffTensor scatterAdd(int dim, IFloatTensor index, IFloatTensor source) { return wrap(value.scatterAdd(dim, detachOther(index), detachOther(source))); }
-    @Override public IDiffTensor where(IFloatTensor condition, IFloatTensor other) { return wrap(value.where(detachOther(condition), detachOther(other))); }
+    @Override public IDiffTensor scatter(int dim, IFloatTensor index, IFloatTensor source) {
+        if (requiresGradOf(source)) return diffCarrier().scatter(dim, index, source);
+        return wrap(value.scatter(dim, detachOther(index), detachOther(source)));
+    }
+    @Override public IDiffTensor scatterAdd(int dim, IFloatTensor index, IFloatTensor source) {
+        if (requiresGradOf(source)) return diffCarrier().scatterAdd(dim, index, source);
+        return wrap(value.scatterAdd(dim, detachOther(index), detachOther(source)));
+    }
+    @Override public IDiffTensor where(IFloatTensor condition, IFloatTensor other) {
+        if (requiresGradOf(other)) return diffCarrier().where(condition, other);
+        return wrap(value.where(detachOther(condition), detachOther(other)));
+    }
     @Override public IDiffTensor topk(int k, int dim, boolean largest) { return wrap(value.topk(k, dim, largest)); }
     @Override public IDiffTensor pad(int[][] padding, String mode, float padValue) { return wrap(value.pad(padding, mode, padValue)); }
     @Override public IDiffTensor tril(int diagonal) { return wrap(value.tril(diagonal)); }
@@ -818,11 +847,13 @@ public final class ConstantDiffTensor implements IDiffTensor {
     @Override public IDiffTensor maskedSelect(IFloatTensor mask) { return wrap(value.maskedSelect(detachOther(mask))); }
     @Override public IDiffTensor maskedFill(IFloatTensor mask, float fillValue) { return wrap(value.maskedFill(detachOther(mask), fillValue)); }
     @Override public IDiffTensor cat(int dim, IFloatTensor... others) {
+        if (anyRequiresGrad(others)) return diffCarrier().cat(dim, others);
         IFloatTensor[] d = new IFloatTensor[others.length];
         for (int i = 0; i < others.length; i++) d[i] = detachOther(others[i]);
         return wrap(value.cat(dim, d));
     }
     @Override public IDiffTensor stack(int dim, IFloatTensor... others) {
+        if (anyRequiresGrad(others)) return diffCarrier().stack(dim, others);
         IFloatTensor[] d = new IFloatTensor[others.length];
         for (int i = 0; i < others.length; i++) d[i] = detachOther(others[i]);
         return wrap(value.stack(dim, d));
@@ -921,6 +952,31 @@ public final class ConstantDiffTensor implements IDiffTensor {
         if (t instanceof RereFloatTensor rft) return new ConstantDiffTensor(rft);
         return new ConstantDiffTensor(new RereFloatTensor(t.toFloatArray(), t.shape()));
     }
+
+    /** H8 helper: true when the operand requires gradients. */
+    private static boolean requiresGradOf(IFloatTensor t) {
+        return t instanceof IDiffTensor dt && dt.requiresGrad();
+    }
+
+    /** H8 helper: true when any operand requires gradients. */
+    private static boolean anyRequiresGrad(IFloatTensor... tensors) {
+        for (IFloatTensor t : tensors) {
+            if (requiresGradOf(t)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * H8: non-diff {@link RereDiffTensor} carrying this constant's value. Used to delegate
+     * to diff-path ops when another operand requires gradients — gradients then flow to
+     * that operand; this constant correctly receives none.
+     */
+    RereDiffTensor diffCarrier() {
+        RereDiffTensor carrier = new RereDiffTensor(value.toFloatArray(), shape());
+        carrier.setRequiresGrad(false);
+        return carrier;
+    }
+
     private static IFloatTensor detachOther(IFloatTensor t) {
         if (!(t instanceof IDiffTensor dt)) return t;
         IDiffTensor detached = dt.detach();

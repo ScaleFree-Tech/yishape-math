@@ -224,27 +224,24 @@ public static IDiffTensor rmsNorm(RereDiffTensor tensor, IDiffTensor gamma, doub
     float[] y = new float[Math.toIntExact(totalSize)];
     float[] rmsVals = new float[batch];
 
-    // Try HPC accelerated path first (HPC expects double[])
-    double[] xdD = new double[xd.length]; for (int i = 0; i < xd.length; i++) xdD[i] = xd[i];
-    double[] gdD = new double[gd.length]; for (int i = 0; i < gd.length; i++) gdD[i] = gd[i];
-    double[] yd = new double[y.length];
-    double[] rmsD = new double[rmsVals.length];
-    boolean hpcOk = com.yishape.lab.math.compute.hpc.HpcNorm.tryRMSNormForward(
-            xdD, gdD, batch, features, eps, yd, rmsD);
-    if (hpcOk) {
-        for (int i = 0; i < y.length; i++) y[i] = (float) yd[i];
-        for (int i = 0; i < rmsVals.length; i++) rmsVals[i] = (float) rmsD[i];
+    // Try HPC accelerated path first (f32, no double conversion)
+    // Note: tryRMSNormForwardF32 does not output rms values, so we compute them separately
+    boolean hpcOk = com.yishape.lab.math.compute.hpc.HpcNorm.tryRMSNormForwardF32(
+            xd, gd, batch, features, (float) eps, y);
+
+    // Compute rmsVals in float (needed for backward pass)
+    for (int p = 0; p < batch; p++) {
+        int off = p * features;
+        float sumSq = 0;
+        for (int j = 0; j < features; j++) sumSq += xd[off + j] * xd[off + j];
+        rmsVals[p] = (float) Math.sqrt(sumSq / features + eps);
     }
 
     if (!hpcOk) {
         // SISD fallback: y = x / sqrt(mean(x^2) + eps) * gamma
         for (int p = 0; p < batch; p++) {
             int off = p * features;
-            float sumSq = 0;
-            for (int j = 0; j < features; j++) sumSq += xd[off + j] * xd[off + j];
-            float rms = (float) Math.sqrt(sumSq / features + eps);
-            rmsVals[p] = rms;
-            float invRms = 1.0f / rms;
+            float invRms = 1.0f / rmsVals[p];
             for (int j = 0; j < features; j++) {
                 y[off + j] = xd[off + j] * invRms * gd[j];
             }
@@ -260,20 +257,32 @@ public static IDiffTensor rmsNorm(RereDiffTensor tensor, IDiffTensor gamma, doub
         float[] dGamma = FloatAutodiffBufferPool.acquire(features);
         // Clone rmsVals inside backward closure to prevent stale reads
         float[] lRms = rmsVals.clone();
-        // Convert to double[] for HPC call
-        double[] xdD2 = new double[xd.length]; for (int ii = 0; ii < xd.length; ii++) xdD2[ii] = xd[ii];
-        double[] gdD2 = new double[gd.length]; for (int ii = 0; ii < gd.length; ii++) gdD2[ii] = gd[ii];
-        double[] gD = new double[g.length]; for (int ii = 0; ii < g.length; ii++) gD[ii] = g[ii];
-        double[] lRmsD = new double[lRms.length]; for (int ii = 0; ii < lRms.length; ii++) lRmsD[ii] = lRms[ii];
-        double[] dxD = new double[dx.length];
-        double[] dGammaD = new double[dGamma.length];
-        if (com.yishape.lab.math.compute.hpc.HpcNorm.tryRMSNormBackward(
-                xdD2, gdD2, gD, lRmsD, batch, features, eps, dxD, dGammaD)) {
-            // HPC success: copy back from double[] to float[]
-            for (int ii = 0; ii < dx.length; ii++) dx[ii] = (float) dxD[ii];
-            for (int ii = 0; ii < dGamma.length; ii++) dGamma[ii] = (float) dGammaD[ii];
-        } else {
+        // Try f32 HPC backward first (zero conversion overhead)
+        boolean hpcBwdOk = com.yishape.lab.math.compute.hpc.HpcNorm.tryRMSNormBackwardF32(
+                xd, gd, g, lRms, batch, features, (float) eps, dx, dGamma);
+        if (!hpcBwdOk) {
+            // Fall back to double[] HPC, then SISD
+            double[] xdD2 = new double[xd.length]; for (int ii = 0; ii < xd.length; ii++) xdD2[ii] = xd[ii];
+            double[] gdD2 = new double[gd.length]; for (int ii = 0; ii < gd.length; ii++) gdD2[ii] = gd[ii];
+            double[] gD = new double[g.length]; for (int ii = 0; ii < g.length; ii++) gD[ii] = g[ii];
+            double[] lRmsD = new double[lRms.length]; for (int ii = 0; ii < lRms.length; ii++) lRmsD[ii] = lRms[ii];
+            double[] dxD = new double[dx.length];
+            double[] dGammaD = new double[dGamma.length];
+            if (com.yishape.lab.math.compute.hpc.HpcNorm.tryRMSNormBackward(
+                    xdD2, gdD2, gD, lRmsD, batch, features, eps, dxD, dGammaD)) {
+                // HPC success: copy back from double[] to float[]
+                for (int ii = 0; ii < dx.length; ii++) dx[ii] = (float) dxD[ii];
+                for (int ii = 0; ii < dGamma.length; ii++) dGamma[ii] = (float) dGammaD[ii];
+                hpcBwdOk = true;
+            }
+        }
+        if (!hpcBwdOk) {
             // SISD fallback
+            // y_i = γ_i·x_i/r, r = √(mean(x²)+ε)
+            // dx_k = γ_k·g_k/r − x_k·(Σ_j g_j·γ_j·x_j)/(n·r³)
+            // (γ appears INSIDE the sum; the second term must NOT carry an extra γ_k.
+            //  The previous code used Σ g·x and multiplied the second term by γ_k — both
+            //  errors cancelled only for uniform γ, which is why the old test missed this.)
             for (int p = 0; p < batch; p++) {
                 int off = p * features;
                 float rms = lRms[p];
@@ -281,15 +290,14 @@ public static IDiffTensor rmsNorm(RereDiffTensor tensor, IDiffTensor gamma, doub
                 float rmsClamped = Math.max(rms, 1e-15f);
                 float invRms = 1.0f / rmsClamped;
                 float invRms3 = invRms * invRms * invRms; // 1/rms^3
-                float sumGX = 0;
+                float sumGXR = 0;
                 for (int j = 0; j < features; j++) {
-                    sumGX += g[off + j] * xd[off + j];
+                    sumGXR += g[off + j] * xd[off + j] * gd[j];
                 }
-                float scale = sumGX * invRms3 / features;
+                float scale = sumGXR * invRms3 / features;
                 for (int j = 0; j < features; j++) {
                     int idx = off + j;
-                    float xi = xd[idx];
-                    dx[idx] = g[idx] * invRms * gd[j] - gd[j] * xi * scale;
+                    dx[idx] = g[idx] * invRms * gd[j] - xd[idx] * scale;
                 }
                 for (int j = 0; j < features; j++) {
                     int idx = off + j;
@@ -504,31 +512,37 @@ public static IDiffTensor conv2d(RereDiffTensor tensor, IDiffTensor weight, IDif
     float[] wd = w.value.toFloatArray();
     float[] bd = b != null ? b.value.toFloatArray() : null;
 
-    // im2col: [N*outH*outW, C*kH*kW], HPC→SISD fallback (HPC expects double[])
+    // im2col: [N*outH*outW, C*kH*kW], f32 HPC→double HPC→SISD fallback
     float[] col = new float[mM * Kcol];
     int kH_kW = kH * kW;
-    double[] xdD = new double[xd.length]; for (int i = 0; i < xd.length; i++) xdD[i] = xd[i];
-    double[] colD = new double[col.length];
-    if (HpcIm2col.tryBatchIm2col(xdD, N, C, H, W_in, kH, kW, stride, padding, dilation, colD)) {
-        for (int i = 0; i < col.length; i++) col[i] = (float) colD[i];
-        // HPC succeeded
+    // Try f32 batch im2col first (native f32 path, no double roundtrip)
+    if (HpcIm2col.tryBatchIm2colF32(xd, N, C, H, W_in, kH, kW, stride, padding, dilation, col)) {
+        // f32 HPC succeeded
     } else {
-        // SISD fallback
-        int H_W = H * W_in;
-        for (int n = 0; n < N; n++) {
-            for (int oh = 0; oh < outH; oh++) {
-                for (int ow = 0; ow < outW; ow++) {
-                    int colRow = n * outHW + oh * outW + ow;
-                    int colBase = colRow * Kcol;
-                    for (int c = 0; c < C; c++) {
-                        int cOff = c * kH_kW;
-                        for (int kh = 0; kh < kH; kh++) {
-                            int ih = oh * stride + kh * dilation - padding;
-                            int khOff = kh * kW;
-                            for (int kw = 0; kw < kW; kw++) {
-                                int iw = ow * stride + kw * dilation - padding;
-                                if (ih >= 0 && ih < H && iw >= 0 && iw < W_in) {
-                                    col[colBase + cOff + khOff + kw] = xd[n * C * H_W + c * H_W + ih * W_in + iw];
+        // Try double HPC path
+        double[] xdD = new double[xd.length]; for (int i = 0; i < xd.length; i++) xdD[i] = xd[i];
+        double[] colD = new double[col.length];
+        if (HpcIm2col.tryBatchIm2col(xdD, N, C, H, W_in, kH, kW, stride, padding, dilation, colD)) {
+            for (int i = 0; i < col.length; i++) col[i] = (float) colD[i];
+            // HPC succeeded
+        } else {
+            // SISD fallback
+            int H_W = H * W_in;
+            for (int n = 0; n < N; n++) {
+                for (int oh = 0; oh < outH; oh++) {
+                    for (int ow = 0; ow < outW; ow++) {
+                        int colRow = n * outHW + oh * outW + ow;
+                        int colBase = colRow * Kcol;
+                        for (int c = 0; c < C; c++) {
+                            int cOff = c * kH_kW;
+                            for (int kh = 0; kh < kH; kh++) {
+                                int ih = oh * stride + kh * dilation - padding;
+                                int khOff = kh * kW;
+                                for (int kw = 0; kw < kW; kw++) {
+                                    int iw = ow * stride + kw * dilation - padding;
+                                    if (ih >= 0 && ih < H && iw >= 0 && iw < W_in) {
+                                        col[colBase + cOff + khOff + kw] = xd[n * C * H_W + c * H_W + ih * W_in + iw];
+                                    }
                                 }
                             }
                         }
@@ -612,7 +626,7 @@ public static IDiffTensor conv2d(RereDiffTensor tensor, IDiffTensor weight, IDif
         // d_bias = sum over batch+spatial (column-wise sum of [fM, fOutC])
         // Reuses dOutT ([fOutC, fM]) computed above for d_weight; reduce over last dim via GPU→SISD chain
         if (inpB != null) {
-            // GpuReduce expects double[]
+            // TODO: GpuReduce.tryReduce has no F32 variant; keep double roundtrip until one is added
             double[] dOutTD = new double[dOutT.length]; for (int ii = 0; ii < dOutT.length; ii++) dOutTD[ii] = dOutT[ii];
             double[] dBd = GpuReduce.tryReduce(GpuReduce.SUM, dOutTD, fOutC, fM);
             float[] dB;
@@ -634,6 +648,7 @@ public static IDiffTensor conv2d(RereDiffTensor tensor, IDiffTensor weight, IDif
         float[] dCol = FloatFlatGemm.flatMmul(dOutCol, fM, fOutC, savedWd, fKcol);
         int dXsize = fN * fC * fH * fW;
         float[] dX = FloatAutodiffBufferPool.acquire(dXsize);
+        // TODO: HpcIm2col.tryBatchCol2im has no F32 variant; keep double roundtrip until one is added
         // Convert to double[] for HPC call
         double[] dColD = new double[dCol.length]; for (int ii = 0; ii < dCol.length; ii++) dColD[ii] = dCol[ii];
         double[] dXD = new double[dX.length];
@@ -693,7 +708,8 @@ private static float[] softmaxRowsStable(float[] scores, int rows, int cols) {
     FloatVectorComputer vc = COMPUTER;
     float[] result = new float[total];
 
-    // Step 1: Row-wise max via GPU reduce → SISD fallback (GpuReduce expects double[])
+    // Step 1: Row-wise max via GPU reduce → SISD fallback
+    // TODO: GpuReduce.tryReduce has no F32 variant; keep double roundtrip until one is added
     double[] scoresD = new double[scores.length]; for (int i = 0; i < scores.length; i++) scoresD[i] = scores[i];
     double[] rowMaxD = GpuReduce.tryReduce(GpuReduce.MAX, scoresD, rows, cols);
     float[] rowMax = null;
@@ -717,18 +733,14 @@ private static float[] softmaxRowsStable(float[] scores, int rows, int cols) {
         System.arraycopy(shiftRow, 0, shifted, rowOff, cols);
     }
 
-    // Step 3: Batch exp via GPU → SIMD/SISD fallback (GpuActivation expects double[])
-    double[] shiftedD = new double[shifted.length]; for (int i = 0; i < shifted.length; i++) shiftedD[i] = shifted[i];
-    double[] expedD = GpuActivation.tryExp(shiftedD);
-    float[] exped = null;
-    if (expedD != null) {
-        exped = new float[expedD.length]; for (int i = 0; i < expedD.length; i++) exped[i] = (float) expedD[i];
-    }
+    // Step 3: Batch exp via GPU f32 → SIMD/SISD fallback
+    float[] exped = GpuActivation.tryFloatExp(shifted);
     if (exped == null) {
         exped = vc.universalOperate(shifted, UniversalOperation.EXP, 0);
     }
 
-    // Step 4: Row-wise sum via GPU reduce → SISD fallback (GpuReduce expects double[])
+    // Step 4: Row-wise sum via GPU reduce → SISD fallback
+    // TODO: GpuReduce.tryReduce has no F32 variant; keep double roundtrip until one is added
     double[] expedD2 = new double[exped.length]; for (int i = 0; i < exped.length; i++) expedD2[i] = exped[i];
     double[] rowSumD = GpuReduce.tryReduce(GpuReduce.SUM, expedD2, rows, cols);
     float[] rowSum = null;

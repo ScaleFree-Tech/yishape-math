@@ -50,6 +50,15 @@ public class AutocastContext implements AutoCloseable {
     public static IDiffTensor maybeCast(IDiffTensor tensor) {
         if (!isActive() || tensor instanceof com.yishape.lab.math.autodiff.impl.FloatDiffTensor)
             return tensor;
+        if (tensor.requiresGrad()) {
+            // H15: the previous implementation copied the value into a brand-new
+            // FloatDiffTensor LEAF with no graph edges — every gradient flowing into this
+            // tensor was silently dropped (params below a maybeCast stop learning).
+            // Return the tensor unchanged (full precision) rather than break the graph.
+            com.yishape.lab.util.YishapeLogger.getLogger(AutocastContext.class)
+                    .warn("AutocastContext.maybeCast: tensor requires gradients — returning unchanged to preserve the graph");
+            return tensor;
+        }
         float[] fdata = new float[(int) tensor.totalSize()];
         float[] sdata = tensor.toFloatArray();
         System.arraycopy(sdata, 0, fdata, 0, fdata.length);

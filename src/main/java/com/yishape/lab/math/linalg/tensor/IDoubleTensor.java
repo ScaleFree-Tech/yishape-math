@@ -247,6 +247,17 @@ public interface IDoubleTensor extends ITensor {
     IDoubleTensor fill_(double value);
     IDoubleTensor copy_(IDoubleTensor src);
 
+    /** 就地取反 */
+    IDoubleTensor neg_();
+    /** 就地绝对值 */
+    IDoubleTensor abs_();
+    /** 就地 ReLU */
+    IDoubleTensor relu_();
+    /** 就地 Sigmoid */
+    IDoubleTensor sigmoid_();
+    /** 就地 Tanh */
+    IDoubleTensor tanh_();
+
 
     // ==================== 转换桥接 ====================
 

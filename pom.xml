@@ -47,16 +47,18 @@
         <url>https://github.com/ScaleFree-Tech/yishape-math/issues</url>
     </issueManagement>
 
-    <!-- 部署地址以 Sonatype / Maven Central 注册邮箱中的说明为准（可能是 ossrh 或 s01.oss.sonatype.org） -->
+    <!-- Gitea Maven Package Registry -->
     <distributionManagement>
-        <snapshotRepository>
-            <id>ossrh</id>
-            <url>https://s01.oss.sonatype.org/content/repositories/snapshots/</url>
-        </snapshotRepository>
         <repository>
-            <id>ossrh</id>
-            <url>https://s01.oss.sonatype.org/service/local/staging/deploy/maven2/</url>
+            <id>gitea</id>
+            <name>YiShape Releases</name>
+            <url>http://git.yishape.com/api/packages/yishape-lab/maven</url>
         </repository>
+        <snapshotRepository>
+            <id>gitea</id>
+            <name>YiShape Snapshots</name>
+            <url>http://git.yishape.com/api/packages/yishape-lab/maven</url>
+        </snapshotRepository>
     </distributionManagement>
 
     <properties>

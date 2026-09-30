@@ -3,18 +3,18 @@ package com.yishape.lab.math.autodiff.impl;
 import java.util.Arrays;
 
 /**
- * Mixed-precision differentiable tensor: FP32 primal storage, FP64 gradient accumulation.
+ * Differentiable tensor with FP32 primal storage and FP32 gradient accumulation.
  *
  * <h3>Master Weight Pattern</h3>
- * The FP32 {@code floatValue} array is the "master" (high-precision) copy of the weights.
- * The FP64 {@code value} (inherited from {@link RereDiffTensor}) is used for gradient
+ * The FP32 {@code floatValue} array is the "master" copy of the weights.
+ * The {@code value} (inherited from {@link RereDiffTensor}) is used for forward
  * computation. Before the forward pass, call {@link #syncFloatToDouble()} to copy the
- * master FP32 weights into the FP64 value buffer. After the optimizer step, call
+ * master FP32 weights into the value buffer. After the optimizer step, call
  * {@link #syncDoubleToFloat()} to update the master copy.
  *
  * <h3>Memory Savings</h3>
- * Halves parameter memory vs pure FP64 (8→4 bytes per element). Gradient accumulation
- * remains in FP64 for numerical stability.
+ * Halves parameter memory vs pure FP64 (8→4 bytes per element). Both primal and
+ * gradient storage use FP32.
  */
 public class FloatDiffTensor extends RereDiffTensor {
 

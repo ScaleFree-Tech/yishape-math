@@ -30,26 +30,26 @@ public final class FocalLoss {
         long n = tensor.value.totalSize();
         int ni = Math.toIntExact(n);
         float[] loss = new float[1];
-        final double eps = 1e-7;
-        double oneMinusAlpha = 1.0 - alpha;
+        final float eps = 1e-7f;
+        float oneMinusAlpha = 1.0f - alpha;
 
         // clamp(x, eps, 1-eps) — hand-written: BinaryOperation has no MIN/MAX
         float[] clamped = new float[ni];
         for (int i = 0; i < ni; i++) {
-            clamped[i] = (float) Math.max(eps, Math.min(1.0 - eps, xd[i]));
+            clamped[i] = Math.max(eps, Math.min(1.0f - eps, xd[i]));
         }
 
         // Forward: conditional per-element reduce — hand-written
-        double totalLoss = 0;
+        float totalLoss = 0;
         for (int i = 0; i < ni; i++) {
-            double p = clamped[i];
-            double y = td[i];
-            double pT = (y > 0.5) ? p : 1.0 - p;
-            double aT = (y > 0.5) ? alpha : oneMinusAlpha;
-            double focalWeight = Math.pow(1.0 - pT, gamma);
-            totalLoss += aT * focalWeight * (-Math.log(pT));
+            float p = clamped[i];
+            float y = td[i];
+            float pT = (y > 0.5f) ? p : 1.0f - p;
+            float aT = (y > 0.5f) ? alpha : oneMinusAlpha;
+            float focalWeight = (float) Math.pow(1.0f - pT, gamma);
+            totalLoss += aT * focalWeight * (-(float) Math.log(pT));
         }
-        loss[0] = (float) (totalLoss / n);
+        loss[0] = totalLoss / n;
 
         if (!tensor.requiresGrad && !tgt.requiresGrad) {
             return new ConstantDiffTensor(new RereFloatTensor(loss, new int[]{1}));
@@ -67,20 +67,30 @@ public final class FocalLoss {
             float[] rawDx = new float[ni];
             float[] rawDt = new float[ni];
             for (int i = 0; i < ni; i++) {
-                double p = clamped[i];
-                double y = td[i];
-                if (y > 0.5) {
-                    double oneMinusP = 1.0 - p;
-                    double term1 = gamma * Math.pow(oneMinusP, gamma - 1.0) * (-Math.log(p));
-                    double term2 = Math.pow(oneMinusP, gamma) / p;
-                    rawDx[i] = (float) (alpha * (term1 - term2));
-                    rawDt[i] = (float) (alpha * Math.pow(oneMinusP, gamma) * Math.log(p));
-                } else {
-                    double term1 = gamma * Math.pow(p, gamma - 1.0) * (-Math.log(1.0 - p));
-                    double term2 = Math.pow(p, gamma) / (1.0 - p);
-                    rawDx[i] = (float) (oneMinusAlpha * (term1 - term2));
-                    rawDt[i] = (float) (oneMinusAlpha * Math.pow(p, gamma) * Math.log(1.0 - p));
+                float p = clamped[i];
+                float y = td[i];
+                // Outside the clamp region the clamp has zero derivative — dL/dx = 0 there.
+                if (xd[i] <= eps || xd[i] >= 1.0f - eps) {
+                    rawDx[i] = 0.0f;
+                    rawDt[i] = 0.0f;
+                    continue;
                 }
+                if (y > 0.5f) {
+                    // L = α(1-p)^γ·(-log p)
+                    // dL/dp = -α[γ(1-p)^{γ-1}·(-log p) + (1-p)^γ/p] = -α(term1 + term2)
+                    float oneMinusP = 1.0f - p;
+                    float term1 = gamma * (float) Math.pow(oneMinusP, gamma - 1.0f) * (-(float) Math.log(p));
+                    float term2 = (float) Math.pow(oneMinusP, gamma) / p;
+                    rawDx[i] = -alpha * (term1 + term2);
+                } else {
+                    // L = (1-α)p^γ·(-log(1-p))
+                    // dL/dp = (1-α)[γp^{γ-1}·(-log(1-p)) + p^γ/(1-p)] = (1-α)(term1 + term2)
+                    float term1 = gamma * (float) Math.pow(p, gamma - 1.0f) * (-(float) Math.log(1.0f - p));
+                    float term2 = (float) Math.pow(p, gamma) / (1.0f - p);
+                    rawDx[i] = oneMinusAlpha * (term1 + term2);
+                }
+                // Labels enter only through the discrete branch y>0.5 — dL/dy = 0 a.e.
+                rawDt[i] = 0.0f;
             }
             // Scale via FloatVectorComputer
             float[] dx = vc.binaryOperate(rawDx, scale, BinaryOperation.MULTIPLY);

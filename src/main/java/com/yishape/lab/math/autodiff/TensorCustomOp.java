@@ -93,9 +93,24 @@ public abstract class TensorCustomOp {
             try {
                 IFloatTensor gradTensor = new RereFloatTensor(self.gradData(), outShape);
                 IFloatTensor[] grads = backward(gradTensor, ctx);
-                for (int j = 0; j < tensorNodes.length && j < grads.length; j++) {
+                // H12: fail loudly on short/mismatched gradient arrays instead of silently
+                // dropping the remaining inputs' gradients.
+                if (grads == null || grads.length != tensorNodes.length) {
+                    throw new IllegalStateException("TensorCustomOp '" + getClass().getSimpleName()
+                            + "' backward returned " + (grads == null ? 0 : grads.length)
+                            + " gradient(s) for " + tensorNodes.length
+                            + " input(s) — must match exactly (null element = no gradient for that input).");
+                }
+                for (int j = 0; j < tensorNodes.length; j++) {
                     if (grads[j] != null) {
-                        tensorNodes[j].accGrad(grads[j].toFloatArray());
+                        float[] gData = grads[j].toFloatArray();
+                        int expect = (int) tensorNodes[j].value.totalSize();
+                        if (gData.length != expect) {
+                            throw new IllegalStateException("TensorCustomOp '" + getClass().getSimpleName()
+                                    + "' backward gradient[" + j + "] has length " + gData.length
+                                    + " but input[" + j + "] has " + expect + " elements.");
+                        }
+                        tensorNodes[j].accGrad(gData);
                     }
                 }
             } finally {

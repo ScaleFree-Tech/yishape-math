@@ -236,7 +236,22 @@ public final class BatchedDiffTensor implements IDiffTensor {
         for (int d = ndim - 1; d >= nestingDepth; d--) {
             result = result.sum(d, false);
         }
-        return result;
+        // H4/§10.2: reductions over non-batch dims keep the batch axis — re-wrap so the
+        // result stays a BatchedDiffTensor instead of leaking the parent type.
+        return wrap(result);
+    }
+
+    @Override
+    public IDiffTensor mean() {
+        // H4: the IDiffTensor default (sum().div(totalSize())) divides by the PHYSICAL
+        // total size, which includes the batch axis — gradients end up B× too small.
+        // Average only over the non-batch dims (user-view semantics) and re-wrap.
+        int ndim = data.shape().length;
+        IDiffTensor result = data;
+        for (int d = ndim - 1; d >= nestingDepth; d--) {
+            result = result.mean(d, false);
+        }
+        return wrap(result);
     }
 
     @Override

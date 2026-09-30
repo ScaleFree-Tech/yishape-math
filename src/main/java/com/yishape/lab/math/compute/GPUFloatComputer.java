@@ -10,6 +10,7 @@ import static com.yishape.lab.math.compute.ops.BinaryOperation.ADD;
 import static com.yishape.lab.math.compute.ops.BinaryOperation.DIVIDE;
 import static com.yishape.lab.math.compute.ops.BinaryOperation.MULTIPLY;
 import static com.yishape.lab.math.compute.ops.BinaryOperation.SUBTRACT;
+import static com.yishape.lab.math.compute.ops.BinaryOperation.REMAINDER;
 import com.yishape.lab.math.compute.ops.BinaryReduceOperation;
 import com.yishape.lab.math.compute.ops.LogicalCompare;
 import com.yishape.lab.math.compute.ops.LogicalOperation;
@@ -287,6 +288,35 @@ final class GPUFloatComputer implements IFloatVectorComputer {
     @Override
     public float[][] where(boolean[][] mask, float[][] a, float[][] b) {
         return delegate.where(mask, a, b);
+    }
+
+    // ---- In-place operations (delegate to CPU) ----
+
+    @Override
+    public void binaryOperateInPlace(float[] target, float[] source, BinaryOperation operation) {
+        delegate.binaryOperateInPlace(target, source, operation);
+    }
+
+    @Override
+    public void binaryOperateInPlace(float[] target, int targetOffset,
+                                     float[] source, int sourceOffset, int length,
+                                     BinaryOperation operation) {
+        delegate.binaryOperateInPlace(target, targetOffset, source, sourceOffset, length, operation);
+    }
+
+    @Override
+    public void clampInPlace(float[] data, float min, float max) {
+        delegate.clampInPlace(data, min, max);
+    }
+
+    @Override
+    public void binaryOperateInPlace(float[] target, float scalar, BinaryOperation operation) {
+        delegate.binaryOperateInPlace(target, scalar, operation);
+    }
+
+    @Override
+    public void fill(float[] data, float value) {
+        delegate.fill(data, value);
     }
 
     // ==================== HPC helper methods ====================

@@ -398,7 +398,12 @@ public class FusedReductionOps {
             case SELU    -> { float a=1.6732632423543778f, s=1.0507009873554804f; yield s * (x >= 0 ? x : a * ((float) Math.exp(x) - 1)); }
             case SILU    -> x / (1.0f + (float) Math.exp(-x));
             case MISH    -> x * (float) Math.tanh((float) Math.log1p((float) Math.exp(x)));
-            case SOFTPLUS -> (float) Math.log1p((float) Math.exp(op.param * x)) / op.param;
+            case SOFTPLUS -> {
+                float bx = (float) (op.param * x);
+                // Overflow guard (H10): exp(bx) overflows to Inf for bx ≳ 88 in float32,
+                // making forward Inf and backward NaN. Matches DiffTensorUnary's bx>20 branch.
+                yield bx > 20 ? x : (float) Math.log1p((float) Math.exp(bx)) / op.param;
+            }
             case HARDTANH -> Math.max(op.param, Math.min(op.param2, x));
             default -> x;
         };
@@ -433,7 +438,7 @@ public class FusedReductionOps {
             case DIV_C   -> grad / op.param;
             case RSUB_C  -> -grad;
             case RDIV_C  -> -grad * op.param / (input * input);
-            case CLAMP   -> (input > op.param && input < op.param2) ? grad : 0;
+            case CLAMP   -> (input >= op.param && input <= op.param2) ? grad : 0;
             case LEAKY_RELU -> input >= 0 ? grad : grad * op.param;
             case ELU     -> input >= 0 ? grad : grad * op.param * (float) Math.exp(input);
             case SELU    -> {
@@ -451,10 +456,12 @@ public class FusedReductionOps {
                 yield grad * (t + input * (1.0f - t*t) * sig);
             }
             case SOFTPLUS -> {
-                float e = (float) Math.exp(op.param * input);
-                yield grad * e / (1.0f + e);
+                // sigmoid form with overflow guard — e/(1+e) yields NaN once exp overflows
+                float bx = (float) (op.param * input);
+                float sig = bx > 20 ? 1.0f : (float) (1.0 / (1.0 + Math.exp(-bx)));
+                yield grad * sig;
             }
-            case HARDTANH -> (input > op.param && input < op.param2) ? grad : 0;
+            case HARDTANH -> (input >= op.param && input <= op.param2) ? grad : 0;
             default -> grad;
         };
     }

@@ -2954,4 +2954,259 @@ public class SIMDFloatComputer implements IFloatVectorComputer,Serializable {
         }
         return result;
     }
+
+    // ===================== Flat Transpose =====================
+
+    /**
+     * Cache-blocked transpose of a row-major flat matrix.
+     * dst[j*m+i] = src[i*n+j].
+     *
+     * @param src source flat array (m rows, n cols)
+     * @param m   rows
+     * @param n   cols
+     * @return transposed flat array (n rows, m cols)
+     */
+    public static float[] flatTranspose(float[] src, int m, int n) {
+        float[] dst = new float[n * m];
+        int blockSize = Math.min(OPTIMAL_BLOCK_SIZE, Math.min(m, n));
+        for (int i = 0; i < m; i += blockSize) {
+            int iEnd = Math.min(i + blockSize, m);
+            for (int j = 0; j < n; j += blockSize) {
+                int jEnd = Math.min(j + blockSize, n);
+                for (int ii = i; ii < iEnd; ii++) {
+                    for (int jj = j; jj < jEnd; jj++) {
+                        dst[jj * m + ii] = src[ii * n + jj];
+                    }
+                }
+            }
+        }
+        return dst;
+    }
+
+    // ===================== Fused DAXPY =====================
+
+    /**
+     * Fused in-place DAXPY with SIMD acceleration:
+     * {@code y[i] = a * x[i] + b * y[i]}.
+     *
+     * @param a coefficient for x
+     * @param x source array
+     * @param b coefficient for y (the scaling factor)
+     * @param y target array (modified in-place)
+     */
+    public static void fusedDaxpyInPlace(float a, float[] x, float b, float[] y) {
+        final int len = y.length;
+        if (x.length != len) {
+            throw new IllegalArgumentException("x.length=" + x.length + " != y.length=" + len);
+        }
+        if (len < VECTOR_LENGTH * 2) {
+            // Small array: scalar
+            if (b == 0.0f) {
+                if (a == 1.0f) {
+                    System.arraycopy(x, 0, y, 0, len);
+                } else {
+                    for (int i = 0; i < len; i++) y[i] = a * x[i];
+                }
+            } else {
+                for (int i = 0; i < len; i++) {
+                    y[i] = a * x[i] + b * y[i];
+                }
+            }
+            return;
+        }
+        FloatVector aVec = FloatVector.broadcast(PREFERRED_SPECIES, a);
+        FloatVector bVec = FloatVector.broadcast(PREFERRED_SPECIES, b);
+        int i = 0;
+        int upperBound = PREFERRED_SPECIES.loopBound(len);
+        for (; i < upperBound; i += VECTOR_LENGTH) {
+            FloatVector xv = FloatVector.fromArray(PREFERRED_SPECIES, x, i);
+            FloatVector yv = FloatVector.fromArray(PREFERRED_SPECIES, y, i);
+            FloatVector result = aVec.mul(xv).add(bVec.mul(yv));
+            result.intoArray(y, i);
+        }
+        // Scalar remainder
+        for (; i < len; i++) {
+            y[i] = a * x[i] + b * y[i];
+        }
+    }
+
+    // ===================== In-place Binary Operations =====================
+
+    @Override
+    public void binaryOperateInPlace(float[] target, float[] source, BinaryOperation operation) {
+        if (target == null || source == null) {
+            throw new IllegalArgumentException("Input arrays must not be null");
+        }
+        if (target.length != source.length) {
+            throw new IllegalArgumentException(
+                "Array lengths must match: target=" + target.length + " source=" + source.length);
+        }
+        final int length = target.length;
+        if (length < VECTOR_LENGTH * 2) {
+            // Small array: scalar fallback
+            for (int i = 0; i < length; i++) {
+                switch (operation) {
+                    case ADD -> target[i] += source[i];
+                    case SUBTRACT -> target[i] -= source[i];
+                    case MULTIPLY -> target[i] *= source[i];
+                    case DIVIDE -> target[i] /= source[i];
+                    default -> throw new IllegalArgumentException(
+                        "In-place binary op unsupported: " + operation);
+                }
+            }
+            return;
+        }
+
+        int i = 0;
+        int upperBound = PREFERRED_SPECIES.loopBound(length);
+        for (; i < upperBound; i += VECTOR_LENGTH) {
+            FloatVector a = FloatVector.fromArray(PREFERRED_SPECIES, target, i);
+            FloatVector b = FloatVector.fromArray(PREFERRED_SPECIES, source, i);
+            FloatVector c = performBinaryOperation(a, b, operation);
+            c.intoArray(target, i);
+        }
+        // Scalar remainder
+        for (; i < length; i++) {
+            switch (operation) {
+                case ADD -> target[i] += source[i];
+                case SUBTRACT -> target[i] -= source[i];
+                case MULTIPLY -> target[i] *= source[i];
+                case DIVIDE -> target[i] /= source[i];
+                default -> throw new IllegalArgumentException(
+                    "In-place binary op unsupported: " + operation);
+            }
+        }
+    }
+
+    @Override
+    public void binaryOperateInPlace(float[] target, int targetOffset,
+                                     float[] source, int sourceOffset, int length,
+                                     BinaryOperation operation) {
+        if (target == null || source == null) {
+            throw new IllegalArgumentException("Input arrays must not be null");
+        }
+        if (targetOffset < 0 || sourceOffset < 0 || length < 0
+                || targetOffset + length > target.length
+                || sourceOffset + length > source.length) {
+            throw new IndexOutOfBoundsException(
+                "Invalid range: targetOffset=" + targetOffset + " sourceOffset=" + sourceOffset
+                + " length=" + length + " (target=" + target.length + ", source=" + source.length + ")");
+        }
+        int i = 0;
+        int upperBound = PREFERRED_SPECIES.loopBound(length);
+        for (; i < upperBound; i += VECTOR_LENGTH) {
+            FloatVector a = FloatVector.fromArray(PREFERRED_SPECIES, target, targetOffset + i);
+            FloatVector b = FloatVector.fromArray(PREFERRED_SPECIES, source, sourceOffset + i);
+            FloatVector c = performBinaryOperation(a, b, operation);
+            c.intoArray(target, targetOffset + i);
+        }
+        for (; i < length; i++) {
+            int t = targetOffset + i;
+            int s = sourceOffset + i;
+            switch (operation) {
+                case ADD -> target[t] += source[s];
+                case SUBTRACT -> target[t] -= source[s];
+                case MULTIPLY -> target[t] *= source[s];
+                case DIVIDE -> target[t] /= source[s];
+                default -> throw new IllegalArgumentException(
+                    "In-place binary op unsupported: " + operation);
+            }
+        }
+    }
+
+    @Override
+    public void binaryOperateInPlace(float[] target, float scalar, BinaryOperation operation) {
+        if (target == null) {
+            throw new IllegalArgumentException("Input array must not be null");
+        }
+        final int length = target.length;
+        if (length < VECTOR_LENGTH * 2) {
+            for (int i = 0; i < length; i++) {
+                switch (operation) {
+                    case ADD -> target[i] += scalar;
+                    case SUBTRACT -> target[i] -= scalar;
+                    case MULTIPLY -> target[i] *= scalar;
+                    case DIVIDE -> target[i] /= scalar;
+                    default -> throw new IllegalArgumentException(
+                        "In-place scalar op unsupported: " + operation);
+                }
+            }
+            return;
+        }
+
+        FloatVector scalarVec = FloatVector.broadcast(PREFERRED_SPECIES, scalar);
+        int i = 0;
+        int upperBound = PREFERRED_SPECIES.loopBound(length);
+        for (; i < upperBound; i += VECTOR_LENGTH) {
+            FloatVector a = FloatVector.fromArray(PREFERRED_SPECIES, target, i);
+            FloatVector c = performBinaryOperationWithScalar(a, scalarVec, scalar, operation);
+            c.intoArray(target, i);
+        }
+        for (; i < length; i++) {
+            switch (operation) {
+                case ADD -> target[i] += scalar;
+                case SUBTRACT -> target[i] -= scalar;
+                case MULTIPLY -> target[i] *= scalar;
+                case DIVIDE -> target[i] /= scalar;
+                default -> throw new IllegalArgumentException(
+                    "In-place scalar op unsupported: " + operation);
+            }
+        }
+    }
+
+    // ===================== In-place Clamp =====================
+
+    @Override
+    public void clampInPlace(float[] data, float min, float max) {
+        if (data == null) {
+            throw new IllegalArgumentException("Input array must not be null");
+        }
+        final int length = data.length;
+        if (length < VECTOR_LENGTH * 2) {
+            for (int i = 0; i < length; i++) {
+                float v = data[i];
+                if (v > max) data[i] = max;
+                else if (v < min) data[i] = min;
+            }
+            return;
+        }
+        FloatVector minVec = FloatVector.broadcast(PREFERRED_SPECIES, min);
+        FloatVector maxVec = FloatVector.broadcast(PREFERRED_SPECIES, max);
+        int i = 0;
+        int upperBound = PREFERRED_SPECIES.loopBound(length);
+        for (; i < upperBound; i += VECTOR_LENGTH) {
+            FloatVector a = FloatVector.fromArray(PREFERRED_SPECIES, data, i);
+            FloatVector c = a.max(minVec).min(maxVec);
+            c.intoArray(data, i);
+        }
+        for (; i < length; i++) {
+            float v = data[i];
+            if (v > max) data[i] = max;
+            else if (v < min) data[i] = min;
+        }
+    }
+
+    // ===================== Fill =====================
+
+    @Override
+    public void fill(float[] data, float value) {
+        if (data == null) {
+            throw new IllegalArgumentException("Input array must not be null");
+        }
+        final int length = data.length;
+        if (length < VECTOR_LENGTH * 2) {
+            Arrays.fill(data, value);
+            return;
+        }
+        FloatVector valVec = FloatVector.broadcast(PREFERRED_SPECIES, value);
+        int i = 0;
+        int upperBound = PREFERRED_SPECIES.loopBound(length);
+        for (; i < upperBound; i += VECTOR_LENGTH) {
+            valVec.intoArray(data, i);
+        }
+        // Scalar remainder
+        for (; i < length; i++) {
+            data[i] = value;
+        }
+    }
 }

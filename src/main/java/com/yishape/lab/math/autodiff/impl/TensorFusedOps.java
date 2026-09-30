@@ -90,13 +90,13 @@ public final class TensorFusedOps {
             return g * (t + x * (1.0 - t*t) * sig);
         }, "mish"); }
     public TensorFusedOps pow(double n) { return addOp(x -> Math.pow(x, n), (g, x) -> g * n * Math.pow(x, n - 1), "pow"); }
-    public TensorFusedOps leakyRelu(double alpha) { return addOp(x -> x > 0 ? x : alpha * x, (g, x) -> x > 0 ? g : g * alpha, "leakyRelu"); }
-    public TensorFusedOps elu(double alpha) { return addOp(x -> x > 0 ? x : alpha * (Math.exp(x) - 1), (g, x) -> x > 0 ? g : g * alpha * Math.exp(x), "elu"); }
+    public TensorFusedOps leakyRelu(double alpha) { return addOp(x -> x >= 0 ? x : alpha * x, (g, x) -> x >= 0 ? g : g * alpha, "leakyRelu"); }
+    public TensorFusedOps elu(double alpha) { return addOp(x -> x >= 0 ? x : alpha * (Math.exp(x) - 1), (g, x) -> x >= 0 ? g : g * alpha * Math.exp(x), "elu"); }
     public TensorFusedOps selu() {
         final double lambda = 1.0507009873554804934193349852946;
         final double alpha = 1.6732632423543772848170429916717;
-        return addOp(x -> x > 0 ? lambda * x : lambda * alpha * (Math.exp(x) - 1),
-                     (g, x) -> x > 0 ? g * lambda : g * lambda * alpha * Math.exp(x), "selu");
+        return addOp(x -> x >= 0 ? lambda * x : lambda * alpha * (Math.exp(x) - 1),
+                     (g, x) -> x >= 0 ? g * lambda : g * lambda * alpha * Math.exp(x), "selu");
     }
     public TensorFusedOps softplus() { return addOp(x -> x > 20 ? x : Math.log1p(Math.exp(x)), (g, x) -> x > 20 ? g : g / (1.0 + Math.exp(-x)), "softplus"); }
     public TensorFusedOps hardtanh(double min, double max) { return addOp(x -> x < min ? min : (x > max ? max : x), (g, x) -> (x < min || x > max) ? 0 : g, "hardtanh"); }

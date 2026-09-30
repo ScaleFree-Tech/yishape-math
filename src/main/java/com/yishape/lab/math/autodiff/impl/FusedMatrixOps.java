@@ -349,6 +349,7 @@ public class FusedMatrixOps {
             case SUB_V -> grad;
             case MUL_V -> grad * otherV;
             case DIV_V -> grad / otherV;
+            // Tie-break: gradient routes to the FIRST operand only (H11).
             case MAX_V -> grad * (inputV >= otherV ? 1.0 : 0.0);
             case MIN_V -> grad * (inputV <= otherV ? 1.0 : 0.0);
             default    -> grad;
@@ -361,8 +362,8 @@ public class FusedMatrixOps {
             case SUB_V -> -grad;
             case MUL_V -> grad * inputV;
             case DIV_V -> -grad * inputV / (otherV * otherV);
-            case MAX_V -> grad * (otherV >= inputV ? 1.0 : 0.0);
-            case MIN_V -> grad * (otherV <= inputV ? 1.0 : 0.0);
+            case MAX_V -> grad * (otherV > inputV ? 1.0 : 0.0);
+            case MIN_V -> grad * (otherV < inputV ? 1.0 : 0.0);
             default    -> 0;
         };
     }

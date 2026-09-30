@@ -403,18 +403,26 @@ public class FusedOps {
             case ABS     -> grad * (inputV > 0.0 ? 1.0 : (inputV < 0.0 ? -1.0 : 0.0));
             case NEG     -> -grad;
             case POW     -> grad * op.param * Math.pow(inputV, op.param - 1.0);
-            case LEAKY_RELU -> grad * (inputV > 0 ? 1.0 : op.param);
+            case LEAKY_RELU -> grad * (inputV >= 0 ? 1.0 : op.param);
             case ELU -> grad * (inputV >= 0 ? 1.0 : op.param * Math.exp(inputV));
             case SELU -> { float sa = 1.0507009f, al = 1.6732632f; yield grad * (inputV >= 0 ? sa : sa * al * (float) Math.exp(inputV)); }
             case SILU -> { float s = (float) (1.0 / (1.0 + Math.exp(-inputV))); yield grad * (s + inputV * s * (1.0f - s)); }
             case MISH -> { float sp = (float) Math.log(1.0 + Math.exp(inputV)); float th = (float) Math.tanh(sp); float sig = (float) (1.0 / (1.0 + Math.exp(-inputV))); yield grad * (th + inputV * (1.0f - th*th) * sig); }
             case SOFTPLUS -> { double bx = op.param * inputV; float sig = bx > 100 ? 1.0f : (float) (1.0 / (1.0 + Math.exp(-bx))); yield grad * sig; }
-            case HARDTANH -> grad * (inputV > op.param && inputV < op.param2 ? 1.0 : 0.0);
+            case HARDTANH -> grad * (inputV >= op.param && inputV <= op.param2 ? 1.0 : 0.0);
             case CLAMP   -> grad * (inputV >= op.param && inputV <= op.param2 ? 1.0 : 0.0);
             case SIN      -> grad * Math.cos(inputV);
             case COS      -> -grad * Math.sin(inputV);
             case TAN      -> { double s = 1.0 / Math.cos(inputV); yield grad * s * s; }
-            case GELU     -> { double cdf = 0.5 * (1.0 + Math.tanh(0.7978845608028654 * (inputV + 0.044715 * inputV * inputV * inputV))); double pdf = 0.3989422804014327 * Math.exp(-0.5 * inputV * inputV); yield grad * (cdf + inputV * pdf); }
+            case GELU     -> {
+                // tanh-approximation derivative — must pair with the tanh-approx forward
+                // (exact-Gaussian pdf here mismatched the forward by ~1e-3 per element).
+                double inner = 0.7978845608028654 * (inputV + 0.044715 * inputV * inputV * inputV);
+                double t = Math.tanh(inner);
+                double cdf = 0.5 * (1.0 + t);
+                double din = 0.7978845608028654 * (1.0 + 3.0 * 0.044715 * inputV * inputV);
+                yield grad * (cdf + inputV * 0.5 * (1.0 - t * t) * din);
+            }
             case ERF      -> grad * 1.1283791670955126 * Math.exp(-inputV * inputV);
             case RECIPROCAL -> -grad / (inputV * inputV);
             case ADD_C   -> grad;
@@ -435,6 +443,8 @@ public class FusedOps {
             case SUB_V -> grad;
             case MUL_V -> grad * otherV;
             case DIV_V -> grad / otherV;
+            // Tie-break: gradient routes to the FIRST operand only (self inclusive, other
+            // strict) — both-sided >= at inputV==otherV doubled the total gradient (H11).
             case MAX_V -> grad * (inputV >= otherV ? 1.0 : 0.0);
             case MIN_V -> grad * (inputV <= otherV ? 1.0 : 0.0);
             default    -> grad;
@@ -447,8 +457,8 @@ public class FusedOps {
             case SUB_V -> -grad;
             case MUL_V -> grad * inputV;
             case DIV_V -> -grad * inputV / (otherV * otherV);
-            case MAX_V -> grad * (otherV >= inputV ? 1.0 : 0.0);
-            case MIN_V -> grad * (otherV <= inputV ? 1.0 : 0.0);
+            case MAX_V -> grad * (otherV > inputV ? 1.0 : 0.0);
+            case MIN_V -> grad * (otherV < inputV ? 1.0 : 0.0);
             default    -> 0;
         };
     }

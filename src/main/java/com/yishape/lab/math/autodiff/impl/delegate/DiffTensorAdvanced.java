@@ -38,6 +38,19 @@ import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
  * All methods are static, taking the tensor as first parameter.
  */
 public final class DiffTensorAdvanced {
+
+    /** H3 helper: true when the operand is a differentiable tensor that requires gradients. */
+    private static boolean requiresGradOf(IFloatTensor t) {
+        return t instanceof IDiffTensor dt && dt.requiresGrad();
+    }
+
+    /** H3 helper: true when any operand requires gradients. */
+    private static boolean anyRequiresGrad(IFloatTensor... tensors) {
+        for (IFloatTensor t : tensors) {
+            if (requiresGradOf(t)) return true;
+        }
+        return false;
+    }
     private DiffTensorAdvanced() { /* utility class */ }
 
 // ==================== Advanced ops ====================
@@ -154,7 +167,9 @@ public static IDiffTensor argsort(RereDiffTensor tensor, int dim, boolean descen
 
 public static IDiffTensor scatter(RereDiffTensor tensor, int dim, IFloatTensor index, IFloatTensor source) {
     int d = (dim < 0 ? dim + tensor.rank() : dim);
-    if (!tensor.requiresGrad) {
+    // Early-exit only when NO operand needs gradients — a non-diff target with a
+    // differentiable source must still build the backward edge (H3).
+    if (!tensor.requiresGrad && !requiresGradOf(source)) {
         IFloatTensor detSrc = (source instanceof IDiffTensor ds) ? ds.detach() : source;
         IFloatTensor detIdx = (index instanceof IDiffTensor di) ? di.detach() : index;
         return tensor.toNonDiff(tensor.value.scatter(d, detIdx, detSrc));
@@ -215,7 +230,7 @@ public static IDiffTensor scatter(RereDiffTensor tensor, int dim, IFloatTensor i
         float[] dxSelf = new float[selfN];
         System.arraycopy(self.grad, 0, dxSelf, 0, selfN);
         for (int i = 0; i < fIdxTotal; i++) dxSelf[fScatterTgtFlat[i]] = 0.0f;
-        inpSelf.accGrad(dxSelf);
+        if (inpSelf.requiresGrad) inpSelf.accGrad(dxSelf);
         // Source gradient: route ONLY to the last-writer source per target.
         if (srcNode != null) {
             RereDiffTensor inpSrc = self.inputs.get(1);
@@ -241,7 +256,8 @@ public static IDiffTensor scatter(RereDiffTensor tensor, int dim, IFloatTensor i
 
 public static IDiffTensor scatterAdd(RereDiffTensor tensor, int dim, IFloatTensor index, IFloatTensor source) {
     int d = (dim < 0 ? dim + tensor.rank() : dim);
-    if (!tensor.requiresGrad) {
+    // H3: early-exit only when no operand requires grad.
+    if (!tensor.requiresGrad && !requiresGradOf(source)) {
         IFloatTensor detSrc = (source instanceof IDiffTensor ds) ? ds.detach() : source;
         IFloatTensor detIdx = (index instanceof IDiffTensor di) ? di.detach() : index;
         return tensor.toNonDiff(tensor.value.scatterAdd(d, detIdx, detSrc));
@@ -294,7 +310,8 @@ public static IDiffTensor scatterAdd(RereDiffTensor tensor, int dim, IFloatTenso
 }
 
 public static IDiffTensor where(RereDiffTensor tensor, IFloatTensor condition, IFloatTensor other) {
-    if (!tensor.requiresGrad) {
+    // H3: early-exit only when both value operands are non-diff (condition is never differentiable).
+    if (!tensor.requiresGrad && !requiresGradOf(other)) {
         IFloatTensor detCond = (condition instanceof IDiffTensor dc) ? dc.detach() : condition;
         IFloatTensor detOther = (other instanceof IDiffTensor dt) ? dt.detach() : other;
         return tensor.toNonDiff(tensor.value.where(detCond, detOther));
@@ -346,7 +363,7 @@ public static IDiffTensor where(RereDiffTensor tensor, IFloatTensor condition, I
                 dxOther[DiffTensorUtil.flatIndexFromBroadcast(idx, fSOther, fResultShape)] += self.grad[i];
             }
         }
-        inpSelf.accGrad(dxSelf);
+        if (inpSelf.requiresGrad) inpSelf.accGrad(dxSelf);
         if (inpOther != null) inpOther.accGrad(dxOther);
     };
     return new RereDiffTensor(resultData, resultShape, inputs, bw, "where");
@@ -816,7 +833,9 @@ public static IDiffTensor maskedFill(RereDiffTensor tensor, IFloatTensor mask, f
 public static IDiffTensor cat(RereDiffTensor tensor, int dim, IFloatTensor... others) {
     if (dim < 0) dim += tensor.rank();
     int d = dim;
-    if (!tensor.requiresGrad) {
+    // H3: early-exit only when NO operand requires grad — a constant head with a
+    // differentiable tail must still route gradients to the tail.
+    if (!tensor.requiresGrad && !anyRequiresGrad(others)) {
         IFloatTensor[] detached = new IFloatTensor[others.length];
         for (int i = 0; i < others.length; i++) detached[i] = others[i] instanceof IDiffTensor dt ? dt.detach() : others[i];
         return tensor.toNonDiff(tensor.value.cat(d, detached));
@@ -943,7 +962,8 @@ public static IDiffTensor cat(RereDiffTensor tensor, int dim, IFloatTensor... ot
 }
 
 public static IDiffTensor stack(RereDiffTensor tensor, int dim, IFloatTensor... others) {
-    if (!tensor.requiresGrad) {
+    // H3: early-exit only when no operand requires grad.
+    if (!tensor.requiresGrad && !anyRequiresGrad(others)) {
         IFloatTensor[] detached = new IFloatTensor[others.length];
         for (int i = 0; i < others.length; i++) detached[i] = others[i] instanceof IDiffTensor dt ? dt.detach() : others[i];
         return tensor.toNonDiff(tensor.value.stack(dim, detached));
@@ -1025,7 +1045,16 @@ public static IDiffTensor[] unbind(RereDiffTensor tensor, int dim) {
 }
 
 public static List<IFloatTensor> unstack(RereDiffTensor tensor, int dim) {
-    return tensor.value.unstack(dim);
+    // H5: unstack via narrow+squeeze keeps graph edges. The previous implementation
+    // (tensor.value.unstack(dim)) returned raw non-diff tensors — every consumer of an
+    // unstack result silently lost its gradient path (multi-head split, per-timestep outputs).
+    int d = (dim < 0 ? dim + tensor.rank() : dim);
+    int dimSize = tensor.dim(d);
+    java.util.ArrayList<IFloatTensor> result = new java.util.ArrayList<>(dimSize);
+    for (int i = 0; i < dimSize; i++) {
+        result.add(DiffTensorView.narrow(tensor, d, i, 1).squeeze(d));
+    }
+    return result;
 }
 
 public static IDiffTensor normalize(RereDiffTensor tensor, float p, int dim) {

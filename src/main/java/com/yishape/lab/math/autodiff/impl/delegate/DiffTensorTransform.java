@@ -192,50 +192,44 @@ public static IDiffTensor groupNorm(RereDiffTensor tensor, int numGroups, IDiffT
 
     // Forward: normalize within each group
     int groupSize = groupCh * spatialPerSample;
-    // Try HPC forward first (convert float[] to double[] for HPC)
-    double[] hpcFwdXd = toDouble(xd);
-    double[] hpcFwdGd = toDouble(gd);
-    double[] hpcFwdBd = toDouble(bd);
-    double[] hpcFwdY = new double[(int) totalSize];
-    boolean hpcFwdOk = com.yishape.lab.math.compute.hpc.HpcGroupNorm.tryForward(
-            hpcFwdXd, hpcFwdGd, hpcFwdBd, C, numGroups, spatialPerSample, 1, eps, hpcFwdY);
-    if (hpcFwdOk) {
-        for (int i = 0; i < y.length; i++) y[i] = (float) hpcFwdY[i];
-    }
+    // Try HPC f32 forward (no double conversion needed)
+    boolean hpcFwdOk = com.yishape.lab.math.compute.hpc.HpcNorm.tryGroupNormForwardF32(
+            xd, gd, bd, outer, C, spatialPerSample, numGroups, (float) eps, y);
 
-    if (!hpcFwdOk) {
-        // SISD fallback
-        for (int n = 0; n < N; n++) {
-            for (int g = 0; g < numGroups; g++) {
-                int groupIdx = n * numGroups + g;
-                float mean = 0f;
-                int count = 0;
-                for (int c = g * groupCh; c < (g + 1) * groupCh; c++) {
-                    for (int sp = 0; sp < spatialPerSample; sp++) {
-                        int idx = n * C * spatialPerSample + c * spatialPerSample + sp;
-                        mean += xd[idx];
-                        count++;
-                    }
+    // Always compute SISD to populate means/sigmas/xHat (needed for CPU backward fallback).
+    // When HPC forward succeeded, skip writing to y (HPC output is already in y).
+    for (int n = 0; n < N; n++) {
+        for (int g = 0; g < numGroups; g++) {
+            int groupIdx = n * numGroups + g;
+            float mean = 0f;
+            int count = 0;
+            for (int c = g * groupCh; c < (g + 1) * groupCh; c++) {
+                for (int sp = 0; sp < spatialPerSample; sp++) {
+                    int idx = n * C * spatialPerSample + c * spatialPerSample + sp;
+                    mean += xd[idx];
+                    count++;
                 }
-                mean /= count;
-                means[groupIdx] = mean;
-                float var = 0f;
-                for (int c = g * groupCh; c < (g + 1) * groupCh; c++) {
-                    for (int sp = 0; sp < spatialPerSample; sp++) {
-                        int idx = n * C * spatialPerSample + c * spatialPerSample + sp;
-                        float d = xd[idx] - mean;
-                        var += d * d;
-                    }
+            }
+            mean /= count;
+            means[groupIdx] = mean;
+            float var = 0f;
+            for (int c = g * groupCh; c < (g + 1) * groupCh; c++) {
+                for (int sp = 0; sp < spatialPerSample; sp++) {
+                    int idx = n * C * spatialPerSample + c * spatialPerSample + sp;
+                    float d = xd[idx] - mean;
+                    var += d * d;
                 }
-                var /= count;
-                float sigma = (float) Math.sqrt(var + eps);
-                sigmas[groupIdx] = sigma;
-                float invSigma = 1.0f / sigma;
-                for (int c = g * groupCh; c < (g + 1) * groupCh; c++) {
-                    for (int sp = 0; sp < spatialPerSample; sp++) {
-                        int idx = n * C * spatialPerSample + c * spatialPerSample + sp;
-                        float xh = (xd[idx] - mean) * invSigma;
-                        xHat[idx] = xh;
+            }
+            var /= count;
+            float sigma = (float) Math.sqrt(var + eps);
+            sigmas[groupIdx] = sigma;
+            float invSigma = 1.0f / sigma;
+            for (int c = g * groupCh; c < (g + 1) * groupCh; c++) {
+                for (int sp = 0; sp < spatialPerSample; sp++) {
+                    int idx = n * C * spatialPerSample + c * spatialPerSample + sp;
+                    float xh = (xd[idx] - mean) * invSigma;
+                    xHat[idx] = xh;
+                    if (!hpcFwdOk) {
                         y[idx] = xh * gd[c] + (bd != null ? bd[c] : 0.0f);
                     }
                 }
@@ -258,7 +252,7 @@ public static IDiffTensor groupNorm(RereDiffTensor tensor, int numGroups, IDiffT
         float[] g = self.grad;
         long m = inpX.value.totalSize();
 
-        // Try GPU accelerated backward (convert float[] to double[] for GPU)
+        // Try GPU accelerated backward. Double conversion required: no f32 GPU/HPC backward API exists yet.
         double[][] gpuResult = GpuGroupNorm.tryGroupNormBackward(
             toDouble(xd), toDouble(gd), toDouble(g), fNumGroups, fGroupCh, fHW, fEps);
         if (gpuResult != null) {
@@ -268,7 +262,19 @@ public static IDiffTensor groupNorm(RereDiffTensor tensor, int numGroups, IDiffT
             return;
         }
 
-        // Try HPC accelerated backward (convert float[] to double[] for HPC)
+        // Try f32 HPC backward first (zero conversion overhead)
+        float[] dxHpcF = new float[(int) m];
+        float[] dGammaHpcF = new float[fC];
+        float[] dBetaHpcF = new float[fC];
+        if (com.yishape.lab.math.compute.hpc.HpcNorm.tryGroupNormBackwardF32(
+                xd, gd, g, fC, fNumGroups, fHW, 1, (float) fEps, dxHpcF, dGammaHpcF, dBetaHpcF)) {
+            inpX.accGrad(dxHpcF);
+            inpG.accGrad(dGammaHpcF);
+            if (inpB != null) inpB.accGrad(bd != null ? dBetaHpcF : new float[fC]);
+            return;
+        }
+
+        // Fall back to double[] HPC
         double[] dxHpcD = new double[(int) m];
         double[] dGammaHpcD = new double[fC];
         double[] dBetaHpcD = new double[fC];

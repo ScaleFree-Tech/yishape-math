@@ -611,6 +611,9 @@ public class RereDoubleTensor implements IDoubleTensor {
         return applyUnary(Math::tanh);
     }
     @Override public IDoubleTensor gelu() {
+        if (isContiguous() && offset == 0 && data.length == totalSize()) {
+            return new RereDoubleTensor(COMPUTER.universalOperate(data, UniversalOperation.GELU, 0), shape());
+        }
         return applyUnary(x -> {
             double cdf = 0.5 * (1.0 + Math.tanh(Math.sqrt(2.0 / Math.PI) * (x + 0.044715 * x * x * x)));
             return x * cdf;
@@ -1906,6 +1909,58 @@ public class RereDoubleTensor implements IDoubleTensor {
         int n = (int) totalSize();
         for (int i = 0; i < n; i++) {
             linearSet(i, ((RereDoubleTensor) src).linearGet(i));
+        }
+        return this;
+    }
+
+    @Override public IDoubleTensor neg_() {
+        int n = (int) totalSize();
+        if (isContiguous() && offset == 0 && data.length == totalSize()) {
+            for (int i = 0; i < n; i++) data[i] = -data[i];
+        } else {
+            for (int i = 0; i < n; i++) linearSet(i, -linearGet(i));
+        }
+        return this;
+    }
+
+    @Override public IDoubleTensor abs_() {
+        int n = (int) totalSize();
+        if (isContiguous() && offset == 0 && data.length == totalSize()) {
+            for (int i = 0; i < n; i++) { if (data[i] < 0) data[i] = -data[i]; }
+        } else {
+            for (int i = 0; i < n; i++) { double v = linearGet(i); if (v < 0) linearSet(i, -v); }
+        }
+        return this;
+    }
+
+    @Override public IDoubleTensor relu_() {
+        int n = (int) totalSize();
+        if (isContiguous() && offset == 0 && data.length == totalSize()) {
+            for (int i = 0; i < n; i++) { if (data[i] < 0) data[i] = 0; }
+        } else {
+            for (int i = 0; i < n; i++) { double v = linearGet(i); if (v < 0) linearSet(i, 0); }
+        }
+        return this;
+    }
+
+    @Override public IDoubleTensor sigmoid_() {
+        int n = (int) totalSize();
+        if (isContiguous() && offset == 0 && data.length == totalSize()) {
+            for (int i = 0; i < n; i++) data[i] = 1.0 / (1.0 + Math.exp(-data[i]));
+        } else {
+            for (int i = 0; i < n; i++) {
+                linearSet(i, 1.0 / (1.0 + Math.exp(-linearGet(i))));
+            }
+        }
+        return this;
+    }
+
+    @Override public IDoubleTensor tanh_() {
+        int n = (int) totalSize();
+        if (isContiguous() && offset == 0 && data.length == totalSize()) {
+            for (int i = 0; i < n; i++) data[i] = Math.tanh(data[i]);
+        } else {
+            for (int i = 0; i < n; i++) linearSet(i, Math.tanh(linearGet(i)));
         }
         return this;
     }

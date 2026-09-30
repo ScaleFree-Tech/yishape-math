@@ -72,8 +72,9 @@ public final class GpuSwitch {
                 // Check if YishapeGpuRust is on classpath
                 Class<?> rustClass = Class.forName("com.yishape.lab.gpu.internal.YishapeGpuRust");
 
-                // Check if gpuStartTrainingJob method exists
-                Method m = rustClass.getMethod("gpuStartTrainingJob", byte[].class, Object.class);
+                // Check if gpuStartTrainingJob method exists (parameter is TrainingStatusCallback, not Object)
+                Class<?> callbackClass = Class.forName("com.yishape.lab.gpu.TrainingStatusCallback");
+                Method m = rustClass.getMethod("gpuStartTrainingJob", byte[].class, callbackClass);
                 rustGpuAvailable = (m != null);
 
                 if (rustGpuAvailable) {

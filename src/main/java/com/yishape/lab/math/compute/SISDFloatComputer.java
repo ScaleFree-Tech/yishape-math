@@ -56,6 +56,7 @@ import com.yishape.lab.math.linalg.RereDoubleMatrix;
 
 import java.io.Serializable;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.Future;
@@ -1411,6 +1412,97 @@ public class SISDFloatComputer implements IFloatVectorComputer,Serializable {
         return Float.isNaN(v) ? Float.NaN : Math.signum(v);
     }
 
-    
+    // ---- In-place operations ----
+
+    @Override
+    public void binaryOperateInPlace(float[] target, float[] source, BinaryOperation operation) {
+        if (target == null || source == null) {
+            throw new IllegalArgumentException("Arrays cannot be null");
+        }
+        if (target.length != source.length) {
+            throw new IllegalArgumentException("Array lengths must match: target=" + target.length + ", source=" + source.length);
+        }
+        int n = target.length;
+        parallelForEach(n, (start, end) -> {
+            for (int i = start; i < end; i++) {
+                switch (operation) {
+                    case ADD -> target[i] += source[i];
+                    case SUBTRACT -> target[i] -= source[i];
+                    case MULTIPLY -> target[i] *= source[i];
+                    case DIVIDE -> target[i] /= source[i];
+                    case REMAINDER -> target[i] %= source[i];
+                    default -> throw new IllegalArgumentException("Unsupported operation: " + operation);
+                }
+            }
+        });
+    }
+
+    @Override
+    public void binaryOperateInPlace(float[] target, int targetOffset,
+                                     float[] source, int sourceOffset, int length,
+                                     BinaryOperation operation) {
+        if (target == null || source == null) {
+            throw new IllegalArgumentException("Arrays cannot be null");
+        }
+        if (targetOffset < 0 || sourceOffset < 0 || length < 0
+                || targetOffset + length > target.length
+                || sourceOffset + length > source.length) {
+            throw new IllegalArgumentException("Index out of bounds: targetOffset=" + targetOffset
+                    + ", sourceOffset=" + sourceOffset + ", length=" + length
+                    + ", target.length=" + target.length + ", source.length=" + source.length);
+        }
+        for (int i = 0; i < length; i++) {
+            switch (operation) {
+                case ADD -> target[targetOffset + i] += source[sourceOffset + i];
+                case SUBTRACT -> target[targetOffset + i] -= source[sourceOffset + i];
+                case MULTIPLY -> target[targetOffset + i] *= source[sourceOffset + i];
+                case DIVIDE -> target[targetOffset + i] /= source[sourceOffset + i];
+                case REMAINDER -> target[targetOffset + i] %= source[sourceOffset + i];
+                default -> throw new IllegalArgumentException("Unsupported operation: " + operation);
+            }
+        }
+    }
+
+    @Override
+    public void clampInPlace(float[] data, float min, float max) {
+        if (data == null) {
+            throw new IllegalArgumentException("Array cannot be null");
+        }
+        int n = data.length;
+        parallelForEach(n, (start, end) -> {
+            for (int i = start; i < end; i++) {
+                if (data[i] < min) data[i] = min;
+                else if (data[i] > max) data[i] = max;
+            }
+        });
+    }
+
+    @Override
+    public void binaryOperateInPlace(float[] target, float scalar, BinaryOperation operation) {
+        if (target == null) {
+            throw new IllegalArgumentException("Array cannot be null");
+        }
+        int n = target.length;
+        parallelForEach(n, (start, end) -> {
+            for (int i = start; i < end; i++) {
+                switch (operation) {
+                    case ADD -> target[i] += scalar;
+                    case SUBTRACT -> target[i] -= scalar;
+                    case MULTIPLY -> target[i] *= scalar;
+                    case DIVIDE -> target[i] /= scalar;
+                    case REMAINDER -> target[i] %= scalar;
+                    default -> throw new IllegalArgumentException("Unsupported operation: " + operation);
+                }
+            }
+        });
+    }
+
+    @Override
+    public void fill(float[] data, float value) {
+        if (data == null) {
+            throw new IllegalArgumentException("Array cannot be null");
+        }
+        Arrays.fill(data, value);
+    }
 
 }

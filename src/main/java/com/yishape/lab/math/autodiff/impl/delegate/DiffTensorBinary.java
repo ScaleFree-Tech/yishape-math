@@ -70,14 +70,15 @@ public static IDiffTensor rdiv(RereDiffTensor tensor, double scalar) {
     float[] out = new float[n];
     float[] xd = tensor.value.toFloatArray();
     for (int i = 0; i < n; i++) {
-        float denom = (float) Math.max(xd[i], DIV_EPS);  // clamp denominator only, preserve sign (fix: removed abs)
+        // Signed clamp: preserve the sign of the denominator, only bound |denom| away from 0.
+        float denom = xd[i] >= 0.0f ? (float) Math.max(xd[i], DIV_EPS) : (float) Math.min(xd[i], -DIV_EPS);
         out[i] = (float) (scalar / denom);
     }
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor input = self.inputs.get(0);
         int m = (int) input.value.totalSize();
         float[] inGrad = FloatAutodiffBufferPool.acquire(m);
-        for (int i = 0; i < m; i++) { inGrad[i] = (float) (xd[i] < DIV_EPS ? 0 : -self.grad[i] * scalar / (xd[i] * xd[i])); }
+        for (int i = 0; i < m; i++) { inGrad[i] = (float) (Math.abs(xd[i]) < DIV_EPS ? 0 : -self.grad[i] * scalar / (xd[i] * xd[i])); }
         input.accGradFromPooled(inGrad, m);
     };
     RereDiffTensor r = new RereDiffTensor(out, tensor.shape(), List.of(tensor), bw, "rdivScalar", scalar);
@@ -100,12 +101,16 @@ public static IDiffTensor reciprocal(RereDiffTensor tensor) {
     int n = (int) tensor.value.totalSize();
     float[] out = new float[n];
     float[] xd = tensor.value.toFloatArray();
-    for (int i = 0; i < n; i++) out[i] = (float) (1.0 / Math.max(xd[i], DIV_EPS));  // fix: removed Math.abs to preserve sign
+    for (int i = 0; i < n; i++) {
+        // Signed clamp: keep the sign of x, only bound |x| away from 0.
+        float denom = xd[i] >= 0.0f ? (float) Math.max(xd[i], DIV_EPS) : (float) Math.min(xd[i], -DIV_EPS);
+        out[i] = (float) (1.0 / denom);
+    }
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor input = self.inputs.get(0);
         int m = (int) input.value.totalSize();
         float[] inGrad = FloatAutodiffBufferPool.acquire(m);
-        for (int i = 0; i < m; i++) { inGrad[i] = (float) (xd[i] < DIV_EPS ? 0 : -self.grad[i] / (xd[i] * xd[i])); }
+        for (int i = 0; i < m; i++) { inGrad[i] = (float) (Math.abs(xd[i]) < DIV_EPS ? 0 : -self.grad[i] / (xd[i] * xd[i])); }
         input.accGradFromPooled(inGrad, m);
     };
     RereDiffTensor r = new RereDiffTensor(out, tensor.shape(), List.of(tensor), bw, "reciprocal");

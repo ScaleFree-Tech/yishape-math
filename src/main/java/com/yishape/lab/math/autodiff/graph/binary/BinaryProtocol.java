@@ -23,19 +23,19 @@ import java.util.List;
  *   [num_dims × u32] shape
  *   u16 num_inputs
  *   [num_inputs × u32] inputs (refer to other nodes by id)
- *   if has_scalar: f64 (raw IEEE 754 bits — EXACT, no subnormal loss!)
- *   if has_param2: f64
- *   if has_data: u32 data_len, [data_len × f64]
+ *   if has_scalar: f32 (IEEE 754 single precision)
+ *   if has_param2: f32
+ *   if has_data: u32 data_len, [data_len × f32]
  *   if has_indices: u32 indices_len, [indices_len × i32]
  *
  * Result (Rust→Java):
- *   f64 loss
+ *   f32 loss
  *   u32 num_grads
- *   for each: u32 grad_len, [grad_len × f64]
+ *   for each: u32 grad_len, [grad_len × f32]
  * </pre>
  *
  * <h3>Key advantages over JSON</h3>
- * - scalar params stored as raw f64 bits → subnormal doubles survive round-trip perfectly
+ * - scalar params stored as f32 (4 bytes) — half the wire size of f64
  * - No string parsing overhead → 10-100× faster
  * - Fixed offsets for fast field access
  * - No NaN/Infinity serialization issues
@@ -75,17 +75,17 @@ public final class BinaryProtocol {
      * Serializes graph execution result (loss + gradients) into a binary buffer.
      */
     public static ByteBuffer serializeResult(double loss, List<double[]> grads) {
-        int size = 8 + 4; // loss (f64) + num_grads (u32)
+        int size = 4 + 4; // loss (f32) + num_grads (u32)
         for (double[] g : grads) {
-            size += 4 + g.length * 8; // grad_len (u32) + data (f64[])
+            size += 4 + g.length * 4; // grad_len (u32) + data (f32[])
         }
 
         ByteBuffer buf = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN);
-        buf.putDouble(loss);
+        buf.putFloat((float) loss);
         buf.putInt(grads.size());
         for (double[] g : grads) {
             buf.putInt(g.length);
-            for (double v : g) buf.putDouble(v);
+            for (double v : g) buf.putFloat((float) v);
         }
         buf.flip();
         return buf;
@@ -131,9 +131,9 @@ public final class BinaryProtocol {
         buf.order(ByteOrder.LITTLE_ENDIAN);
         // M1: bound-check before any allocation. A malformed/hostile buffer (or a
         // truncated native result) must not trigger OOM via new float[hugeLen] nor
-        // throw a raw BufferUnderflowException. Minimum valid payload = loss(8)+numGrads(4).
+        // throw a raw BufferUnderflowException. Minimum valid payload = loss(f32=4)+numGrads(u32=4).
         // On any violation return a NaN-loss empty result so callers' NaN fallback fires.
-        if (buf.remaining() < 12) {
+        if (buf.remaining() < 8) {
             return new GraphResult(Float.NaN, List.of(), null);
         }
         float loss = buf.getFloat();
@@ -148,7 +148,7 @@ public final class BinaryProtocol {
                 return new GraphResult(Float.NaN, List.of(), null);
             }
             int len = buf.getInt();
-            if (len < 0 || (long) len * 8L > buf.remaining()) {
+            if (len < 0 || (long) len * 4L > buf.remaining()) {
                 return new GraphResult(Float.NaN, List.of(), null);
             }
             float[] g = new float[len];
@@ -163,8 +163,8 @@ public final class BinaryProtocol {
      *
      * <p>Supports two formats:
      * <ul>
-     *   <li>Standard: [loss_f64][num_grads_u32][grad_len_u32 grad_data...]...</li>
-     *   <li>Extended: [loss_f64][num_grads_u32][has_buf_ids_u8=1][grad_len_u32 grad_data... buf_id_u64]...</li>
+     *   <li>Standard: [loss_f32][num_grads_u32][grad_len_u32 grad_data...]...</li>
+     *   <li>Extended: [loss_f32][num_grads_u32][has_buf_ids_u8=1][grad_len_u32 grad_data... buf_id_u64]...</li>
      * </ul>
      *
      * <p>The extended format is returned when the GPU has persistent weight buffers.
@@ -173,7 +173,7 @@ public final class BinaryProtocol {
      */
     public static GraphResult deserializeResultExtended(ByteBuffer buf) {
         buf.order(ByteOrder.LITTLE_ENDIAN);
-        if (buf.remaining() < 12) {
+        if (buf.remaining() < 8) { // loss(f32=4) + numGrads(u32=4)
             return new GraphResult(Float.NaN, List.of(), null);
         }
         float loss = buf.getFloat();
@@ -197,7 +197,7 @@ public final class BinaryProtocol {
                 return new GraphResult(Float.NaN, List.of(), null);
             }
             int len = buf.getInt();
-            if (len < 0 || (long) len * 8L > buf.remaining()) {
+            if (len < 0 || (long) len * 4L > buf.remaining()) {
                 return new GraphResult(Float.NaN, List.of(), null);
             }
             float[] g = new float[len];
@@ -240,7 +240,7 @@ public final class BinaryProtocol {
      *   for each output:
      *     u32 node_id
      *     u32 data_len
-     *     [data_len × f64] data
+     *     [data_len × f32] data
      * </pre>
      *
      * @param outputData the flattened output tensor data
@@ -253,8 +253,8 @@ public final class BinaryProtocol {
      *
      * <p>The forward-only format is different from the training format:
      * <ul>
-     *   <li>Training: {@code f64 loss, u32 num_grads, [u32 grad_len, f64[] grad]...}</li>
-     *   <li>Forward-only: {@code u32 num_outputs, [u32 node_id, u32 len, f64[] data]...}</li>
+     *   <li>Training: {@code f32 loss, u32 num_grads, [u32 grad_len, f32[] grad]...}</li>
+     *   <li>Forward-only: {@code u32 num_outputs, [u32 node_id, u32 len, f32[] data]...}</li>
      * </ul>
      *
      * @param resultBytes raw bytes from GPU execution
@@ -273,7 +273,7 @@ public final class BinaryProtocol {
         if (buf.remaining() < 8) return null; // nodeId(4) + len(4)
         int nodeId = buf.getInt();
         int dataLen = buf.getInt();
-        if (dataLen <= 0 || (long) dataLen * 8L > buf.remaining()) return null;
+        if (dataLen <= 0 || (long) dataLen * 4L > buf.remaining()) return null;
 
         float[] data = new float[dataLen];
         for (int i = 0; i < dataLen; i++) {

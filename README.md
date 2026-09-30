@@ -110,16 +110,16 @@ Configure a GitHub Personal Access Token (PAT) with `read:packages` scope in `~/
 
 ```xml
 <repositories>
-  <repository>
-    <id>github-math</id>
-    <url>https://maven.pkg.github.com/ScaleFree-Tech/yishape-math</url>
-  </repository>
+	<repository>
+		<id>gitea</id>
+		<url>http://git.yishape.com/api/packages/yishape-lab/maven</url>
+	</repository>
 </repositories>
 
 <dependency>
   <groupId>com.yishape.lab</groupId>
   <artifactId>yishape-math</artifactId>
-  <version>0.5.0</version>
+  <version>0.6.0</version>
 </dependency>
 ```
 

@@ -16,9 +16,11 @@ import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
  * <h3>Usage pattern</h3>
  * <ol>
  *   <li>Create accumulator: {@code GradientAccumulator acc = new GradientAccumulator(params, 4);}</li>
- *   <li>Each micro-step: call {@code loss.backward()} then {@code acc.step(loss);} — accumulates gradients</li>
- *   <li>After step triggers: gradients are scaled to mean. Call {@code optimizer.step()} then
- *       {@code acc.zeroGrads();} to use scaled gradients and reset for next accumulation cycle.</li>
+ *   <li>Call {@code model.zeroGrad()} once at the start of the accumulation window.</li>
+ *   <li>Each micro-step: call {@code loss.backward()} then {@code acc.step(loss);} — leaf
+ *       gradients accumulate across backward() calls (PyTorch semantics).</li>
+ *   <li>When {@code step()} returns true (or {@code shouldStep()} is true): gradients are
+ *       scaled to the mean. Call {@code optimizer.step()} then {@code acc.zeroGrads();}.</li>
  * </ol>
  *
  * <p>Thread-safety: not thread-safe. Use one accumulator per training thread.</p>
@@ -27,6 +29,8 @@ public class GradientAccumulator {
     private final List<IDiffTensor> params;
     private final int accumulationSteps;
     private int currentStep;
+    /** Set when a cycle completes (grads scaled to mean); cleared by zeroGrads()/reset(). */
+    private boolean pendingStep;
 
     /**
      * @param params            model parameters to accumulate gradients for
@@ -55,13 +59,15 @@ public class GradientAccumulator {
 
     /**
      * Record one accumulation step. Call backward() on your loss before this.
-     * Scales accumulated gradients by 1/accumulationSteps so the effective
-     * gradient is the mean over all accumulation steps.
+     * Scales accumulated gradients by 1/N so the effective gradient is the mean
+     * over all accumulation steps.
      *
      * @param loss the loss tensor (backward must be called BEFORE this method)
+     * @return true if this call completed the accumulation cycle (grads are now
+     *         mean-scaled — run the optimizer step, then {@link #zeroGrads()})
      */
-    public void step(IDiffTensor loss) {
-        step(loss, false);
+    public boolean step(IDiffTensor loss) {
+        return step(loss, false);
     }
 
     /**
@@ -74,8 +80,9 @@ public class GradientAccumulator {
      *
      * @param loss      the loss tensor (backward must be called BEFORE this method)
      * @param doStep    if true, also triggers the accumulation cycle regardless of step count
+     * @return true if this call completed the accumulation cycle
      */
-    public void step(IDiffTensor loss, boolean doStep) {
+    public boolean step(IDiffTensor loss, boolean doStep) {
         currentStep++;
         if (doStep || currentStep >= accumulationSteps) {
             // Scale accumulated gradients by 1/N to compute the mean
@@ -93,15 +100,19 @@ public class GradientAccumulator {
                 }
             }
             currentStep = 0;
+            pendingStep = true;
+            return true;
         }
+        return false;
     }
 
     /**
-     * @return true if enough steps have been accumulated to perform an optimizer step.
-     *         Equivalent to {@code getCurrentStep() >= getAccumulationSteps()}.
+     * @return true if an accumulation cycle has completed and {@link #zeroGrads()} has not
+     *         yet been called — i.e. gradients are mean-scaled and waiting for the
+     *         optimizer step.
      */
     public boolean shouldStep() {
-        return currentStep >= accumulationSteps;
+        return pendingStep;
     }
 
     /**
@@ -110,6 +121,7 @@ public class GradientAccumulator {
      */
     public void reset() {
         currentStep = 0;
+        pendingStep = false;
     }
 
     /**
@@ -118,9 +130,9 @@ public class GradientAccumulator {
      */
     public void zeroGrads() {
         for (IDiffTensor p : params) {
-            RereDiffTensor rp = (RereDiffTensor) p;
-            rp.zeroGradient();
+            p.zeroGradient();
         }
         currentStep = 0;
+        pendingStep = false;
     }
 }

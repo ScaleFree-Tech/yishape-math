@@ -32,15 +32,15 @@ import com.yishape.lab.math.linalg.tensor.IFloatTensor;
  *   u16 num_inputs
  *   [num_inputs × u32] inputs (refer to other nodes by id)
  *   if has_input_shapes: u16 count, then per input: u16 ndim, [ndim × u32]
- *   if has_scalar: f64 (raw IEEE 754 bits)
- *   if has_param2: f64
- *   if has_data: u32 data_len, [data_len × f64]
+ *   if has_scalar: f32 (IEEE 754 single precision)
+ *   if has_param2: f32
+ *   if has_data: u32 data_len, [data_len × f32]
  *   if has_indices: u32 indices_len, [indices_len × i32]
  *
  * Result (Rust→Java):
- *   f64 loss
+ *   f32 loss
  *   u32 num_grads
- *   for each: u32 grad_len, [grad_len × f64]
+ *   for each: u32 grad_len, [grad_len × f32]
  * </pre>
  *
  * <h3>Version policy</h3>
@@ -105,9 +105,9 @@ public final class TensorBinaryProtocol {
     public enum FlagDataKind {
         /** No trailing data (flag is purely a marker, e.g., IS_LEAF). */
         NONE,
-        /** Fixed-size trailing data (e.g., FLAG_HAS_SCALAR = 8 bytes f64). */
+        /** Fixed-size trailing data (e.g., FLAG_HAS_SCALAR = 4 bytes f32). */
         FIXED,
-        /** u32-prefixed variable-length f64 data (e.g., FLAG_HAS_DATA). */
+        /** u32-prefixed variable-length f32 data (e.g., FLAG_HAS_DATA). */
         LENGTH_PREFIXED_U32,
         /** u32-prefixed variable-length i32 data (e.g., FLAG_HAS_INDICES). */
         LENGTH_PREFIXED_I32,
@@ -127,9 +127,9 @@ public final class TensorBinaryProtocol {
      * Unknown bits not in this map are an error in V1 and skippable in V2.
      */
     public static final Map<Integer, FlagMeta> FLAG_METADATA = Map.of(
-        FLAG_HAS_DATA,         new FlagMeta(0, FlagDataKind.LENGTH_PREFIXED_U32,  0, "leaf data (f64[])"),
-        FLAG_HAS_SCALAR,       new FlagMeta(1, FlagDataKind.FIXED,                8, "scalar param (f64)"),
-        FLAG_HAS_PARAM2,       new FlagMeta(2, FlagDataKind.FIXED,                8, "second scalar param (f64)"),
+        FLAG_HAS_DATA,         new FlagMeta(0, FlagDataKind.LENGTH_PREFIXED_U32,  0, "leaf data (f32[])"),
+        FLAG_HAS_SCALAR,       new FlagMeta(1, FlagDataKind.FIXED,                4, "scalar param (f32)"),
+        FLAG_HAS_PARAM2,       new FlagMeta(2, FlagDataKind.FIXED,                4, "second scalar param (f32)"),
         FLAG_HAS_INDICES,      new FlagMeta(3, FlagDataKind.LENGTH_PREFIXED_I32,  0, "backward indices (i32[])"),
         FLAG_IS_LEAF,          new FlagMeta(4, FlagDataKind.NONE,                 0, "is leaf node"),
         FLAG_HAS_INPUT_SHAPES, new FlagMeta(5, FlagDataKind.INPUT_SHAPES,         0, "input shapes for broadcast"),
@@ -294,19 +294,19 @@ public final class TensorBinaryProtocol {
 
         // Scalar params
         if (!Double.isNaN(v.scalarParam())) {
-            seg.setAtIndex(ValueLayout.JAVA_DOUBLE, off / 8, v.scalarParam()); off += 8;
+            seg.setAtIndex(ValueLayout.JAVA_FLOAT, off / 4, (float) v.scalarParam()); off += 4;
         }
         if (!Double.isNaN(v.scalarParam2())) {
-            seg.setAtIndex(ValueLayout.JAVA_DOUBLE, off / 8, v.scalarParam2()); off += 8;
+            seg.setAtIndex(ValueLayout.JAVA_FLOAT, off / 4, (float) v.scalarParam2()); off += 4;
         }
 
         // Leaf data — bulk copy via MemorySegment.asSlice().copyFrom() (single FFM call)
         if (v.isLeaf()) {
-            double[] data = leafDataToDouble(v);
+            float[] data = leafDataToFloat(v);
             seg.setAtIndex(ValueLayout.JAVA_INT, off / 4, data.length); off += 4;
-            seg.asSlice(off, (long) data.length * 8).copyFrom(
+            seg.asSlice(off, (long) data.length * 4).copyFrom(
                 MemorySegment.ofArray(data));
-            off += (long) data.length * 8;
+            off += (long) data.length * 4;
         }
 
         // Backward indices
@@ -327,17 +327,17 @@ public final class TensorBinaryProtocol {
      * Serializes graph execution result (loss + gradients) into a binary buffer.
      */
     public static ByteBuffer serializeResult(double loss, List<double[]> grads) {
-        int size = 8 + 4; // loss (f64) + num_grads (u32)
+        int size = 4 + 4; // loss (f32) + num_grads (u32)
         for (double[] g : grads) {
-            size += 4 + g.length * 8; // grad_len (u32) + data (f64[])
+            size += 4 + g.length * 4; // grad_len (u32) + data (f32[])
         }
 
         ByteBuffer buf = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN);
-        buf.putDouble(loss);
+        buf.putFloat((float) loss);
         buf.putInt(grads.size());
         for (double[] g : grads) {
             buf.putInt(g.length);
-            bulkPutDoubles(buf, g);
+            for (double v : g) buf.putFloat((float) v);
         }
         buf.flip();
         return buf;
@@ -352,7 +352,7 @@ public final class TensorBinaryProtocol {
     public static BinaryProtocol.GraphResult deserializeResult(ByteBuffer buf) {
         buf.order(ByteOrder.LITTLE_ENDIAN);
         // M1: bound-check before any allocation (see BinaryProtocol.deserializeResult).
-        if (buf.remaining() < 12) {
+        if (buf.remaining() < 8) { // loss(f32=4) + numGrads(u32=4)
             return new BinaryProtocol.GraphResult(Float.NaN, List.of(), null);
         }
         float loss = buf.getFloat();
@@ -366,7 +366,7 @@ public final class TensorBinaryProtocol {
                 return new BinaryProtocol.GraphResult(Float.NaN, List.of(), null);
             }
             int len = buf.getInt();
-            if (len < 0 || (long) len * 8L > buf.remaining()) {
+            if (len < 0 || (long) len * 4L > buf.remaining()) {
                 return new BinaryProtocol.GraphResult(Float.NaN, List.of(), null);
             }
             float[] g = new float[len];
@@ -420,7 +420,7 @@ public final class TensorBinaryProtocol {
             case LENGTH_PREFIXED_U32 -> {
                 int len = ((buf[pos + 3] & 0xFF) << 24) | ((buf[pos + 2] & 0xFF) << 16)
                          | ((buf[pos + 1] & 0xFF) << 8) | (buf[pos] & 0xFF);
-                yield pos + 4 + len * 8;
+                yield pos + 4 + len * 4; // f32 data
             }
             case LENGTH_PREFIXED_I32 -> {
                 int len = ((buf[pos + 3] & 0xFF) << 24) | ((buf[pos + 2] & 0xFF) << 16)
@@ -479,9 +479,9 @@ public final class TensorBinaryProtocol {
             }
         }
 
-        if (!Double.isNaN(v.scalarParam())) s += 8; // f64
-        if (!Double.isNaN(v.scalarParam2())) s += 8; // f64
-        if (v.isLeaf()) s += 4 + v.totalSize() * 8; // data_len (u32) + data (f64[])
+        if (!Double.isNaN(v.scalarParam())) s += 4; // f32
+        if (!Double.isNaN(v.scalarParam2())) s += 4; // f32
+        if (v.isLeaf()) s += 4 + v.totalSize() * 4; // data_len (u32) + data (f32[])
         if (v.backwardIndices() != null && v.backwardIndices().length > 0)
             s += 4 + v.backwardIndices().length * 4; // indices_len + indices (i32[])
 
@@ -559,12 +559,12 @@ public final class TensorBinaryProtocol {
             }
         }
 
-        if ((flags & FLAG_HAS_SCALAR) != 0) { buf.putDouble(v.scalarParam()); }
-        if ((flags & FLAG_HAS_PARAM2) != 0) { buf.putDouble(v.scalarParam2()); }
+        if ((flags & FLAG_HAS_SCALAR) != 0) { buf.putFloat((float) v.scalarParam()); }
+        if ((flags & FLAG_HAS_PARAM2) != 0) { buf.putFloat((float) v.scalarParam2()); }
         if ((flags & FLAG_HAS_DATA) != 0) {
-            double[] data = leafDataToDouble(v);
+            float[] data = leafDataToFloat(v);
             buf.putInt(data.length);
-            bulkPutDoubles(buf, data);
+            bulkPutFloats(buf, data);
         }
         if ((flags & FLAG_HAS_INDICES) != 0) {
             int[] indices = v.backwardIndices();
@@ -616,9 +616,9 @@ public final class TensorBinaryProtocol {
                         throw new IllegalStateException(
                             "CachedGraph leaf count mismatch: graph has more leaves than cached skeleton");
                     }
-                    double[] data = leafDataToDouble(v);
+                    float[] data = leafDataToFloat(v);
                     int off = dataOffsets[leafIdx++];
-                    int dataEnd = off + 4 + data.length * 8;
+                    int dataEnd = off + 4 + data.length * 4;
                     if (dataEnd > buf.length) {
                         throw new IllegalStateException(
                             "CachedGraph buffer overflow: leaf data (" + data.length
@@ -631,10 +631,10 @@ public final class TensorBinaryProtocol {
                     // read_u32 LE interprets it as 0x80000000 (~2GB) → instant EOF crash.
                     java.nio.ByteBuffer.wrap(buf, off, 4)
                         .order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(data.length);
-                    // Same LE fix for the double data values
-                    java.nio.ByteBuffer db = java.nio.ByteBuffer.wrap(buf, off + 4, data.length * 8)
+                    // Same LE fix for the float data values
+                    java.nio.ByteBuffer fb = java.nio.ByteBuffer.wrap(buf, off + 4, data.length * 4)
                         .order(java.nio.ByteOrder.LITTLE_ENDIAN);
-                    db.asDoubleBuffer().put(data);
+                    fb.asFloatBuffer().put(data);
                 }
             }
             return buf;
@@ -656,16 +656,16 @@ public final class TensorBinaryProtocol {
                     if (leafIdx >= dataOffsets.length) {
                         throw new IllegalStateException("CachedGraph leaf count mismatch");
                     }
-                    double[] data = leafDataToDouble(v);
+                    float[] data = leafDataToFloat(v);
                     int off = dataOffsets[leafIdx++];
-                    int dataEnd = off + 4 + data.length * 8;
+                    int dataEnd = off + 4 + data.length * 4;
                     if (dataEnd > seg.byteSize()) {
                         throw new IllegalStateException("CachedGraph segment overflow");
                     }
                     // Write data_len (u32 LE)
                     seg.setAtIndex(ValueLayout.JAVA_INT, off / 4, data.length);
-                    // Write double data — bulk copy (single FFM call)
-                    seg.asSlice(off + 4, (long) data.length * 8).copyFrom(
+                    // Write float data — bulk copy (single FFM call)
+                    seg.asSlice(off + 4, (long) data.length * 4).copyFrom(
                         MemorySegment.ofArray(data));
                 }
             }
@@ -760,11 +760,11 @@ public final class TensorBinaryProtocol {
 
     // ── Bulk write helpers (avoid per-element loop overhead) ──
 
-    /** Bulk-write double[] via DoubleBuffer view (single boundary check). */
-    private static void bulkPutDoubles(ByteBuffer buf, double[] data) {
+    /** Bulk-write float[] via FloatBuffer view (single boundary check). */
+    private static void bulkPutFloats(ByteBuffer buf, float[] data) {
         int pos = buf.position();
-        buf.asDoubleBuffer().put(data);
-        buf.position(pos + data.length * 8);
+        buf.asFloatBuffer().put(data);
+        buf.position(pos + data.length * 4);
     }
 
     /** Bulk-write int[] via IntBuffer view (single boundary check). */
@@ -931,12 +931,12 @@ public final class TensorBinaryProtocol {
                     scan.position(scan.position() + slen * 4);
                 }
             }
-            if ((flags & FLAG_HAS_SCALAR) != 0) scan.getDouble();
-            if ((flags & FLAG_HAS_PARAM2) != 0) scan.getDouble();
+            if ((flags & FLAG_HAS_SCALAR) != 0) scan.getFloat();
+            if ((flags & FLAG_HAS_PARAM2) != 0) scan.getFloat();
             if ((flags & FLAG_HAS_DATA) != 0) {
                 dataOffsets[leafIdx++] = scan.position(); // offset of data_len field
                 int dataLen = scan.getInt() & 0xFFFFFFFF;
-                scan.position(scan.position() + dataLen * 8); // skip data
+                scan.position(scan.position() + dataLen * 4); // skip data (f32)
             }
             if ((flags & FLAG_HAS_INDICES) != 0) {
                 int idxLen = scan.getInt();
@@ -1035,12 +1035,12 @@ public final class TensorBinaryProtocol {
                     scan.position(scan.position() + slen * 4);
                 }
             }
-            if ((flags & FLAG_HAS_SCALAR) != 0) scan.getDouble();
-            if ((flags & FLAG_HAS_PARAM2) != 0) scan.getDouble();
+            if ((flags & FLAG_HAS_SCALAR) != 0) scan.getFloat();
+            if ((flags & FLAG_HAS_PARAM2) != 0) scan.getFloat();
             if ((flags & FLAG_HAS_DATA) != 0) {
                 dataOffsets[leafIdx++] = scan.position();
                 int dataLen = scan.getInt() & 0xFFFFFFFF;
-                scan.position(scan.position() + dataLen * 8);
+                scan.position(scan.position() + dataLen * 4); // skip data (f32)
             }
             if ((flags & FLAG_HAS_INDICES) != 0) {
                 int idxLen = scan.getInt();
@@ -1086,13 +1086,13 @@ public final class TensorBinaryProtocol {
             }
         }
 
-        if (!Double.isNaN(op.scalar())) buf.putDouble(op.scalar());
-        if (!Double.isNaN(op.scalar2())) buf.putDouble(op.scalar2());
+        if (!Double.isNaN(op.scalar())) buf.putFloat((float) op.scalar());
+        if (!Double.isNaN(op.scalar2())) buf.putFloat((float) op.scalar2());
         if (op.isLeaf()) {
             // Zero leaf data in skeleton — actual data will be overwritten later
             int dataLen = (int) leaf.totalSize();
             buf.putInt(dataLen);
-            for (int j = 0; j < dataLen; j++) buf.putDouble(0.0);
+            for (int j = 0; j < dataLen; j++) buf.putFloat(0.0f);
         }
         if (op.indices() != null && op.indices().length > 0) {
             buf.putInt(op.indices().length);
@@ -1134,13 +1134,13 @@ public final class TensorBinaryProtocol {
             }
         }
 
-        if (!Double.isNaN(op.scalar())) buf.putDouble(op.scalar());
-        if (!Double.isNaN(op.scalar2())) buf.putDouble(op.scalar2());
+        if (!Double.isNaN(op.scalar())) buf.putFloat((float) op.scalar());
+        if (!Double.isNaN(op.scalar2())) buf.putFloat((float) op.scalar2());
         if (op.isLeaf()) {
             // Zero leaf data in skeleton — actual data will be overwritten later
             int dataLen = (int) leaf.totalSize();
             buf.putInt(dataLen);
-            for (int j = 0; j < dataLen; j++) buf.putDouble(0.0);
+            for (int j = 0; j < dataLen; j++) buf.putFloat(0.0f);
         }
         if (op.indices() != null && op.indices().length > 0) {
             buf.putInt(op.indices().length);
@@ -1154,12 +1154,9 @@ public final class TensorBinaryProtocol {
         return result;
     }
 
-    /** Convert IFloatTensor leaf data to double[] for binary protocol serialization (f64 wire format). */
-    private static double[] leafDataToDouble(RereDiffTensor v) {
-        float[] f = v.value().toFloatArray();
-        double[] d = new double[f.length];
-        for (int i = 0; i < f.length; i++) d[i] = f[i];
-        return d;
+    /** Convert IFloatTensor leaf data to float[] for binary protocol serialization (f32 wire format). */
+    private static float[] leafDataToFloat(RereDiffTensor v) {
+        return v.value().toFloatArray();
     }
 
     /** Size of one node serialized from its TapeOp (+ leaf data, if a leaf). */
@@ -1179,12 +1176,12 @@ public final class TensorBinaryProtocol {
                 s += 2 + inShape.length * 4;
             }
         }
-        if (!Double.isNaN(op.scalar())) s += 8;
-        if (!Double.isNaN(op.scalar2())) s += 8;
+        if (!Double.isNaN(op.scalar())) s += 4; // f32
+        if (!Double.isNaN(op.scalar2())) s += 4; // f32
         if (op.isLeaf()) {
             // Leaf data length is dynamic (weights/input update per step); read from the
             // live leaf's totalSize. Stable within one single-threaded serialize call.
-            s += 4 + (int) leaf.totalSize() * 8; // data_len (u32) + data (f64[])
+            s += 4 + (int) leaf.totalSize() * 4; // data_len (u32) + data (f32[])
         }
         if (op.indices() != null && op.indices().length > 0) {
             s += 4 + op.indices().length * 4;
@@ -1232,12 +1229,12 @@ public final class TensorBinaryProtocol {
             }
         }
 
-        if ((flags & FLAG_HAS_SCALAR) != 0) buf.putDouble(op.scalar());
-        if ((flags & FLAG_HAS_PARAM2) != 0) buf.putDouble(op.scalar2());
+        if ((flags & FLAG_HAS_SCALAR) != 0) buf.putFloat((float) op.scalar());
+        if ((flags & FLAG_HAS_PARAM2) != 0) buf.putFloat((float) op.scalar2());
         if ((flags & FLAG_HAS_DATA) != 0) {
-            double[] data = leafDataToDouble(leaf);
+            float[] data = leafDataToFloat(leaf);
             buf.putInt(data.length);
-            bulkPutDoubles(buf, data);
+            bulkPutFloats(buf, data);
         }
         if ((flags & FLAG_HAS_INDICES) != 0) {
             int[] indices = op.indices();
