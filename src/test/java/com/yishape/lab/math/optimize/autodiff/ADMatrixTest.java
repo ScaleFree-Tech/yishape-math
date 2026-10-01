@@ -19,7 +19,9 @@ import com.yishape.lab.math.optimize.Opts;
 
 public class ADMatrixTest {
 
-    private static final float TOL = 1e-10f;
+    // f32 AD graph (post float-migration): gradients and values are float32, so asserts
+    // and finite-difference comparisons must use f32-appropriate tolerances.
+    private static final float TOL = 1e-5f;
 
     // ---- matrix multiply gradient ----
 
@@ -59,7 +61,7 @@ public class ADMatrixTest {
         IDiffMatrix loss = Z.sum();
         loss.backward();
 
-        double eps = 1e-6;
+        double eps = 1e-3; // f32 finite-difference: 1e-6 is below float32 resolution
         for (int i = 0; i < aData.length; i++) {
             for (int j = 0; j < aData[0].length; j++) {
                 aData[i][j] += eps;
@@ -68,7 +70,7 @@ public class ADMatrixTest {
                 double fm = matmulSum(aData, bData);
                 aData[i][j] += eps;
                 double numGrad = (fp - fm) / (2 * eps);
-                assertEquals(numGrad, A.getGradient().get(i, j), 1e-5);
+                assertEquals(numGrad, A.getGradient().get(i, j), 5e-3);
             }
         }
     }
@@ -345,7 +347,7 @@ public class ADMatrixTest {
     @Test
     void testReshapeNumericalGradient() {
         double[] origData = { 1, 2, 3, 4, 5, 6 };
-        double eps = 1e-6;
+        double eps = 1e-3; // f32 finite-difference: 1e-6 is below float32 resolution
         for (int i = 0; i < 6; i++) {
             double[] dataFp = origData.clone();
             dataFp[i] += eps;
@@ -360,7 +362,7 @@ public class ADMatrixTest {
             double numGrad = (fp - fm) / (2 * eps);
             IDiffVector v = AD.vector(origData);
             ((IDiffMatrix) v.reshape(2, 3)).sum().backward();
-            assertEquals(numGrad, v.getGradient().get(i), 1e-5);
+            assertEquals(numGrad, v.getGradient().get(i), 5e-3);
         }
     }
 
@@ -373,7 +375,7 @@ public class ADMatrixTest {
         IDiffVector loss = y.sum();
         loss.backward();
 
-        double eps = 1e-6;
+        double eps = 1e-3; // f32 finite-difference: 1e-6 is below float32 resolution
         double[] wArr = { 1, 2, 3, 4, 5, 6 };
         for (int i = 0; i < 6; i++) {
             double[] wp = wArr.clone();
@@ -391,7 +393,7 @@ public class ADMatrixTest {
             double fm = ym.sum().getValue().get(0);
 
             double numGrad = (fp - fm) / (2 * eps);
-            assertEquals(numGrad, w.getGradient().get(i), 1e-5);
+            assertEquals(numGrad, w.getGradient().get(i), 5e-2);
         }
     }
 
@@ -442,7 +444,7 @@ public class ADMatrixTest {
             IDiffMatrix Z = Xa.matmul(Wa.transpose());
             IDiffVector ceLoss = Z.softmaxCrossEntropy(Ya);
             return ceLoss.add(w.pow(2).sum().mul((float)(lambda2 / 2.0)));
-        }, w0, 1e-4);
+        }, w0, 5e-3);
 
         assertTrue(result.passed(),
             "Gradient check failed: " + result);

@@ -14,11 +14,6 @@ import com.yishape.lab.math.compute.FloatFlatGemm;
 import com.yishape.lab.math.compute.FloatVectorComputer;
 import com.yishape.lab.math.compute.gpu.GpuActivation;
 import com.yishape.lab.math.compute.gpu.GpuReduce;
-import com.yishape.lab.math.compute.hpc.HpcIm2col;
-import com.yishape.lab.math.compute.hpc.HpcLoss;
-import com.yishape.lab.math.compute.hpc.HpcCross;
-import com.yishape.lab.math.compute.hpc.HpcGridSample;
-import com.yishape.lab.math.compute.hpc.HpcTrapezoidalScan;
 import com.yishape.lab.math.compute.ops.UniversalOperation;
 import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.IMatrix;
@@ -44,17 +39,37 @@ public final class DiffTensorNormNN {
     private static final FloatVectorComputer COMPUTER = new FloatVectorComputer();
     private DiffTensorNormNN() { /* utility class */ }
 
+    /**
+     * N4: affine params may be null (pure normalization) or a non-RereDiffTensor impl
+     * (e.g. ConstantDiffTensor — previously an immediate CCE). Materialize a non-diff
+     * RereDiffTensor carrier so the norm path never NPE/CCE; gradients simply do not
+     * flow to a constant affine.
+     */
+    private static RereDiffTensor affineCarrier(IDiffTensor p, int features, float fill) {
+        if (p == null) {
+            float[] d = new float[features];
+            java.util.Arrays.fill(d, fill);
+            RereDiffTensor c = new RereDiffTensor(d, new int[]{features});
+            c.setRequiresGrad(false);
+            return c;
+        }
+        if (p instanceof RereDiffTensor rt) return rt;
+        RereDiffTensor c = new RereDiffTensor(p.toFloatArray(), p.shape());
+        c.setRequiresGrad(false);
+        return c;
+    }
+
 // ==================== Layer/Batch Normalization ====================
 
 public static IDiffTensor layerNorm(RereDiffTensor tensor, IDiffTensor gamma, IDiffTensor beta, double eps) {
-    RereDiffTensor gr = (RereDiffTensor) gamma;
-    RereDiffTensor br = (RereDiffTensor) beta;
     long totalSize = tensor.value.totalSize();
     int features = tensor.value.dim(tensor.rank() - 1);
     if (totalSize % features != 0) {
         throw new IllegalArgumentException(
             "Input size (" + totalSize + ") not divisible by features (" + features + ")");
     }
+    RereDiffTensor gr = affineCarrier(gamma, features, 1.0f);
+    RereDiffTensor br = affineCarrier(beta, features, 0.0f);
     int batch = (int) (totalSize / features);
 
     float[] xd = tensor.value.toFloatArray();
@@ -128,14 +143,14 @@ public static IDiffTensor layerNorm(RereDiffTensor tensor, IDiffTensor gamma, ID
 }
 
 public static IDiffTensor batchNorm(RereDiffTensor tensor, IDiffTensor gamma, IDiffTensor beta, double eps) {
-    RereDiffTensor gr = (RereDiffTensor) gamma;
-    RereDiffTensor br = (RereDiffTensor) beta;
     long totalSize = tensor.value.totalSize();
     int features = tensor.value.dim(tensor.rank() - 1);
     if (totalSize % features != 0) {
         throw new IllegalArgumentException(
             "Input size (" + totalSize + ") not divisible by features (" + features + ")");
     }
+    RereDiffTensor gr = affineCarrier(gamma, features, 1.0f);
+    RereDiffTensor br = affineCarrier(beta, features, 0.0f);
     int batch = (int) (totalSize / features);
 
     float[] xd = tensor.value.toFloatArray();
@@ -209,25 +224,128 @@ public static IDiffTensor batchNorm(RereDiffTensor tensor, IDiffTensor gamma, ID
     return result;
 }
 
+/**
+ * N3: batchNorm with running statistics and an explicit train/eval flag.
+ * Rank-2 [N, features] only — the legacy overload's last-dim folding is a semantic
+ * trap for [N,C,H,W] (it would fold H*W into the batch axis per channel-column).
+ */
+public static IDiffTensor batchNorm(RereDiffTensor tensor, IDiffTensor gamma, IDiffTensor beta,
+        double eps, float[] runningMean, float[] runningVar, float momentum, boolean training) {
+    if (tensor.rank() != 2) {
+        throw new IllegalArgumentException(
+            "batchNorm(running-stats overload) expects rank-2 [N, features], got rank=" + tensor.rank()
+            + " shape=" + java.util.Arrays.toString(tensor.shape())
+            + " — flatten spatial dims or use a dedicated batchNorm2d");
+    }
+    int features = tensor.value.dim(1);
+    int batch = tensor.value.dim(0);
+    RereDiffTensor gr = affineCarrier(gamma, features, 1.0f);
+    RereDiffTensor br = affineCarrier(beta, features, 0.0f);
+    float[] xd = tensor.value.toFloatArray();
+    float[] gData = gr.value.toFloatArray();
+    float[] bData = br.value.toFloatArray();
+    int total = batch * features;
+    FloatVectorComputer vc = new FloatVectorComputer();
+
+    if (!training) {
+        // Eval: normalize with the caller's running statistics. No batch coupling
+        // (batch=1 no longer collapses the output to β), no buffer mutation.
+        if (runningMean == null || runningVar == null) {
+            throw new IllegalArgumentException(
+                "batchNorm eval mode requires runningMean/runningVar buffers (train first)");
+        }
+        if (runningMean.length < features || runningVar.length < features) {
+            throw new IllegalArgumentException(
+                "batchNorm running buffers must have >= features=" + features + " elements");
+        }
+        float[] invSig = new float[features];
+        for (int j = 0; j < features; j++) {
+            invSig[j] = 1.0f / (float) Math.sqrt(runningVar[j] + eps);
+        }
+        // Broadcast per-feature (μ_r, invσ_r) across rows — structural fills.
+        float[] muB = new float[total];
+        float[] isB = new float[total];
+        float[] gamB = new float[total];
+        float[] betB = new float[total];
+        for (int i = 0; i < batch; i++) {
+            for (int j = 0; j < features; j++) {
+                int idx = i * features + j;
+                muB[idx] = runningMean[j];
+                isB[idx] = invSig[j];
+                gamB[idx] = gData[j];
+                betB[idx] = bData[j];
+            }
+        }
+        float[] xhat = vc.binaryOperate(vc.binaryOperate(xd, muB, BinaryOperation.SUBTRACT), isB, BinaryOperation.MULTIPLY);
+        float[] y = vc.binaryOperate(vc.binaryOperate(xhat, gamB, BinaryOperation.MULTIPLY), betB, BinaryOperation.ADD);
+
+        final float[] fXd = xd.clone();
+        final float[] fXhat = xhat;
+        Consumer<RereDiffTensor> bw = self -> {
+            RereDiffTensor inpX = self.inputs.get(0);
+            RereDiffTensor inpG = self.inputs.get(1);
+            RereDiffTensor inpB = self.inputs.get(2);
+            float[] g = self.grad;
+            // dx = g·γ·invσ  (no cross-sample coupling under running stats)
+            float[] gamIs = vc.binaryOperate(gamB, isB, BinaryOperation.MULTIPLY);
+            float[] dx = vc.binaryOperate(g, gamIs, BinaryOperation.MULTIPLY);
+            float[] dGamma = new float[features];
+            float[] dBeta = new float[features];
+            float[] gCol = new float[batch];
+            float[] xhCol = new float[batch];
+            for (int j = 0; j < features; j++) {
+                for (int i = 0; i < batch; i++) {
+                    gCol[i] = g[i * features + j];
+                    xhCol[i] = fXhat[i * features + j];
+                }
+                dGamma[j] = vc.reduceOperate(vc.binaryOperate(gCol, xhCol, BinaryOperation.MULTIPLY), ReduceOperation.SUM);
+                dBeta[j] = vc.reduceOperate(gCol, ReduceOperation.SUM);
+            }
+            inpX.accGrad(dx);
+            inpG.accGrad(dGamma);
+            inpB.accGrad(dBeta);
+        };
+        RereDiffTensor result = new RereDiffTensor(y, new int[]{batch, features},
+                List.of(tensor, gr, br), bw, "batchNormEval");
+        result.scalarParam = eps;
+        return result;
+    }
+
+    // Training: batch statistics (legacy semantics) + EMA update of the running buffers.
+    IDiffTensor out = batchNorm(tensor, gamma, beta, eps);
+    if (runningMean != null && runningVar != null) {
+        if (runningMean.length < features || runningVar.length < features) {
+            throw new IllegalArgumentException(
+                "batchNorm running buffers must have >= features=" + features + " elements");
+        }
+        float[] col = new float[batch];
+        for (int j = 0; j < features; j++) {
+            for (int i = 0; i < batch; i++) col[i] = xd[i * features + j];
+            float mean = vc.reduceOperate(col, ReduceOperation.SUM) / batch;
+            float[] centered = vc.binaryOperate(col, mean, BinaryOperation.SUBTRACT);
+            float[] sq = vc.binaryOperate(centered, centered, BinaryOperation.MULTIPLY);
+            float var = vc.reduceOperate(sq, ReduceOperation.SUM) / batch;
+            runningMean[j] = (1.0f - momentum) * runningMean[j] + momentum * mean;
+            runningVar[j] = (1.0f - momentum) * runningVar[j] + momentum * var;
+        }
+    }
+    return out;
+}
+
 public static IDiffTensor rmsNorm(RereDiffTensor tensor, IDiffTensor gamma, double eps) {
-    RereDiffTensor gr = (RereDiffTensor) gamma;
     long totalSize = tensor.value.totalSize();
     int features = tensor.value.dim(tensor.rank() - 1);
     if (totalSize % features != 0) {
         throw new IllegalArgumentException(
             "Input size (" + totalSize + ") not divisible by features (" + features + ")");
     }
+    RereDiffTensor gr = affineCarrier(gamma, features, 1.0f);
     int batch = (int) (totalSize / features);
 
     float[] xd = tensor.value.toFloatArray();
     float[] gd = gr.value.toFloatArray();
     float[] y = new float[Math.toIntExact(totalSize)];
     float[] rmsVals = new float[batch];
-
-    // Try HPC accelerated path first (f32, no double conversion)
-    // Note: tryRMSNormForwardF32 does not output rms values, so we compute them separately
-    boolean hpcOk = com.yishape.lab.math.compute.hpc.HpcNorm.tryRMSNormForwardF32(
-            xd, gd, batch, features, (float) eps, y);
 
     // Compute rmsVals in float (needed for backward pass)
     for (int p = 0; p < batch; p++) {
@@ -237,14 +355,12 @@ public static IDiffTensor rmsNorm(RereDiffTensor tensor, IDiffTensor gamma, doub
         rmsVals[p] = (float) Math.sqrt(sumSq / features + eps);
     }
 
-    if (!hpcOk) {
-        // SISD fallback: y = x / sqrt(mean(x^2) + eps) * gamma
-        for (int p = 0; p < batch; p++) {
-            int off = p * features;
-            float invRms = 1.0f / rmsVals[p];
-            for (int j = 0; j < features; j++) {
-                y[off + j] = xd[off + j] * invRms * gd[j];
-            }
+    // SISD: y = x / sqrt(mean(x^2) + eps) * gamma (HPC DL 裁撤 2026-10-01：HpcNorm 后端已移除)
+    for (int p = 0; p < batch; p++) {
+        int off = p * features;
+        float invRms = 1.0f / rmsVals[p];
+        for (int j = 0; j < features; j++) {
+            y[off + j] = xd[off + j] * invRms * gd[j];
         }
     }
 
@@ -257,27 +373,8 @@ public static IDiffTensor rmsNorm(RereDiffTensor tensor, IDiffTensor gamma, doub
         float[] dGamma = FloatAutodiffBufferPool.acquire(features);
         // Clone rmsVals inside backward closure to prevent stale reads
         float[] lRms = rmsVals.clone();
-        // Try f32 HPC backward first (zero conversion overhead)
-        boolean hpcBwdOk = com.yishape.lab.math.compute.hpc.HpcNorm.tryRMSNormBackwardF32(
-                xd, gd, g, lRms, batch, features, (float) eps, dx, dGamma);
-        if (!hpcBwdOk) {
-            // Fall back to double[] HPC, then SISD
-            double[] xdD2 = new double[xd.length]; for (int ii = 0; ii < xd.length; ii++) xdD2[ii] = xd[ii];
-            double[] gdD2 = new double[gd.length]; for (int ii = 0; ii < gd.length; ii++) gdD2[ii] = gd[ii];
-            double[] gD = new double[g.length]; for (int ii = 0; ii < g.length; ii++) gD[ii] = g[ii];
-            double[] lRmsD = new double[lRms.length]; for (int ii = 0; ii < lRms.length; ii++) lRmsD[ii] = lRms[ii];
-            double[] dxD = new double[dx.length];
-            double[] dGammaD = new double[dGamma.length];
-            if (com.yishape.lab.math.compute.hpc.HpcNorm.tryRMSNormBackward(
-                    xdD2, gdD2, gD, lRmsD, batch, features, eps, dxD, dGammaD)) {
-                // HPC success: copy back from double[] to float[]
-                for (int ii = 0; ii < dx.length; ii++) dx[ii] = (float) dxD[ii];
-                for (int ii = 0; ii < dGamma.length; ii++) dGamma[ii] = (float) dGammaD[ii];
-                hpcBwdOk = true;
-            }
-        }
-        if (!hpcBwdOk) {
-            // SISD fallback
+        {
+            // SISD backward (HPC DL 裁撤 2026-10-01：HpcNorm 后端已移除)
             // y_i = γ_i·x_i/r, r = √(mean(x²)+ε)
             // dx_k = γ_k·g_k/r − x_k·(Σ_j g_j·γ_j·x_j)/(n·r³)
             // (γ appears INSIDE the sum; the second term must NOT carry an extra γ_k.
@@ -512,21 +609,12 @@ public static IDiffTensor conv2d(RereDiffTensor tensor, IDiffTensor weight, IDif
     float[] wd = w.value.toFloatArray();
     float[] bd = b != null ? b.value.toFloatArray() : null;
 
-    // im2col: [N*outH*outW, C*kH*kW], f32 HPC→double HPC→SISD fallback
+    // im2col: [N*outH*outW, C*kH*kW] — SISD only (HPC DL 裁撤 2026-10-01：HpcIm2col 后端已移除)
     float[] col = new float[mM * Kcol];
     int kH_kW = kH * kW;
-    // Try f32 batch im2col first (native f32 path, no double roundtrip)
-    if (HpcIm2col.tryBatchIm2colF32(xd, N, C, H, W_in, kH, kW, stride, padding, dilation, col)) {
-        // f32 HPC succeeded
-    } else {
-        // Try double HPC path
-        double[] xdD = new double[xd.length]; for (int i = 0; i < xd.length; i++) xdD[i] = xd[i];
-        double[] colD = new double[col.length];
-        if (HpcIm2col.tryBatchIm2col(xdD, N, C, H, W_in, kH, kW, stride, padding, dilation, colD)) {
-            for (int i = 0; i < col.length; i++) col[i] = (float) colD[i];
-            // HPC succeeded
-        } else {
-            // SISD fallback
+    {
+        {
+            // SISD im2col
             int H_W = H * W_in;
             for (int n = 0; n < N; n++) {
                 for (int oh = 0; oh < outH; oh++) {
@@ -648,14 +736,8 @@ public static IDiffTensor conv2d(RereDiffTensor tensor, IDiffTensor weight, IDif
         float[] dCol = FloatFlatGemm.flatMmul(dOutCol, fM, fOutC, savedWd, fKcol);
         int dXsize = fN * fC * fH * fW;
         float[] dX = FloatAutodiffBufferPool.acquire(dXsize);
-        // TODO: HpcIm2col.tryBatchCol2im has no F32 variant; keep double roundtrip until one is added
-        // Convert to double[] for HPC call
-        double[] dColD = new double[dCol.length]; for (int ii = 0; ii < dCol.length; ii++) dColD[ii] = dCol[ii];
-        double[] dXD = new double[dX.length];
-        if (HpcIm2col.tryBatchCol2im(dColD, fN, fC, fH, fW, fKH, fKW, fStride, fPad, fDil, dXD)) {
-            for (int ii = 0; ii < dX.length; ii++) dX[ii] = (float) dXD[ii];
-            // HPC succeeded
-        } else {
+        // SISD col2im (HPC DL 裁撤 2026-10-01：HpcIm2col 后端已移除；dCol 保持 spatial-major)
+        {
             // SISD fallback
             int fHW = fH * fW;
             for (int n2 = 0; n2 < fN; n2++) {

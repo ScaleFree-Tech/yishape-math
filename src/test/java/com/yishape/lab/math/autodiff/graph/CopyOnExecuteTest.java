@@ -6,7 +6,6 @@ import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 import com.yishape.lab.math.autodiff.impl.RereDiffVector;
 import com.yishape.lab.math.compute.gpu.GpuOptionalRuntime;
 import com.yishape.lab.math.compute.gpu.GpuSwitch;
-import com.yishape.lab.math.compute.hpc.HpcOptionalRuntime;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Phase 6.1 — copy-on-execute native graph execution. Locks the pure contract of
- * {@link GpuGraphExecutor#tryExecutePure} / {@link HpcGraphExecutor#tryExecutePure}:
+ * {@link GpuGraphExecutor#tryExecutePure} (HPC DL 图执行已于 2026-10-01 裁撤):
  *
  * <ol>
  *   <li><b>Purity</b>: a native run does NOT write grads onto the live leaves
@@ -41,14 +40,12 @@ import static org.junit.jupiter.api.Assertions.*;
 public class CopyOnExecuteTest {
 
     private static boolean gpuPresent;
-    private static boolean hpcPresent;
 
     @BeforeAll
     static void detect() {
         System.setProperty("yishape.gpu.minElements", "0");
         System.setProperty("yishape.gpu.minAvgNodeElems", "0");
         gpuPresent = GpuOptionalRuntime.isGpuAvailable();
-        hpcPresent = HpcOptionalRuntime.isNativeRuntimeAvailable();
         GpuGraphExecutor.resetCooldown();
     }
 
@@ -128,24 +125,6 @@ public class CopyOnExecuteTest {
         assertArrayEquals(nativeGradW, cpuGradW, 1e-4f,
             "native grads must match CPU backward (intact-graph invariant)");
         assertArrayEquals(new float[]{3, 4, 5}, cpuGradW, 1e-4f);
-    }
-
-    /** HPC mirror of {@link #pureDoesNotWriteOrDetachOnSuccess}. */
-    @Test
-    void hpcPureDoesNotWriteOrDetachOnSuccess() {
-        if (!hpcPresent) return;
-        IDiffVector w = AD.vector(new double[]{2, 2, 2});
-        IDiffVector x = AD.vector(new double[]{3, 4, 5});
-        RereDiffVector loss = lossOf(w, x);
-        RereDiffTensor wT = ((RereDiffVector) w).tensor;
-
-        NativeGraphResult r = HpcGraphExecutor.tryExecutePure(loss);
-        if (r == null) return; // HPC graph path may decline this op set
-        assertEquals(24.0, r.loss(), 1e-4);
-        assertNull(wT.gradData(), "tryExecutePure must not accGrad onto leaves");
-        loss.backward();
-        float[] nativeGradW = gradForLeaf(r, wT);
-        assertArrayEquals(nativeGradW, wT.gradData(), 1e-4f);
     }
 
     // ==================== C2 regression: reuse the same graph for N steps ====================

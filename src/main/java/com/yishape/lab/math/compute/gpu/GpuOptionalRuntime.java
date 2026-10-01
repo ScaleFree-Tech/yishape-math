@@ -222,6 +222,10 @@ public final class GpuOptionalRuntime {
      * 检测 GPU 是否可用（首次调用检测并缓存，后续直接返回缓存结果）。
      */
     public static boolean isGpuAvailable() {
+        // Respect GpuSwitch — when disabled, GPU is never available
+        if (!GpuSwitch.isEnabled()) {
+            return false;
+        }
         if (gpuAvailable != null) {
             return gpuAvailable;
         }
@@ -598,8 +602,10 @@ public final class GpuOptionalRuntime {
     public static byte[] tryExecuteCachedStep(float[] inputLeafData, boolean forwardOnly) {
         if (GPU == null || !isGpuAvailable()) return null;
         try {
-            Method m = GPU.getMethod("executeCachedStep", float[].class, boolean.class);
-            return (byte[]) m.invoke(null, inputLeafData, forwardOnly);
+            // M37: YishapeGpu exposes double[] overloads — reflecting float[] always threw
+            // NoSuchMethodException, silently disabling the whole cached-step path.
+            Method m = GPU.getMethod("executeCachedStep", double[].class, boolean.class);
+            return (byte[]) m.invoke(null, toDouble(inputLeafData), forwardOnly);
         } catch (NoSuchMethodException e) {
             // Old yishape-math-gpu without cached step support — fall through to null
             return null;
@@ -607,6 +613,13 @@ public final class GpuOptionalRuntime {
             logError("tryExecuteCachedStep", e);
             return null;
         }
+    }
+
+    /** M37: convert float leaf data to the double[] the YishapeGpu bridge expects. */
+    private static double[] toDouble(float[] src) {
+        double[] d = new double[src.length];
+        for (int i = 0; i < src.length; i++) d[i] = src[i];
+        return d;
     }
 
     /**
@@ -628,8 +641,9 @@ public final class GpuOptionalRuntime {
     public static byte[] tryExecuteCachedStepWithAdamRaw(float[] inputLeafData, float lr, float beta1, float beta2, float eps) {
         if (GPU == null || !isGpuAvailable()) return null;
         try {
-            Method m = GPU.getMethod("executeCachedStepWithAdamRaw", float[].class, float.class, float.class, float.class, float.class);
-            return (byte[]) m.invoke(null, inputLeafData, lr, beta1, beta2, eps);
+            // M37: match the double[]/double YishapeGpu overloads.
+            Method m = GPU.getMethod("executeCachedStepWithAdamRaw", double[].class, double.class, double.class, double.class, double.class);
+            return (byte[]) m.invoke(null, toDouble(inputLeafData), (double) lr, (double) beta1, (double) beta2, (double) eps);
         } catch (NoSuchMethodException e) {
             // Old yishape-math-gpu without Adam support
             return null;
@@ -650,8 +664,9 @@ public final class GpuOptionalRuntime {
     public static byte[] tryExecuteCachedStepWithAdamRaw(float[] inputLeafData, float lr, float beta1, float beta2, float eps, boolean lossOnly) {
         if (GPU == null || !isGpuAvailable()) return null;
         try {
-            Method m = GPU.getMethod("executeCachedStepWithAdamRaw", float[].class, float.class, float.class, float.class, float.class, boolean.class);
-            return (byte[]) m.invoke(null, inputLeafData, lr, beta1, beta2, eps, lossOnly);
+            // M37: match the double[]/double YishapeGpu overloads.
+            Method m = GPU.getMethod("executeCachedStepWithAdamRaw", double[].class, double.class, double.class, double.class, double.class, boolean.class);
+            return (byte[]) m.invoke(null, toDouble(inputLeafData), (double) lr, (double) beta1, (double) beta2, (double) eps, lossOnly);
         } catch (NoSuchMethodException e) {
             // Old yishape-math-gpu without lossOnly support — fall back to full download
             return tryExecuteCachedStepWithAdamRaw(inputLeafData, lr, beta1, beta2, eps);

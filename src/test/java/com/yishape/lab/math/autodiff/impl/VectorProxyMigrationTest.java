@@ -14,8 +14,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class VectorProxyMigrationTest {
 
-    private static final double TOL = 1e-5;
-    private static final double ABS_TOL = 1e-6;
+    // f32 AD graph (post float-migration): finite-difference noise with eps=1e-3 is ~3e-4
+    // relative; tolerances must be f32-appropriate or every check false-fails.
+    private static final double TOL = 5e-3;
+    private static final double ABS_TOL = 5e-3;
 
     private static boolean chk(java.util.function.Function<IDiffVector, IDiffVector> loss, double[] x) {
         return AD.checkGradient(loss, AD.vector(x), TOL);

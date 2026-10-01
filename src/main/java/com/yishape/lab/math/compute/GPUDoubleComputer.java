@@ -4,8 +4,6 @@ import com.yishape.lab.math.compute.gpu.GpuConfig;
 import com.yishape.lab.math.compute.gpu.GpuGemm;
 import com.yishape.lab.math.compute.gpu.GpuOptionalRuntime;
 import com.yishape.lab.math.compute.gpu.GpuReduce;
-import com.yishape.lab.math.compute.hpc.HpcConfig;
-import com.yishape.lab.math.compute.hpc.HpcOptionalRuntime;
 import com.yishape.lab.math.compute.ops.BinaryOperation;
 import static com.yishape.lab.math.compute.ops.BinaryOperation.ADD;
 import static com.yishape.lab.math.compute.ops.BinaryOperation.DIVIDE;
@@ -72,10 +70,6 @@ final class GPUDoubleComputer implements IDoubleVectorComputer {
             double[] gpuResult = tryGpuBinaryOp(x1, x2, operation);
             if (gpuResult != null) return gpuResult;
         }
-        if (x1.length >= HpcConfig.activationMinElements()) {
-            double[] hpcResult = tryHpcBinaryOp(x1, x2, operation);
-            if (hpcResult != null) return hpcResult;
-        }
         return delegate.binaryOperate(x1, x2, operation);
     }
 
@@ -106,13 +100,6 @@ final class GPUDoubleComputer implements IDoubleVectorComputer {
             double[] gpuResult = tryGpuBinaryOp(target, source, operation);
             if (gpuResult != null) {
                 System.arraycopy(gpuResult, 0, target, 0, target.length);
-                return;
-            }
-        }
-        if (target.length >= HpcConfig.activationMinElements()) {
-            double[] hpcResult = tryHpcBinaryOp(target, source, operation);
-            if (hpcResult != null) {
-                System.arraycopy(hpcResult, 0, target, 0, target.length);
                 return;
             }
         }
@@ -163,10 +150,6 @@ final class GPUDoubleComputer implements IDoubleVectorComputer {
             double[] gpuResult = tryGpuActivation(x, operation);
             if (gpuResult != null) return gpuResult;
         }
-        if (x.length >= HpcConfig.activationMinElements()) {
-            double[] hpcResult = tryHpcActivation(x, operation);
-            if (hpcResult != null) return hpcResult;
-        }
         return delegate.universalOperate(x, operation, additionalParam);
     }
 
@@ -187,21 +170,7 @@ final class GPUDoubleComputer implements IDoubleVectorComputer {
             }
             if (anyGpu) return result;
         }
-        if (x.length > 0 && x[0].length >= HpcConfig.activationMinElements()) {
-            boolean anyHpc = false;
-            double[][] result = new double[x.length][];
-            for (int i = 0; i < x.length; i++) {
-                double[] hpcRow = tryHpcActivation(x[i], operation);
-                if (hpcRow != null) {
-                    result[i] = hpcRow;
-                    anyHpc = true;
-                } else {
-                    anyHpc = false;
-                    break;
-                }
-            }
-            if (anyHpc) return result;
-        }
+
         return delegate.universalOperate(x, operation, additionalParam);
     }
 
@@ -405,36 +374,5 @@ final class GPUDoubleComputer implements IDoubleVectorComputer {
         }
     }
 
-    private static double[] tryHpcActivation(double[] x, UniversalOperation op) {
-        if (!HpcConfig.allowAttempts()) return null;
-        String name = switch (op) {
-            case RELU -> "reluF64";
-            case SIGMOID -> "sigmoidF64";
-            case TANH -> "tanhF64";
-            case GELU -> "geluF64";
-            case EXP -> "expF64";
-            case LOG -> "logF64";
-            case ABS -> "absF64";
-            case SIGN -> "signF64";
-            case SQRT -> "sqrtF64";
-            case SIN -> "sinF64";
-            case COS -> "cosF64";
-            default -> null;
-        };
-        if (name == null) return null;
-        return HpcOptionalRuntime.tryActivationF64(name, x);
-    }
 
-    private static double[] tryHpcBinaryOp(double[] a, double[] b, BinaryOperation op) {
-        if (!HpcConfig.allowAttempts()) return null;
-        String name = switch (op) {
-            case ADD -> "addF64";
-            case SUBTRACT -> "subF64";
-            case MULTIPLY -> "mulF64";
-            case DIVIDE -> "divF64";
-            default -> null;
-        };
-        if (name == null) return null;
-        return HpcOptionalRuntime.tryElementwiseF64(name, a, b);
-    }
 }

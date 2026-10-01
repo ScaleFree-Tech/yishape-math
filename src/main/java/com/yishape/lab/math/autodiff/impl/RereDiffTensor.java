@@ -34,11 +34,6 @@ import com.yishape.lab.math.compute.FloatVectorComputer;
 import com.yishape.lab.math.compute.gpu.GpuActivation;
 import com.yishape.lab.math.compute.gpu.GpuGroupNorm;
 import com.yishape.lab.math.compute.gpu.GpuReduce;
-import com.yishape.lab.math.compute.hpc.HpcCross;
-import com.yishape.lab.math.compute.hpc.HpcGridSample;
-import com.yishape.lab.math.compute.hpc.HpcIm2col;
-import com.yishape.lab.math.compute.hpc.HpcLoss;
-import com.yishape.lab.math.compute.hpc.HpcTrapezoidalScan;
 import com.yishape.lab.math.compute.ops.BinaryOperation;
 import com.yishape.lab.math.compute.ops.BinaryReduceOperation;
 import com.yishape.lab.math.compute.ops.ReduceOperation;
@@ -823,9 +818,15 @@ public class RereDiffTensor implements IDiffTensor {
     @Override
     public IDiffTensor clone() {
         if (!requiresGrad) return toNonDiff(new RereFloatTensor(value.toFloatArray(), shape()));
-        RereDiffTensor cloned = new RereDiffTensor(value.toFloatArray(), shape());
-        cloned.requiresGrad = true;
-        return cloned;
+        // M10: PyTorch semantics — clone is a value copy WITH an identity gradient edge.
+        // The previous detached-leaf clone stopped gradients at the copy and the
+        // original parameter silently never updated.
+        float[] copied = value.toFloatArray();
+        Consumer<RereDiffTensor> bw = self -> {
+            RereDiffTensor input = self.inputs.get(0);
+            input.accGrad(self.grad);
+        };
+        return new RereDiffTensor(copied, shape(), java.util.List.of(this), bw, "clone");
     }
 
     @Override
@@ -906,7 +907,7 @@ public class RereDiffTensor implements IDiffTensor {
     /**
      * Apply native-execution gradients to a set of leaves — the explicit grad-write
      * step paired with the pure (copy-on-execute) native executors
-     * ({@code GpuGraphExecutor.tryExecutePure} / {@code HpcGraphExecutor.tryExecutePure}).
+     * ({@code GpuGraphExecutor.tryExecutePure}; HPC DL 图执行已于 2026-10-01 裁撤).
      *
      * <p>{@code leaves} and {@code grads} must be aligned 1:1 and were already
      * length-validated by the executor. The caller is responsible for grad
@@ -918,10 +919,41 @@ public class RereDiffTensor implements IDiffTensor {
      * @param leaves the leaves to accumulate onto
      * @param grads  per-leaf gradients, aligned 1:1 with {@code leaves}
      */
+    /**
+     * Apply native (GPU/HPC) executor gradients to their leaves.
+     *
+     * <p><b>Accumulation contract</b> (PyTorch-compatible, consistent with CPU
+     * {@code backward()} since audit C3): gradients are ADDED to any existing leaf
+     * gradients. Callers must {@code zeroGradient()} at the start of each accumulation
+     * window (the dl Trainer does this per batch) — otherwise effective learning rate
+     * grows with the step count.
+     *
+     * <p><b>Fails loudly</b> (M27/L1/H22): grad-count mismatch, per-leaf length mismatch,
+     * and NaN/Inf gradients are rejected with an exception instead of silently applying a
+     * partial set or poisoning the parameters with corrupt native output.
+     */
     public static void applyNativeGrads(java.util.List<RereDiffTensor> leaves, java.util.List<float[]> grads) {
-        int n = Math.min(leaves.size(), grads.size());
-        for (int i = 0; i < n; i++) {
-            leaves.get(i).accGrad(grads.get(i));
+        if (grads.size() != leaves.size()) {
+            throw new IllegalStateException("applyNativeGrads: " + grads.size()
+                    + " gradient(s) for " + leaves.size()
+                    + " leaf(s) — refusing to apply a partial/mismatched set");
+        }
+        for (int i = 0; i < leaves.size(); i++) {
+            float[] g = grads.get(i);
+            if (g == null) continue;
+            long expect = leaves.get(i).value.totalSize();
+            if (g.length != expect) {
+                throw new IllegalStateException("applyNativeGrads: gradient[" + i + "] length "
+                        + g.length + " != leaf[" + i + "] size " + expect);
+            }
+            for (int j = 0; j < g.length; j++) {
+                if (Float.isNaN(g[j]) || Float.isInfinite(g[j])) {
+                    throw new IllegalStateException("applyNativeGrads: gradient[" + i
+                            + "] contains NaN/Inf at index " + j
+                            + " — native backend produced corrupt gradients; refusing to poison parameters");
+                }
+            }
+            leaves.get(i).accGrad(g);
         }
     }
 
@@ -1053,7 +1085,8 @@ GPU/HPC dispatch unchanged.
                 x.accGradFromPooled(dxBuf, m);
             };
             RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("square", "sum"));
-            r.exportShape = x.shape();
+            // H21: fused full-reduce nodes have value shape [1] — do NOT override exportShape
+            // with the INPUT shape (backend buffer allocation would mismatch by totalSize).
             // Symbolic backward for tape-of-tape: d/dx 2*x = 2, use x_ref for
             // chain-rule propagation. 2.0 * g broadcast via scalar-op mul.
             RereDiffTensor xRefSq = x;
@@ -1069,7 +1102,8 @@ GPU/HPC dispatch unchanged.
                 x.accGradFromPooled(dxBuf, m);
             };
             RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("relu", "sum"));
-            r.exportShape = x.shape();
+            // H21: fused full-reduce nodes have value shape [1] — do NOT override exportShape
+            // with the INPUT shape (backend buffer allocation would mismatch by totalSize).
             float[] reluFactor = new float[m];
             for (int i = 0; i < m; i++) reluFactor[i] = xData[i] > 0 ? 1.0f : 0.0f;
             // tape-of-tape: d²relu/dx² = 0. Connect factor to x via mul(0)
@@ -1092,7 +1126,8 @@ GPU/HPC dispatch unchanged.
                 x.accGradFromPooled(dxBuf, m);
             };
             RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("exp", "sum"));
-            r.exportShape = x.shape();
+            // H21: fused full-reduce nodes have value shape [1] — do NOT override exportShape
+            // with the INPUT shape (backend buffer allocation would mismatch by totalSize).
             // tape-of-tape: d²(exp(x)·sum)/dx² = exp(x). Use x.exp() to preserve
             // graph connection for MixedMode.hvp().
             RereDiffTensor xRefExp = x;
@@ -1109,7 +1144,8 @@ GPU/HPC dispatch unchanged.
                 x.accGradFromPooled(dxBuf, m);
             };
             RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("sigmoid", "sum"));
-            r.exportShape = x.shape();
+            // H21: fused full-reduce nodes have value shape [1] — do NOT override exportShape
+            // with the INPUT shape (backend buffer allocation would mismatch by totalSize).
             // tape-of-tape: d²σ(x)/dx² = σ(x)(1-σ(x))(1-2σ(x)).
             // Use tensor ops on x so MixedMode.hvp() gradients flow back.
             RereDiffTensor xRefSig = x;
@@ -1131,7 +1167,8 @@ GPU/HPC dispatch unchanged.
                 x.accGradFromPooled(grad, m);
             };
             RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("abs", "sum"));
-            r.exportShape = x.shape();
+            // H21: fused full-reduce nodes have value shape [1] — do NOT override exportShape
+            // with the INPUT shape (backend buffer allocation would mismatch by totalSize).
             // d²abs/dx² = 0 (Dirac delta at x=0, zero everywhere else).
             // Zeroed via mul(0); factor values are irrelevant except x=0 convention.
             // tape-of-tape: d²abs/dx² = 0. Connect factor to x via mul(0).
@@ -1153,7 +1190,8 @@ GPU/HPC dispatch unchanged.
                 x.accGradFromPooled(dxBuf, m);
             };
             RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("tanh", "sum"));
-            r.exportShape = x.shape();
+            // H21: fused full-reduce nodes have value shape [1] — do NOT override exportShape
+            // with the INPUT shape (backend buffer allocation would mismatch by totalSize).
             // tape-of-tape: d²tanh(x)/dx² = -2·tanh(x)·(1-tanh²(x)).
             // Use tensor ops on x so MixedMode.hvp() gradients flow back.
             RereDiffTensor xRefTanh = x;
@@ -1180,7 +1218,8 @@ GPU/HPC dispatch unchanged.
                 x.accGradFromPooled(dxBuf, m);
             };
             RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("silu", "sum"));
-            r.exportShape = x.shape();
+            // H21: fused full-reduce nodes have value shape [1] — do NOT override exportShape
+            // with the INPUT shape (backend buffer allocation would mismatch by totalSize).
             // tape-of-tape: use tensor ops on x so MixedMode.hvp() gradients flow back.
             RereDiffTensor xRefSilu = x;
             r.symbolicBackwardFn = g -> {
@@ -1198,7 +1237,8 @@ GPU/HPC dispatch unchanged.
                 x.accGradFromPooled(dxBuf, m);
             };
             RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("log", "sum"));
-            r.exportShape = x.shape();
+            // H21: fused full-reduce nodes have value shape [1] — do NOT override exportShape
+            // with the INPUT shape (backend buffer allocation would mismatch by totalSize).
             // tape-of-tape: d²log(x)/dx² = -1/x². Use x.reciprocal() so
             // MixedMode.hvp() gradients flow back through the symbolic graph.
             RereDiffTensor xRefLog = x;
@@ -1217,7 +1257,8 @@ GPU/HPC dispatch unchanged.
                 x.accGradFromPooled(dxBuf, m);
             };
             RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("pow", "sum"));
-            r.exportShape = x.shape();
+            // H21: fused full-reduce nodes have value shape [1] — do NOT override exportShape
+            // with the INPUT shape (backend buffer allocation would mismatch by totalSize).
             r.scalarParam = scalarP;  // op parameter (exponent), NOT batchSize
             // Symbolic backward for tape-of-tape: d/dx n*x^(n-1)
             // Use the original input tensor x_ref so second derivatives flow back.
@@ -1256,7 +1297,8 @@ GPU/HPC dispatch unchanged.
                 x.accGradFromPooled(dxBuf, m);
             };
             RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("gelu", "sum"));
-            r.exportShape = x.shape();
+            // H21: fused full-reduce nodes have value shape [1] — do NOT override exportShape
+            // with the INPUT shape (backend buffer allocation would mismatch by totalSize).
             RereDiffTensor xRefGelu = x;
             r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(xRefGelu.mul(0.0f).add(IDiffTensor.constantTensor(geluFactor, geluShape)))};
             return r;
@@ -1281,7 +1323,8 @@ GPU/HPC dispatch unchanged.
                 x.accGradFromPooled(dxBuf, m);
             };
             RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("mish", "sum"));
-            r.exportShape = x.shape();
+            // H21: fused full-reduce nodes have value shape [1] — do NOT override exportShape
+            // with the INPUT shape (backend buffer allocation would mismatch by totalSize).
             RereDiffTensor xRefMish = x;
             r.symbolicBackwardFn = g -> new IDiffTensor[]{g.mul(xRefMish.mul(0.0f).add(IDiffTensor.constantTensor(mishFactor, mishShape)))};
             return r;
@@ -1299,7 +1342,8 @@ GPU/HPC dispatch unchanged.
                 x.accGradFromPooled(grad, m);
             };
             RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("sin", "sum"));
-            r.exportShape = x.shape();
+            // H21: fused full-reduce nodes have value shape [1] — do NOT override exportShape
+            // with the INPUT shape (backend buffer allocation would mismatch by totalSize).
             int[] sinShape = x.shape().clone();
             float[] sinFactor = new float[m];
             for (int i = 0; i < m; i++) sinFactor[i] = (float) Math.cos(xData[i]);
@@ -1319,7 +1363,8 @@ GPU/HPC dispatch unchanged.
                 x.accGradFromPooled(grad, m);
             };
             RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("cos", "sum"));
-            r.exportShape = x.shape();
+            // H21: fused full-reduce nodes have value shape [1] — do NOT override exportShape
+            // with the INPUT shape (backend buffer allocation would mismatch by totalSize).
             int[] cosShape = x.shape().clone();
             float[] cosFactor = new float[m];
             for (int i = 0; i < m; i++) cosFactor[i] = (float)(-Math.sin(xData[i]));
@@ -1338,7 +1383,8 @@ GPU/HPC dispatch unchanged.
                 x.accGradFromPooled(dxBuf, m);
             };
             RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("leakyRelu", "sum"));
-            r.exportShape = x.shape();
+            // H21: fused full-reduce nodes have value shape [1] — do NOT override exportShape
+            // with the INPUT shape (backend buffer allocation would mismatch by totalSize).
             int[] lrShape = x.shape().clone();
             float[] lrFactor = new float[m];
             for (int i = 0; i < m; i++) lrFactor[i] = xData[i] >= 0 ? 1.0f : (float) a;
@@ -1357,7 +1403,8 @@ GPU/HPC dispatch unchanged.
                 x.accGradFromPooled(dxBuf, m);
             };
             RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("elu", "sum"));
-            r.exportShape = x.shape();
+            // H21: fused full-reduce nodes have value shape [1] — do NOT override exportShape
+            // with the INPUT shape (backend buffer allocation would mismatch by totalSize).
             int[] eluShape = x.shape().clone();
             float[] eluFactor = new float[m];
             for (int i = 0; i < m; i++) eluFactor[i] = xData[i] >= 0 ? 1.0f : (float)(a * Math.exp(xData[i]));
@@ -1377,7 +1424,8 @@ GPU/HPC dispatch unchanged.
                 x.accGradFromPooled(dxBuf, m);
             };
             RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("selu", "sum"));
-            r.exportShape = x.shape();
+            // H21: fused full-reduce nodes have value shape [1] — do NOT override exportShape
+            // with the INPUT shape (backend buffer allocation would mismatch by totalSize).
             int[] seluShape = x.shape().clone();
             float[] seluFactor = new float[m];
             for (int i = 0; i < m; i++)
@@ -1400,7 +1448,8 @@ GPU/HPC dispatch unchanged.
                 x.accGradFromPooled(grad, m);
             };
             RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("softplus", "sum"));
-            r.exportShape = x.shape();
+            // H21: fused full-reduce nodes have value shape [1] — do NOT override exportShape
+            // with the INPUT shape (backend buffer allocation would mismatch by totalSize).
             int[] spShape = x.shape().clone();
             float[] spFactor = new float[m];
             for (int i = 0; i < m; i++) spFactor[i] = (float)(1.0 / (1.0 + Math.exp(-bxData[i])));
@@ -1420,7 +1469,8 @@ GPU/HPC dispatch unchanged.
                 x.accGradFromPooled(dxBuf, m);
             };
             RereDiffTensor r = new RereDiffTensor(new float[]{(float) total}, new int[]{1}, List.of(x), bw, GraphOpSchema.FusedTag.of("hardtanh", "sum"));
-            r.exportShape = x.shape();
+            // H21: fused full-reduce nodes have value shape [1] — do NOT override exportShape
+            // with the INPUT shape (backend buffer allocation would mismatch by totalSize).
             int[] htShape = x.shape().clone();
             float[] htFactor = new float[m];
             for (int i = 0; i < m; i++) htFactor[i] = (xData[i] >= mn && xData[i] <= mx) ? 1.0f : 0.0f;
@@ -1845,6 +1895,21 @@ GPU/HPC dispatch unchanged.
     @Override public IDiffTensor hardtanh(float minVal, float maxVal) { return DiffTensorUnary.hardtanh(this, minVal, maxVal); }
     @Override public IDiffTensor dropout(float p) { return DiffTensorUnary.dropout(this, p); }
 
+    @Override public IDiffTensor dropout(float p, boolean training) {
+        // M5: eval mode is an identity passthrough — no mask, no randomness, and the
+        // graph edge stays intact (previously eval inference also dropped elements,
+        // making validation metrics noisy and model selection unreliable).
+        if (!training) return this;
+        return DiffTensorUnary.dropout(this, p);
+    }
+
+    @Override
+    public IDiffTensor batchNorm(IDiffTensor gamma, IDiffTensor beta, float eps,
+            float[] runningMean, float[] runningVar, float momentum, boolean training) {
+        return DiffTensorNormNN.batchNorm(this, gamma, beta, eps,
+                runningMean, runningVar, momentum, training);
+    }
+
     // ==================== Element-wise binary ops — scalar ====================
 
     @Override public IDiffTensor add(float scalar) { return DiffTensorBinary.add(this, scalar); }
@@ -2198,6 +2263,7 @@ GPU/HPC dispatch unchanged.
     // ==================== Phase 3: Pooling ====================
 
     @Override public IDiffTensor maxPool2d(int kH, int kW, int stride, int padding) { return DiffTensorPooling.maxPool2d(this, kH, kW, stride, padding); }
+    @Override public IDiffTensor maxPool2dNhwc(int kH, int kW, int stride, int padding) { return DiffTensorPooling.maxPool2dNhwc(this, kH, kW, stride, padding); }
 
     @Override public IDiffTensor avgPool2d(int kH, int kW, int stride, int padding) { return DiffTensorPooling.avgPool2d(this, kH, kW, stride, padding); }
 

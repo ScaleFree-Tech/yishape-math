@@ -30,7 +30,7 @@ import static com.yishape.lab.math.compute.ops.UniversalOperation.TANH;
 import com.yishape.lab.util.YishapeLogger;
 
 /**
- * GPU vmap backend. Wraps a delegate (HpcVMap, SimdVMap, or SisdVMap).
+ * GPU vmap backend. Wraps a delegate (SimdVMap or SisdVMap).
  * Tries GPU native for all operations; falls through to the delegate on failure.
  *
  * <p>GPU provides native batched reduction ({@code outer/inner} semantics),

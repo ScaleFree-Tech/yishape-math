@@ -168,6 +168,11 @@ public interface IDiffVector extends IFloatVector {
 
     IDiffVector dropout(float p);
 
+    /** Dropout with explicit training flag (M5): training=false is identity passthrough. */
+    default IDiffVector dropout(float p, boolean training) {
+        return training ? dropout(p) : this;
+    }
+
     IDiffVector abs();
 
     IDiffVector sqrt();

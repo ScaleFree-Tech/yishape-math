@@ -14,11 +14,6 @@ import com.yishape.lab.math.compute.FloatFlatGemm;
 import com.yishape.lab.math.compute.FloatVectorComputer;
 import com.yishape.lab.math.compute.gpu.GpuActivation;
 import com.yishape.lab.math.compute.gpu.GpuReduce;
-import com.yishape.lab.math.compute.hpc.HpcIm2col;
-import com.yishape.lab.math.compute.hpc.HpcLoss;
-import com.yishape.lab.math.compute.hpc.HpcCross;
-import com.yishape.lab.math.compute.hpc.HpcGridSample;
-import com.yishape.lab.math.compute.hpc.HpcTrapezoidalScan;
 import com.yishape.lab.math.compute.ops.UniversalOperation;
 import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.IMatrix;
@@ -206,7 +201,7 @@ public static IDiffTensor ctcLoss(RereDiffTensor tensor, IDiffTensor targets, ID
     int S = targets.shape()[targets.rank() - 1];
 
     // If blank != 0, remap: swap class 0 ↔ blank in logProbs and labels.
-    // Both HpcLoss and CtcLossJava assume blank=0 internally.
+    // CtcLossJava assumes blank=0 internally (HPC CTC 已随 DL 裁撤移除 2026-10-01).
     final boolean needsRemap = (blank != 0);
 
     double totalLoss = 0;
@@ -215,7 +210,13 @@ public static IDiffTensor ctcLoss(RereDiffTensor tensor, IDiffTensor targets, ID
     for (int batch = 0; batch < N; batch++) {
         int inLen = (int) inLenData[batch];
         int tgtLen = (int) tgtLenData[batch];
-        if (inLen <= 0 || inLen > T) inLen = T;
+        if (inLen <= 0 || inLen > T) {
+            // M31: silently rewriting the caller's input length changes the CTC alignment
+            // semantics — surface it instead of quietly training on wrong lengths.
+            com.yishape.lab.util.YishapeLogger.getLogger(DiffTensorDecomp.class)
+                    .warn("ctcLoss: inputLengths[{}]={} out of range (1..{}) — clamped to T", batch, inLen, T);
+            inLen = T;
+        }
 
         // Extract logProbs for this batch: [T, C] row-major → flat [T*C]
         float[] batchLP = new float[T * C];
@@ -253,16 +254,13 @@ public static IDiffTensor ctcLoss(RereDiffTensor tensor, IDiffTensor targets, ID
         boolean ok = com.yishape.lab.math.autodiff.loss.CtcLossJava.tryForwardBackwardFloat(
                 batchLP, labels, tgtLen, inLen, C, lossOut, gradOut);
         if (!ok) {
-            // Fallback to HPC (requires double conversion)
+            // Fallback to the double-precision Java path (HPC CTC 已随 DL 裁撤移除 2026-10-01)
             double[] batchLPd = new double[batchLP.length];
             for (int i = 0; i < batchLP.length; i++) batchLPd[i] = batchLP[i];
             double[] lossOutd = new double[1];
             double[] gradOutd = new double[T * C];
-            ok = HpcLoss.tryCtcForwardBackward(batchLPd, labels, tgtLen, inLen, C, lossOutd, gradOutd);
-            if (!ok) {
-                ok = com.yishape.lab.math.autodiff.loss.CtcLossJava.tryForwardBackward(
-                        batchLPd, labels, tgtLen, inLen, C, lossOutd, gradOutd);
-            }
+            ok = com.yishape.lab.math.autodiff.loss.CtcLossJava.tryForwardBackward(
+                    batchLPd, labels, tgtLen, inLen, C, lossOutd, gradOutd);
             if (ok) {
                 lossOut[0] = (float) lossOutd[0];
                 for (int i = 0; i < gradOutd.length; i++) gradOut[i] = (float) gradOutd[i];
@@ -270,7 +268,7 @@ public static IDiffTensor ctcLoss(RereDiffTensor tensor, IDiffTensor targets, ID
         }
         if (!ok) {
             throw new IllegalStateException(
-                    "CTC computation failed: both HPC native and Java fallback returned false.");
+                    "CTC computation failed: both Java float and double paths returned false.");
         }
 
         // Un-remap gradients: swap columns 0 and blank back
@@ -315,11 +313,24 @@ public static IDiffTensor ctcLoss(RereDiffTensor tensor, IDiffTensor targets, ID
 
     List<RereDiffTensor> inputs = new ArrayList<>();
     inputs.add(tensor);
-    inputs.add((RereDiffTensor) targets);
-    inputs.add((RereDiffTensor) inputLengths);
-    inputs.add((RereDiffTensor) targetLengths);
+    // M30: targets/lengths are discrete metadata — must not participate as differentiable
+    // leaves (§7b: constants mislabeled as variables trip the IC5 grad-assert hook and
+    // waste graph traversal). Unwrap non-RereDiffTensor impls to non-diff carriers.
+    inputs.add(nonDiffCarrier(targets, "ctcLoss targets"));
+    inputs.add(nonDiffCarrier(inputLengths, "ctcLoss inputLengths"));
+    inputs.add(nonDiffCarrier(targetLengths, "ctcLoss targetLengths"));
 
     return new RereDiffTensor(lossArr, new int[]{1}, inputs, bw, "ctcLoss");
 }
 
+/** M30 helper: non-diff RereDiffTensor carrier for discrete CTC metadata inputs. */
+private static RereDiffTensor nonDiffCarrier(IDiffTensor t, String what) {
+    if (t instanceof RereDiffTensor rt) {
+        rt.setRequiresGrad(false);
+        return rt;
+    }
+    RereDiffTensor c = new RereDiffTensor(t.toFloatArray(), t.shape());
+    c.setRequiresGrad(false);
+    return c;
+}
 }

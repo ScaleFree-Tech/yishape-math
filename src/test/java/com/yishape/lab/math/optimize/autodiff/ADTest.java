@@ -13,7 +13,7 @@ import com.yishape.lab.math.linalg.IDoubleVector;
 
 public class ADTest {
 
-    private static final float TOL = 1e-10f;
+    private static final float TOL = 1e-5f;  // float32 precision
 
     @Test
     void testPowerGradient() {

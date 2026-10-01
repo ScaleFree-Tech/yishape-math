@@ -387,6 +387,7 @@ public final class BatchedDiffTensor implements IDiffTensor {
     @Override public IDiffTensor diceLoss(IDiffTensor target, float smooth) { return wrap(data.diceLoss(target, smooth)); }
     @Override public IDiffTensor nllLoss(IDiffTensor target, int classDim) { return wrap(data.nllLoss(target, shift(classDim))); }
     @Override public IDiffTensor maxPool2d(int kH, int kW, int stride, int padding) { return wrap(data.maxPool2d(kH, kW, stride, padding)); }
+    @Override public IDiffTensor maxPool2dNhwc(int kH, int kW, int stride, int padding) { return wrap(data.maxPool2dNhwc(kH, kW, stride, padding)); }
     @Override public IDiffTensor avgPool2d(int kH, int kW, int stride, int padding) { return wrap(data.avgPool2d(kH, kW, stride, padding)); }
     @Override public IDiffTensor adaptiveAvgPool2d(int outH, int outW) { return wrap(data.adaptiveAvgPool2d(outH, outW)); }
     @Override public IDiffTensor oneHot(int numClasses) { return wrap(data.oneHot(numClasses)); }

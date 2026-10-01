@@ -2,8 +2,8 @@ package com.yishape.lab.math.compute;
 
 import com.yishape.lab.math.compute.gpu.GpuConfig;
 import com.yishape.lab.math.compute.gpu.GpuOptionalRuntime;
+import com.yishape.lab.math.compute.hpc.HpcGemm;
 import com.yishape.lab.math.compute.hpc.HpcConfig;
-import com.yishape.lab.math.compute.hpc.HpcIm2col;
 import com.yishape.lab.math.compute.hpc.HpcOptionalRuntime;
 import com.yishape.lab.util.YishapeLogger;
 
@@ -92,7 +92,7 @@ public final class FloatFlatGemm {
             }
         }
         // 1. Try HPC native f32 sgemm (unconditional, matching DoubleFlatGemm).
-        if (HpcIm2col.tryFlatSgemm(m, n, k, a, b, c)) {
+        if (HpcGemm.tryFlatSgemm(m, n, k, a, b, c)) {
             if (logFine) log.debug("flatMmul HPC f32 [{},{}]@[{},{}]", m, k, k, n);
             return c;
         }
@@ -101,7 +101,7 @@ public final class FloatFlatGemm {
             double[] aD = toDouble(a);
             double[] bD = toDouble(b);
             double[] cD = new double[m * n];
-            if (HpcIm2col.tryFlatDgemm(m, n, k, aD, bD, cD)) {
+            if (HpcGemm.tryFlatDgemm(m, n, k, aD, bD, cD)) {
                 toFloatInPlace(cD, c);
                 if (logFine) log.debug("flatMmul HPC f64 [{},{}]@[{},{}]", m, k, k, n);
                 return c;
@@ -142,7 +142,7 @@ public final class FloatFlatGemm {
             }
         }
         // 1. Try HPC native f32 sgemm with transpose
-        if (HpcIm2col.tryFlatSgemmTransp(m, n, k, a, b, c, transp & 1, (transp >> 1) & 1)) {
+        if (HpcGemm.tryFlatSgemmTransp(m, n, k, a, b, c, transp & 1, (transp >> 1) & 1)) {
             return c;
         }
         // 2. If no transpose needed, use full dispatch
@@ -190,7 +190,7 @@ public final class FloatFlatGemm {
         float[] aSlice = java.util.Arrays.copyOfRange(a, aOff, aOff + m * k);
         float[] bSlice = java.util.Arrays.copyOfRange(b, bOff, bOff + k * n);
         // 1. Try HPC native f32 sgemm
-        if (HpcIm2col.tryFlatSgemm(m, n, k, aSlice, bSlice, c)) {
+        if (HpcGemm.tryFlatSgemm(m, n, k, aSlice, bSlice, c)) {
             return c;
         }
         // 2. Try SIMD via reflection
@@ -230,7 +230,7 @@ public final class FloatFlatGemm {
             }
         }
         // 1. Try HPC native f32 sgemm directly into c
-        if (cOff == 0 && HpcIm2col.tryFlatSgemm(m, n, k, a, b, c)) {
+        if (cOff == 0 && HpcGemm.tryFlatSgemm(m, n, k, a, b, c)) {
             if (logFine) log.debug("flatMmul(out) HPC f32 [{},{}]@[{},{}]", m, k, k, n);
             return;
         }
@@ -239,7 +239,7 @@ public final class FloatFlatGemm {
             double[] aD = toDouble(a);
             double[] bD = toDouble(b);
             double[] cD = new double[mn];
-            if (HpcIm2col.tryFlatDgemm(m, n, k, aD, bD, cD)) {
+            if (HpcGemm.tryFlatDgemm(m, n, k, aD, bD, cD)) {
                 toFloatInPlace(cD, c);
                 if (logFine) log.debug("flatMmul(out) HPC f64 [{},{}]@[{},{}]", m, k, k, n);
                 return;
@@ -292,7 +292,7 @@ public final class FloatFlatGemm {
             java.util.Arrays.fill(c, 0.0f);
         }
         // 1. Try HPC native f32 batch sgemm
-        if (HpcIm2col.tryFlatSgemmBatch(batch, m, n, k, a, b, c)) {
+        if (HpcGemm.tryFlatSgemmBatch(batch, m, n, k, a, b, c)) {
             return c;
         }
         // 2. Try SIMD batch via reflection
@@ -416,7 +416,7 @@ public final class FloatFlatGemm {
 
     /** Fused GEMM+ReLU: C = relu(A × B). */
     public static void flatMmulRelu(float[] a, float[] b, float[] cOut, int m, int n, int k) {
-        if (HpcIm2col.tryFlatSgemmRelu(m, n, k, a, b, cOut)) return;
+        if (HpcGemm.tryFlatSgemmRelu(m, n, k, a, b, cOut)) return;
         flatMmul(a, m, k, b, n, cOut, 0);
         for (int i = 0; i < cOut.length; i++) {
             if (cOut[i] < 0) cOut[i] = 0;
@@ -425,7 +425,7 @@ public final class FloatFlatGemm {
 
     /** Fused GEMM+GELU: C = gelu(A × B). */
     public static void flatMmulGelu(float[] a, float[] b, float[] cOut, int m, int n, int k) {
-        if (HpcIm2col.tryFlatSgemmGelu(m, n, k, a, b, cOut)) return;
+        if (HpcGemm.tryFlatSgemmGelu(m, n, k, a, b, cOut)) return;
         flatMmul(a, m, k, b, n, cOut, 0);
         for (int i = 0; i < cOut.length; i++) {
             float x = cOut[i];
@@ -436,7 +436,7 @@ public final class FloatFlatGemm {
 
     /** Fused GEMM+SiLU: C = silu(A × B) = (A×B) * sigmoid(A×B). */
     public static void flatMmulSilu(float[] a, float[] b, float[] cOut, int m, int n, int k) {
-        if (HpcIm2col.tryFlatSgemmSilu(m, n, k, a, b, cOut)) return;
+        if (HpcGemm.tryFlatSgemmSilu(m, n, k, a, b, cOut)) return;
         flatMmul(a, m, k, b, n, cOut, 0);
         for (int i = 0; i < cOut.length; i++) {
             float x = cOut[i];

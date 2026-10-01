@@ -566,7 +566,7 @@ public class Phase2_5OpsTest {
 
     @Test public void testDepthwiseConv1dNumericalGradient() {
         // Finite-difference verification of weight gradient.
-        double eps = 1e-5;
+        double eps = 1e-3; // f32 finite-difference: 1e-5 is at float32 resolution limits
         IDiffTensor x = AD.leafTensor(new double[]{1, 2, 3, 4, 5}, 1, 1, 5);
         IDiffTensor w = AD.leafTensor(new double[]{0.5, 1.0, 0.5}, 1, 3);
         IDiffTensor y = x.depthwiseConv1d(w, 1, 0);
@@ -583,7 +583,7 @@ public class Phase2_5OpsTest {
         double fMinus = yMinus.sum().get(0);
 
         double numericalDw = (fPlus - fMinus) / (2 * eps);
-        assertEquals(numericalDw, analyticalDw[1], 1e-4);
+        assertEquals(numericalDw, analyticalDw[1], 5e-3);
     }
 
     // ==================== Phase 5: interpolate ====================
@@ -651,7 +651,7 @@ public class Phase2_5OpsTest {
         IDiffTensor x = AD.leafTensor(new double[]{2, 1, 1, 2}, 2, 2);
         IDiffTensor ld = x.logDet();
         assertEquals(1, ld.totalSize());
-        assertEquals(Math.log(3), ld.toFloatArray()[0], 1e-8);
+        assertEquals(Math.log(3), ld.toFloatArray()[0], 1e-5); // f32 tolerance
     }
 
     @Test public void testLogDetBackward() {
@@ -662,10 +662,10 @@ public class Phase2_5OpsTest {
         assertNotNull(x.grad());
         float[] g = x.grad().toFloatArray();
         // A^{-T} = [[2, -1], [-1, 2]]^T / 3 = [[2/3, -1/3], [-1/3, 2/3]]
-        assertEquals(2.0 / 3.0, g[0], 1e-8);
-        assertEquals(-1.0 / 3.0, g[1], 1e-8);
-        assertEquals(-1.0 / 3.0, g[2], 1e-8);
-        assertEquals(2.0 / 3.0, g[3], 1e-8);
+        assertEquals(2.0 / 3.0, g[0], 1e-5); // f32 tolerance
+        assertEquals(-1.0 / 3.0, g[1], 1e-5);
+        assertEquals(-1.0 / 3.0, g[2], 1e-5);
+        assertEquals(2.0 / 3.0, g[3], 1e-5);
     }
 
     @Test public void testLogDetSingular() {
@@ -678,7 +678,7 @@ public class Phase2_5OpsTest {
     @Test public void testLogDetConstant() {
         IDiffTensor c = AD.constantTensor(new double[]{2, 1, 1, 2}, 2, 2);
         IDiffTensor ld = c.logDet();
-        assertEquals(Math.log(3), ld.toFloatArray()[0], 1e-8);
+        assertEquals(Math.log(3), ld.toFloatArray()[0], 1e-5); // f32 tolerance
     }
 
     // ==================== Matrix Decomposition: slogDet ====================
@@ -688,16 +688,16 @@ public class Phase2_5OpsTest {
         IDiffTensor x = AD.leafTensor(new double[]{2, 1, 1, 2}, 2, 2);
         IDiffTensor[] res = x.slogDet();
         assertEquals(2, res.length);
-        assertEquals(1.0, res[0].toFloatArray()[0], 1e-8); // sign = +1
-        assertEquals(Math.log(3), res[1].toFloatArray()[0], 1e-8); // log|det|
+        assertEquals(1.0, res[0].toFloatArray()[0], 1e-5); // sign = +1 (f32 tolerance)
+        assertEquals(Math.log(3), res[1].toFloatArray()[0], 1e-5); // log|det|
     }
 
     @Test public void testSlogDetNegativeDet() {
         // A = [[0, 1], [1, 0]], det = -1
         IDiffTensor x = AD.leafTensor(new double[]{0, 1, 1, 0}, 2, 2);
         IDiffTensor[] res = x.slogDet();
-        assertEquals(-1.0, res[0].toFloatArray()[0], 1e-8); // sign = -1
-        assertEquals(0.0, res[1].toFloatArray()[0], 1e-8); // log|det| = log(1) = 0
+        assertEquals(-1.0, res[0].toFloatArray()[0], 1e-5); // sign = -1 (f32 tolerance)
+        assertEquals(0.0, res[1].toFloatArray()[0], 1e-5); // log|det| = log(1) = 0
     }
 
     @Test public void testSlogDetBackward() {
@@ -707,7 +707,7 @@ public class Phase2_5OpsTest {
         res[1].backward(); // backward on logDet part
         assertNotNull(x.grad());
         float[] g = x.grad().toFloatArray();
-        assertEquals(2.0 / 3.0, g[0], 1e-8);
+        assertEquals(2.0 / 3.0, g[0], 1e-5); // f32 tolerance
     }
 
     @Test public void testSlogDetConstant() {
@@ -863,11 +863,14 @@ public class Phase2_5OpsTest {
                 logProbs, labels, labelLen, T, C, javaLoss, javaGrad);
         assertTrue(javaOk, "Java CTC should always succeed");
 
-        // Also try through HpcLoss (may use HPC if available, or Java fallback)
+        // Compare float path against the double-precision Java path
+        // (HPC CTC 已随 HPC DL 裁撤移除 2026-10-01)
+        double[] logProbsD = new double[logProbs.length];
+        for (int i = 0; i < logProbs.length; i++) logProbsD[i] = logProbs[i];
         double[] hpcLoss = new double[1];
         double[] hpcGrad = new double[T * C];
-        boolean hpcOk = com.yishape.lab.math.compute.hpc.HpcLoss.tryCtcForwardBackward(
-                logProbs, labels, labelLen, T, C, hpcLoss, hpcGrad);
+        boolean hpcOk = com.yishape.lab.math.autodiff.loss.CtcLossJava.tryForwardBackward(
+                logProbsD, labels, labelLen, T, C, hpcLoss, hpcGrad);
         if (hpcOk) {
             // HPC may have run via HPC native or Java fallback; compare
             assertEquals(javaLoss[0], hpcLoss[0], 1e-6,

@@ -14,12 +14,8 @@ import com.yishape.lab.math.compute.FloatFlatGemm;
 import com.yishape.lab.math.compute.FloatVectorComputer;
 import com.yishape.lab.math.compute.gpu.GpuActivation;
 import com.yishape.lab.math.compute.gpu.GpuReduce;
-import com.yishape.lab.math.compute.hpc.HpcIm2col;
-import com.yishape.lab.math.compute.hpc.HpcLoss;
-import com.yishape.lab.math.compute.hpc.HpcCross;
-import com.yishape.lab.math.compute.hpc.HpcGridSample;
-import com.yishape.lab.math.compute.hpc.HpcTrapezoidalScan;
 import com.yishape.lab.math.compute.ops.BinaryOperation;
+import com.yishape.lab.math.compute.ops.ReduceOperation;
 import com.yishape.lab.math.compute.ops.UniversalOperation;
 import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.IMatrix;
@@ -119,17 +115,39 @@ public static IDiffTensor logSoftmax(RereDiffTensor tensor, int dim) {
     IDiffTensor sm = DiffTensorSoftmax.softmax(tensor, d);
     if (!(sm instanceof RereDiffTensor rsm)) return tensor.toNonDiff(tensor.value.logSoftmax(d));
 
-    // Compute log(sm) forward, with proper backward
-    float[] smData = rsm.value.toFloatArray();
-    float[] logData = new float[smData.length];
-    for (int i = 0; i < smData.length; i++) logData[i] = (float) Math.log(Math.max(smData[i], 1e-15));
-
     int[] s = tensor.shape();
     int outer = 1;
     for (int i = 0; i < d; i++) outer *= s[i];
     int reduce = s[d];
     int inner = 1;
     for (int i = d + 1; i < tensor.rank(); i++) inner *= s[i];
+
+    // M7: stable log-sum-exp forward — logsoftmax_i = x_i − max − logsumexp(x−max).
+    // The previous exp→log(clamp(sm,1e-15)) floored small log-probs at ≈−34.5 while
+    // backward used the unclamped softmax — forward/backward surfaces diverged on
+    // large-logit inputs. §7a: arithmetic via FloatVectorComputer primitives; the
+    // per-position loops below are memory gather/scatter of a contiguous row slice.
+    FloatVectorComputer lvc = new FloatVectorComputer();
+    float[] xData = tensor.value.toFloatArray();
+    float[] smData = rsm.value.toFloatArray();
+    float[] logData = new float[smData.length];
+    float[] rowBuf = new float[reduce];
+    for (int o = 0; o < outer; o++) {
+        for (int i = 0; i < inner; i++) {
+            for (int r = 0; r < reduce; r++) {
+                rowBuf[r] = xData[(o * reduce + r) * inner + i];
+            }
+            float mx = lvc.reduceOperate(rowBuf, ReduceOperation.MAX);
+            float[] shifted = lvc.binaryOperate(rowBuf, mx, BinaryOperation.SUBTRACT);
+            float[] exps = lvc.universalOperate(shifted, UniversalOperation.EXP, 0f);
+            float sumExp = lvc.reduceOperate(exps, ReduceOperation.SUM);
+            float lse = mx + (float) Math.log(sumExp);
+            float[] logRow = lvc.binaryOperate(rowBuf, lse, BinaryOperation.SUBTRACT);
+            for (int r = 0; r < reduce; r++) {
+                logData[(o * reduce + r) * inner + i] = logRow[r];
+            }
+        }
+    }
 
     int fOuter = outer, fReduce = reduce, fInner = inner;
     float[] fSmData = smData;
@@ -225,8 +243,14 @@ public static IDiffTensor softmaxCrossEntropy(RereDiffTensor tensor, IFloatTenso
         // accgradfrompooled-pooled-buffer-size-mismatch), which would break the
         // length-checked binary op. The result is then copied into the pooled
         // buffer for accGradFromPooled, which reads only [0, m).
-        float[] labelSlice = fLabelData.length == m ? fLabelData
-            : java.util.Arrays.copyOfRange(fLabelData, 0, m);
+        float[] labelSlice = fLabelData;
+        if (fLabelData.length != m) {
+            // M34: the previous copyOfRange silently zero-padded short labels, treating
+            // missing samples as all-negative classes and biasing every gradient.
+            throw new IllegalArgumentException(
+                "softmaxCrossEntropy: label element count " + fLabelData.length
+                + " != logits element count " + m);
+        }
         float[] diff = COMPUTER.binaryOperate(fSoftmax, labelSlice, BinaryOperation.SUBTRACT);
         diff = COMPUTER.binaryOperate(diff, gradScale, BinaryOperation.MULTIPLY);
         System.arraycopy(diff, 0, inGrad, 0, m);

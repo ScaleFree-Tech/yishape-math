@@ -114,9 +114,10 @@ public class RereOnlineAdamW implements IOnlineOptimizer {
 
         for (int i = 0; i < n; i++) {
             float gi = g[i];
-            float mi = beta1 * mArr[i] + oneMinusBeta1 * gi;
+            float mi = Math.fma(beta1, mArr[i], oneMinusBeta1 * gi);
             newM[i] = mi;
-            float vi = beta2 * vArr[i] + oneMinusBeta2 * gi * gi;
+            float giSq = gi * gi;
+            float vi = Math.fma(beta2, vArr[i], oneMinusBeta2 * giSq);
             newV[i] = vi;
             float mHatI = mi * invBeta1Corr;
             float vHatI = vi * invBeta2Corr;
@@ -126,7 +127,7 @@ public class RereOnlineAdamW implements IOnlineOptimizer {
                 vHatI = vMaxI;
             }
             float adamI =(float)( mHatI / (Math.sqrt(vHatI) + epsilon));
-            newP[i] = p[i] - lr * adamI - lrWd * p[i];
+            newP[i] = Math.fma(-lr, adamI, p[i] - lrWd * p[i]);
         }
 
         currentParams = com.yishape.lab.math.linalg.IFloatVector.of(newP);

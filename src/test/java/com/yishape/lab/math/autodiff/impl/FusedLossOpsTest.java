@@ -274,7 +274,7 @@ public class FusedLossOpsTest {
         IDiffTensor pred = AD.leafTensor(new double[]{1.0, 1.0, 1.0, 1.0}, 4);
         IDiffTensor target = AD.leafTensor(new double[]{0.0, 0.0, 0.0, 0.0}, 4);
         target.setRequiresGrad(false);
-        assertEquals(1.0 - 1.0 / 5.0, pred.diceLoss(target, 1.0f).toFloatArray()[0], 1e-10);
+        assertEquals(1.0 - 1.0 / 5.0, pred.diceLoss(target, 1.0f).toFloatArray()[0], 1e-6);
     }
 
     @Test
@@ -282,7 +282,7 @@ public class FusedLossOpsTest {
         IDiffTensor pred = AD.leafTensor(new double[]{1.0, 0.0, 1.0, 0.0}, 4);
         IDiffTensor target = AD.leafTensor(new double[]{1.0, 0.0, 0.0, 0.0}, 4);
         target.setRequiresGrad(false);
-        assertEquals(1.0 - 2.0 / 3.0, pred.diceLoss(target, 0.0f).toFloatArray()[0], 1e-10);
+        assertEquals(1.0 - 2.0 / 3.0, pred.diceLoss(target, 0.0f).toFloatArray()[0], 1e-6);
     }
 
     @Test

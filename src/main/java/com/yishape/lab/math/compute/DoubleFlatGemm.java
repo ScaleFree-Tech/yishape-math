@@ -1,9 +1,9 @@
 package com.yishape.lab.math.compute;
 
+import com.yishape.lab.math.compute.hpc.HpcGemm;
 import com.yishape.lab.math.compute.gpu.GpuConfig;
 import com.yishape.lab.math.compute.gpu.GpuGemm;
 import com.yishape.lab.math.compute.gpu.GpuOptionalRuntime;
-import com.yishape.lab.math.compute.hpc.HpcIm2col;
 import com.yishape.lab.util.YishapeLogger;
 
 import java.lang.invoke.MethodHandle;
@@ -13,7 +13,7 @@ import java.lang.reflect.Method;
 /**
  * Flat GEMM dispatch: HPC native → SIMD (Vector API) → scalar fallback.
  * <p>
- * Follows the same optional-acceleration pattern as {@link com.yishape.lab.math.compute.hpc.HpcIm2col}:
+ * Follows the same optional-acceleration pattern as {@link com.yishape.lab.math.compute.hpc.HpcGemm}:
  * detection is reflection-based so this class loads successfully even when
  * {@code jdk.incubator.vector} is absent.
  */
@@ -81,7 +81,7 @@ public final class DoubleFlatGemm {
                 m, k, k, n, (long) m * n * k, GpuConfig.allowAttempts(), GpuOptionalRuntime.isGpuAvailable());
         }
         // 1. Try HPC native
-        if (HpcIm2col.tryFlatDgemm(m, n, k, a, b, c)) {
+        if (HpcGemm.tryFlatDgemm(m, n, k, a, b, c)) {
             if (logFine) log.debug("flatMmul HPC [{},{}]@[{},{}]", m, k, k, n);
             return c;
         }
@@ -120,7 +120,7 @@ public final class DoubleFlatGemm {
         }
         // 2. Try HPC with transp flags — transpose happens in Rust (auto-vectorized),
         //    eliminating Java-side flatTranspose allocations.
-        if (HpcIm2col.tryFlatDgemmTransp(m, n, k, a, b, c, transp)) {
+        if (HpcGemm.tryFlatDgemmTransp(m, n, k, a, b, c, transp)) {
             if (logFine) log.debug("flatMmulTransp HPC transp [{},{}]@[{},{}] transp={}", m, k, k, n, transp);
             return c;
         }
@@ -190,7 +190,7 @@ public final class DoubleFlatGemm {
             java.util.Arrays.fill(c, 0.0);
         }
         // 1. Try HPC batch native
-        if (HpcIm2col.tryFlatDgemmBatch(batch, m, n, k, a, b, c)) {
+        if (HpcGemm.tryFlatDgemmBatch(batch, m, n, k, a, b, c)) {
             return c;
         }
         // 2. Try SIMD batch via reflection
@@ -221,7 +221,7 @@ public final class DoubleFlatGemm {
             return;
         }
         // 1. Try HPC native
-        if (HpcIm2col.tryFlatDgemm(m, n, k, a, b, out)) {
+        if (HpcGemm.tryFlatDgemm(m, n, k, a, b, out)) {
             if (logFine) log.debug("flatMmul(out) HPC [{},{}]@[{},{}]", m, k, k, n);
             return;
         }
@@ -342,7 +342,7 @@ public final class DoubleFlatGemm {
             throw new IllegalArgumentException("x.length=" + x.length + " != y.length=" + len);
         }
         // 0. Try HPC native (Rust) — only for arrays large enough to justify FFI overhead
-        if (len >= 4096 && com.yishape.lab.math.compute.hpc.HpcNormStats.tryFusedDaxpyInPlace(a, x, b, y)) {
+        if (len >= 4096 && com.yishape.lab.math.compute.hpc.HpcGemm.tryFusedDaxpyInPlace(a, x, b, y)) {
             return;
         }
         // 1. SISD: JIT auto-vectorizes simple counted loops with stable stride
@@ -368,7 +368,7 @@ public final class DoubleFlatGemm {
      */
     public static void flatMmulRelu(double[] a, double[] b, double[] cOut, int m, int n, int k) {
         // Tier 1: HPC native fused kernel (PLANNED)
-        if (com.yishape.lab.math.compute.hpc.HpcIm2col.isFusedGemmReluAvailable()) {
+        if (com.yishape.lab.math.compute.hpc.HpcGemm.isFusedGemmReluAvailable()) {
             int rc = com.yishape.lab.math.hpc.YishapeHpc.flatDgemmRelu(m, n, k, a, b, cOut);
             if (rc == com.yishape.lab.math.hpc.YishapeHpcStatus.OK) return;
         }
@@ -384,7 +384,7 @@ public final class DoubleFlatGemm {
      * Dispatch: HPC native fused kernel → sequential GEMM+GELU.
      */
     public static void flatMmulGelu(double[] a, double[] b, double[] cOut, int m, int n, int k) {
-        if (com.yishape.lab.math.compute.hpc.HpcIm2col.isFusedGemmGeluAvailable()) {
+        if (com.yishape.lab.math.compute.hpc.HpcGemm.isFusedGemmGeluAvailable()) {
             int rc = com.yishape.lab.math.hpc.YishapeHpc.flatDgemmGelu(m, n, k, a, b, cOut);
             if (rc == com.yishape.lab.math.hpc.YishapeHpcStatus.OK) return;
         }
@@ -402,7 +402,7 @@ public final class DoubleFlatGemm {
      * Dispatch: HPC native fused kernel → sequential GEMM+SiLU.
      */
     public static void flatMmulSilu(double[] a, double[] b, double[] cOut, int m, int n, int k) {
-        if (com.yishape.lab.math.compute.hpc.HpcIm2col.isFusedGemmSiluAvailable()) {
+        if (com.yishape.lab.math.compute.hpc.HpcGemm.isFusedGemmSiluAvailable()) {
             int rc = com.yishape.lab.math.hpc.YishapeHpc.flatDgemmSilu(m, n, k, a, b, cOut);
             if (rc == com.yishape.lab.math.hpc.YishapeHpcStatus.OK) return;
         }

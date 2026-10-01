@@ -8,7 +8,7 @@ import java.util.function.Function;
  * Phase 6.1 validation mode — the backward-consistency guard for native graph
  * execution. Counterpart to the existing {@code graphForwardConsistent} forward
  * check: it runs a native pass ({@link GpuGraphExecutor#tryExecutePure} /
- * {@link HpcGraphExecutor#tryExecutePure}) <em>and</em> a CPU
+ * a native executor) <em>and</em> a CPU
  * {@code backward()} on the very same, still-intact graph (possible because the
  * pure native run does not detach), then compares the per-leaf gradients
  * elementwise.
@@ -54,10 +54,6 @@ public final class NativeGraphValidator {
         return validate(root, tolerance, GpuGraphExecutor::tryExecutePure);
     }
 
-    /** Validate against the HPC native backend. */
-    public static Result validateHpc(RereDiffTensor root, double tolerance) {
-        return validate(root, tolerance, HpcGraphExecutor::tryExecutePure);
-    }
 
     /** Vector overload — delegates to the tensor via {@link RereDiffVector#tensor}. */
     public static Result validate(RereDiffVector root, double tolerance) {

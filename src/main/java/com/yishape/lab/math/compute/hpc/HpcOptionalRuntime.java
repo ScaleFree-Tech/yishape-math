@@ -24,7 +24,7 @@ public final class HpcOptionalRuntime {
     private static final Method M_IS_NATIVE;
     private static final Method M_TRY_MATMUL;
 
-    // Cache for dynamic method lookups (tryActivationF64, tryElementwiseF64, etc.)
+    // Cache for dynamic method lookups (linalg result accessors etc.)
     // and result accessor methods (status, lLower, u, etc.)
     // ConcurrentHashMap prohibits null values, so absent methods are tracked
     // separately via ABSENT_METHODS to avoid NPE from computeIfAbsent.
@@ -64,10 +64,6 @@ public final class HpcOptionalRuntime {
     private static final Method M_QR;
     private static final Method M_LU;
     private static final Method M_EIGEN_NONSYMMETRIC;
-    // v0.8.0: autodiff graph execution
-    private static final Method M_EXECUTE_GRAPH;
-    // v0.9.0: binary graph execution (YSGP protocol)
-    private static final Method M_EXECUTE_GRAPH_BINARY;
     // v0.7.0: HNSW
     private static final Method M_HNSW_BUILD;
     private static final Method M_HNSW_ADD;
@@ -153,20 +149,6 @@ public final class HpcOptionalRuntime {
             } catch (ReflectiveOperationException e) {
                 mEigenNonsym = null;
             }
-            // v0.8.0: autodiff graph execution（可选探测）
-            Method mExecuteGraph = null;
-            try {
-                mExecuteGraph = c.getMethod("executeGraph", String.class);
-            } catch (ReflectiveOperationException e) {
-                mExecuteGraph = null;
-            }
-            // v0.9.0: binary graph execution (YSGP protocol)
-            Method mExecuteGraphBinary = null;
-            try {
-                mExecuteGraphBinary = c.getMethod("executeGraphBinary", byte[].class);
-            } catch (ReflectiveOperationException e) {
-                mExecuteGraphBinary = null;
-            }
             // v0.7.0: HNSW（可选探测）
             Method mHnswBuild = null, mHnswAdd = null, mHnswSearch = null,
                     mHnswGet = null, mHnswSize = null, mHnswSetEf = null, mHnswFree = null;
@@ -206,8 +188,6 @@ public final class HpcOptionalRuntime {
             } catch (ReflectiveOperationException e) {
                 mHnswFree = null;
             }
-            M_EXECUTE_GRAPH = mExecuteGraph;
-            M_EXECUTE_GRAPH_BINARY = mExecuteGraphBinary;
             M_HNSW_BUILD = mHnswBuild;
             M_HNSW_ADD = mHnswAdd;
             M_HNSW_SEARCH = mHnswSearch;
@@ -229,8 +209,6 @@ public final class HpcOptionalRuntime {
             M_RESULT_DISTANCES = mResDists;
             M_RESULT_FOUND     = mResFound;
         } else {
-            M_EXECUTE_GRAPH = null;
-            M_EXECUTE_GRAPH_BINARY = null;
             M_HNSW_BUILD = M_HNSW_ADD = M_HNSW_SEARCH = M_HNSW_GET =
                     M_HNSW_SIZE = M_HNSW_SET_EF = M_HNSW_FREE = null;
             M_RESULT_STATUS = M_RESULT_IDS = M_RESULT_DISTANCES = M_RESULT_FOUND = null;
@@ -747,132 +725,8 @@ public final class HpcOptionalRuntime {
         }
     }
 
-    // ===================== v0.8.0: autodiff graph execution =====================
-
-    /**
-     * Execute an autodiff computation graph via native runtime.
-     *
-     * @param graphJson JSON graph definition from {@code GraphExporter.toJson()}
-     * @return array of [loss, grads[0], grads[1], ...] or {@code null} on failure
-     */
-    public static double[][] tryExecuteGraph(String graphJson) {
-        if (M_EXECUTE_GRAPH == null) {
-            return null;
-        }
-        try {
-            Object result = M_EXECUTE_GRAPH.invoke(null, graphJson);
-            if (result == null) return null;
-            // result is YishapeHpc.GraphResult record: loss() → double, grads() → double[][]
-            Class<?> rc = result.getClass();
-            double loss = (Double) cachedMethod(rc, "loss").invoke(result);
-            double[][] grads = (double[][]) cachedMethod(rc, "grads").invoke(result);
-            // M3: sanity-bound the grad count before allocating. A corrupt/huge value
-            // from a malformed native result must not trigger OOM here; reject → null.
-            if (grads == null || grads.length < 0 || grads.length > 1_000_000) {
-                logHpcError("tryExecuteGraph", new IllegalStateException("bad grad count: " + (grads == null ? "null" : grads.length)));
-                return null;
-            }
-            // Return as [loss_array, grad0, grad1, ...]
-            double[][] out = new double[1 + grads.length][];
-            out[0] = new double[] { loss };
-            for (int i = 0; i < grads.length; i++) {
-                out[i + 1] = grads[i];
-            }
-            return out;
-        } catch (ReflectiveOperationException | LinkageError | ClassCastException | NullPointerException e) {
-            logHpcError("tryExecuteGraph", e);
-            return null;
-        }
-    }
-
-    /**
-     * Binary graph execution via YSGP protocol. Returns raw result bytes, or null.
-     */
-    public static byte[] tryExecuteGraphBinary(byte[] data) {
-        if (M_EXECUTE_GRAPH_BINARY == null) {
-            return null;
-        }
-        try {
-            Object out = M_EXECUTE_GRAPH_BINARY.invoke(null, (Object) data);
-            return (out instanceof byte[] b) ? b : null;
-        } catch (ReflectiveOperationException | LinkageError | ClassCastException | NullPointerException e) {
-            logHpcError("tryExecuteGraphBinary", e);
-            return null;
-        }
-    }
-
-    // ==================== Element-wise / activation (f64) ====================
-
-    /**
-     * 尝试通过 HPC 原生库执行一元激活函数（double 版本）。
-     *
-     * @param opName HPC 方法名（如 "reluF64", "sigmoidF64", "geluF64"）
-     * @param input  输入 double 数组
-     * @return 结果 double 数组，失败返回 null
-     */
-    public static double[] tryActivationF64(String opName, double[] input) {
-        if (!isNativeRuntimeAvailable() || HPC == null) return null;
-        Method m = cachedMethod(HPC, opName, double[].class, double[].class);
-        if (m == null) return null;
-        try {
-            double[] out = new double[input.length];
-            int status = (Integer) m.invoke(null, input, out);
-            if (status != 0) return null;
-            return out;
-        } catch (ReflectiveOperationException | LinkageError e) {
-            logHpcError(opName, e);
-            return null;
-        }
-    }
-
-    /**
-     * 尝试通过 HPC 原生库执行一元激活函数。
-     * 内部将 float[] 转为 double[] 调用原生，再转回 float[]。
-     *
-     * @param opName HPC 方法名（如 "reluF64", "sigmoidF64", "geluF64"）
-     * @param input  输入 float 数组
-     * @return 结果 float 数组，失败返回 null
-     */
-    public static float[] tryFloatActivation(String opName, float[] input) {
-        // HPC 无双精度浮点核，float→double→float 转换+三次临时分配抵消任何收益，直接走 SIMD
-        return null;
-    }
-
-    /**
-     * 尝试通过 HPC 原生库执行二元逐元素运算。
-     *
-     * @param opName HPC 方法名（如 "addF64", "mulF64"）
-     * @param a      第一个输入 float 数组
-     * @param b      第二个输入 float 数组
-     * @return 结果 float 数组，失败返回 null
-     */
-    public static float[] tryFloatElementwise(String opName, float[] a, float[] b) {
-        // HPC 无双精度浮点核，float→double→float 转换+临时分配抵消任何收益，直接走 SIMD
-        return null;
-    }
-
-    /**
-     * 尝试通过 HPC 原生库执行二元逐元素运算（double 版本）。
-     *
-     * @param opName HPC 方法名（如 "addF64", "mulF64"）
-     * @param a      第一个输入 double 数组
-     * @param b      第二个输入 double 数组
-     * @return 结果 double 数组，失败返回 null
-     */
-    public static double[] tryElementwiseF64(String opName, double[] a, double[] b) {
-        if (!isNativeRuntimeAvailable() || HPC == null) return null;
-        Method m = cachedMethod(HPC, opName, double[].class, double[].class, double[].class);
-        if (m == null) return null;
-        try {
-            double[] out = new double[a.length];
-            int status = (Integer) m.invoke(null, a, b, out);
-            if (status != 0) return null;
-            return out;
-        } catch (ReflectiveOperationException | LinkageError e) {
-            logHpcError(opName, e);
-            return null;
-        }
-    }
+    // HPC DL 裁撤 2026-10-01：autodiff 图执行与逐元素/激活原生桥已移除
+    // （hpc-dl-ad-removal-plan.md）。HPC 仅保留线性代数/LP/HNSW/优化原语。
 
     public static final class RHnswSearch {
         private final int status;

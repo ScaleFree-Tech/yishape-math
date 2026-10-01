@@ -182,12 +182,13 @@ public final class BinaryProtocol {
             return new GraphResult(Float.NaN, List.of(), null);
         }
 
-        // Check for extended format: has_buf_ids flag after num_grads
-        boolean hasBufIds = false;
-        if (buf.remaining() > 0 && buf.get(buf.position()) == 1) {
-            hasBufIds = true;
-            buf.get(); // consume the has_buf_ids byte
-        }
+        // M38: this method handles the EXTENDED format only (Rust serialize_result_with_buf_ids
+        // writes has_buf_ids=1 after num_grads). The previous peek-guess (position byte == 1)
+        // misfired whenever a standard-format first grad length had low byte 1. Standard
+        // results go through deserializeResult (no flag byte).
+        boolean hasBufIds = buf.remaining() > 0 && buf.get() == 1;
+        // Standard format (has_buf_ids=0): no buf IDs, grad data follows immediately
+        // Extended format (has_buf_ids=1): each grad is followed by a u64 buf ID
 
         List<float[]> grads = new ArrayList<>(Math.min(numGrads, 1024));
         long[] bufIds = hasBufIds ? new long[numGrads] : null;

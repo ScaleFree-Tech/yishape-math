@@ -2141,7 +2141,9 @@ public class SIMDFloatComputer implements IFloatVectorComputer,Serializable {
                 }
             }
         } else {
-            // Blocked SIMD FMA for large matrices
+            // Blocked SIMD FMA for large matrices — register-blocked micro-kernel.
+            // Key optimization: keep C vectors in local variables across the K loop,
+            // reducing memory loads/stores from O(K) to O(1) per output element.
             int blockSize = calculateMatrixBlockSize(m, k, n);
             for (int ii = 0; ii < m; ii += blockSize) {
                 for (int kk = 0; kk < k; kk += blockSize) {
@@ -2151,21 +2153,31 @@ public class SIMDFloatComputer implements IFloatVectorComputer,Serializable {
                         int kEnd = Math.min(kk + blockSize, k);
                         for (int i = ii; i < iEnd; i++) {
                             int aRow = i * k, cRow = i * n;
-                            for (int k2 = kk; k2 < kEnd; k2++) {
-                                float aik = a[aRow + k2];
-                                if (aik == 0f) continue;
-                                int bRow = k2 * n;
-                                FloatVector aikVec = FloatVector.broadcast(PREFERRED_SPECIES, aik);
-                                int j = jj;
-                                for (; j + vl * 2 <= jEnd; j += vl * 2) {
-                                    FloatVector c0 = FloatVector.fromArray(PREFERRED_SPECIES, c, cRow + j);
+                            // Register-blocked micro-kernel: process VL*2 columns at once
+                            // Keep C vectors in locals across K iterations
+                            int j = jj;
+                            for (; j + vl * 2 <= jEnd; j += vl * 2) {
+                                FloatVector c0 = FloatVector.fromArray(PREFERRED_SPECIES, c, cRow + j);
+                                FloatVector c1 = FloatVector.fromArray(PREFERRED_SPECIES, c, cRow + j + vl);
+                                for (int k2 = kk; k2 < kEnd; k2++) {
+                                    float aik = a[aRow + k2];
+                                    if (aik == 0f) continue;
+                                    FloatVector aikVec = FloatVector.broadcast(PREFERRED_SPECIES, aik);
+                                    int bRow = k2 * n;
                                     c0 = aikVec.fma(FloatVector.fromArray(PREFERRED_SPECIES, b, bRow + j), c0);
-                                    c0.intoArray(c, cRow + j);
-                                    FloatVector c1 = FloatVector.fromArray(PREFERRED_SPECIES, c, cRow + j + vl);
                                     c1 = aikVec.fma(FloatVector.fromArray(PREFERRED_SPECIES, b, bRow + j + vl), c1);
-                                    c1.intoArray(c, cRow + j + vl);
                                 }
-                                for (; j < jEnd; j++) c[cRow + j] += aik * b[bRow + j];
+                                c0.intoArray(c, cRow + j);
+                                c1.intoArray(c, cRow + j + vl);
+                            }
+                            // Scalar tail for remaining columns
+                            for (; j < jEnd; j++) {
+                                float sum = c[cRow + j];
+                                for (int k2 = kk; k2 < kEnd; k2++) {
+                                    float aik = a[aRow + k2];
+                                    if (aik != 0f) sum += aik * b[k2 * n + j];
+                                }
+                                c[cRow + j] = sum;
                             }
                         }
                     }
@@ -2381,15 +2393,31 @@ public class SIMDFloatComputer implements IFloatVectorComputer,Serializable {
      * 计算矩阵乘法的最优块大小
      */
     private static int calculateMatrixBlockSize(int m, int n, int p) {
-        // 基于L2缓存大小和矩阵维度计算最优块大小
-        long elementsInL2 = L2_CACHE_SIZE / (Float.BYTES * 3); // 3个矩阵的数据
-        int blockSize = (int) Math.cbrt(elementsInL2 / 3); // 立方根估算
+        // Two-level cache-aware blocking:
+        // L1 (32KB): micro-kernel processes A/C blocks that fit in L1
+        // L2 (256KB): outer loop reuses A/C blocks from L2
+        //
+        // For the micro-kernel, we keep C vectors in registers across K iterations.
+        // The working set per micro-kernel is:
+        //   A row: k floats = 4k bytes
+        //   B block: blockSize * 4 bytes (per K iteration)
+        //   C row: n floats = 4n bytes (kept in registers)
+        //
+        // Target: working set fits in L1 (32KB)
+        long l1Budget = L1_CACHE_SIZE / (Float.BYTES * 2); // A + B per K iteration
+        int microBlock = (int) Math.sqrt(l1Budget);
+        microBlock = Math.max(32, Math.min(microBlock, 128));
 
-        // 限制在合理范围内
-        blockSize = Math.max(32, Math.min(blockSize, 256));
+        // Outer block fits in L2 (A block + B block + C block)
+        long elementsInL2 = L2_CACHE_SIZE / (Float.BYTES * 3);
+        int outerBlock = (int) Math.cbrt(elementsInL2 / 3);
+        outerBlock = Math.max(microBlock, Math.min(outerBlock, 256));
 
-        // 确保是向量长度的倍数
-        return ((blockSize + VECTOR_LENGTH - 1) / VECTOR_LENGTH) * VECTOR_LENGTH;
+        // Ensure both are vector-length multiples
+        microBlock = ((microBlock + VECTOR_LENGTH - 1) / VECTOR_LENGTH) * VECTOR_LENGTH;
+        outerBlock = ((outerBlock + VECTOR_LENGTH - 1) / VECTOR_LENGTH) * VECTOR_LENGTH;
+
+        return outerBlock;
     }
 
     // ===================== Optimized transpose =====================

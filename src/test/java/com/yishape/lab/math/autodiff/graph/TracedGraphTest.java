@@ -10,7 +10,6 @@ import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 import com.yishape.lab.math.autodiff.impl.RereDiffVector;
 import com.yishape.lab.math.compute.gpu.GpuOptionalRuntime;
 import com.yishape.lab.math.compute.gpu.GpuSwitch;
-import com.yishape.lab.math.compute.hpc.HpcOptionalRuntime;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
@@ -49,13 +48,11 @@ import static org.junit.jupiter.api.Assertions.*;
 public class TracedGraphTest {
 
     private static boolean gpuPresent;
-    private static boolean hpcPresent;
 
     @BeforeAll
     static void detect() {
         System.setProperty("yishape.gpu.minElements", "0");
         gpuPresent = GpuOptionalRuntime.isGpuAvailable();
-        hpcPresent = HpcOptionalRuntime.isNativeRuntimeAvailable();
         GpuGraphExecutor.resetCooldown();
     }
 
@@ -183,26 +180,6 @@ public class TracedGraphTest {
         assertArrayEquals(new float[]{3, 4, 5}, traceGradW, 1e-4f);
     }
 
-    /** HPC mirror of {@link #traceReplayGradIdentityGpu}. */
-    @Test
-    void traceReplayGradIdentityHpc() {
-        if (!hpcPresent) return;
-        IDiffVector w = AD.vector(new double[]{2, 2, 2});
-        IDiffVector x = AD.vector(new double[]{3, 4, 5});
-        RereDiffVector loss = lossOf(w, x);
-        RereDiffTensor wT = ((RereDiffVector) w).tensor;
-
-        GraphTrace trace = GraphTracer.record(loss.tensor);
-        assertNotNull(trace);
-
-        NativeGraphResult rEager = HpcGraphExecutor.tryExecutePure(loss);
-        if (rEager == null) return; // HPC graph path may decline this op set
-        NativeGraphResult rTrace = HpcGraphExecutor.tryExecutePureFromTrace(trace);
-        assertNotNull(rTrace, "traced HPC replay should succeed when eager did");
-        assertEquals(rEager.loss(), rTrace.loss(), 1e-4);
-        assertArrayEquals(gradForLeaf(rEager, wT), gradForLeaf(rTrace, wT), 1e-4f);
-    }
-
     // ==================== Graceful null (always runs) ====================
 
     /**
@@ -234,12 +211,9 @@ public class TracedGraphTest {
             AD.vector(new double[]{1, 1}), AD.vector(new double[]{2, 2})).tensor);
         cache.store(t);
         assertFalse(cache.isTrusted(), "freshly stored trace is not trusted");
-        assertEquals(3, cache.warmupStepsRemaining());
-        assertFalse(cache.warmupStepPassed());
-        assertEquals(2, cache.warmupStepsRemaining());
-        assertFalse(cache.warmupStepPassed());
+        // WARMUP_STEPS reduced 3→1 (GPU-Adam m/v accumulation needs fewer validation steps)
         assertEquals(1, cache.warmupStepsRemaining());
-        assertTrue(cache.warmupStepPassed(), "third warmup step transitions to trusted");
+        assertTrue(cache.warmupStepPassed(), "first warmup step transitions to trusted");
         assertTrue(cache.isTrusted());
         assertEquals(0, cache.warmupStepsRemaining());
     }
@@ -288,7 +262,7 @@ public class TracedGraphTest {
         assertTrue(cache.hasTraceFor(t.structureHash64()));
         cache.invalidate();
         assertFalse(cache.hasTraceFor(t.structureHash64()));
-        assertEquals(3, cache.warmupStepsRemaining(), "invalidate resets warmup");
+        assertEquals(1, cache.warmupStepsRemaining(), "invalidate resets warmup");
     }
 
     // ==================== helpers ====================

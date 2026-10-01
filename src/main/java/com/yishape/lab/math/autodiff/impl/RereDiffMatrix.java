@@ -515,9 +515,9 @@ public class RereDiffMatrix implements IDiffMatrix, Serializable {
         RereDiffMatrix y = unwrapMatrix(oneHotLabels);
         // softmaxCrossEntropy takes IDoubleTensor labels (constant, not differentiable)
         RereDiffTensor result = (RereDiffTensor) tensor.softmaxCrossEntropy(y.tensor.value(), 1);
-        // Set export shape for graph export
-        int[] shape = tensor.shape();
-        result.setExportShape(new int[]{shape[0], shape[1]});
+        // M21: the fused loss node's logical output is the scalar [1] — do NOT override
+        // exportShape with the input [N,C] (inconsistent with the tensor/sparse entry
+        // points, and Rust buffer allocation keyed on shape product would mismatch).
         return new RereDiffVector(result);
     }
 

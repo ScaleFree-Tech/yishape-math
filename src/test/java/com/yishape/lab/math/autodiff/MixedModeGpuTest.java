@@ -1,7 +1,6 @@
 package com.yishape.lab.math.autodiff;
 
 import com.yishape.lab.math.compute.gpu.GpuOptionalRuntime;
-import com.yishape.lab.math.compute.hpc.HpcOptionalRuntime;
 import com.yishape.lab.math.linalg.IFloatVector;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -39,14 +38,11 @@ public class MixedModeGpuTest {
     private static final double NUM_TOL = 0.1;  // f32: accumulated precision loss in numerical HVP
 
     private static boolean gpuPresent;
-    private static boolean hpcPresent;
 
     @BeforeAll
     static void detect() {
         System.setProperty("yishape.gpu.minElements", "0");
-        System.setProperty("yishape.hpc.minElements", "0");
         gpuPresent = GpuOptionalRuntime.isGpuAvailable();
-        hpcPresent = HpcOptionalRuntime.isNativeRuntimeAvailable();
     }
 
     // ── Numerical HVP reference ───────────────────────────────────────
@@ -87,59 +83,13 @@ public class MixedModeGpuTest {
                 + "\n  analytic  =" + java.util.Arrays.toString(analytic));
     }
 
-    // ── HPC path (validated correct) ──────────────────────────────────
-
-    @Test
-    void hvp_hpcPref_matchesNumerical_sumExp() {
-        assumeTrue(hpcPresent, "HPC not available");
-        double[] x = {0.3, -0.5, 0.8, 1.1};
-        double[] v = {1.0, -2.0, 0.5, 3.0};
-        assertHvpMatchesNumerical("sum(exp(x))", x, v, z -> z.exp().sum(), AD.Backend.HPC);
-    }
-
-    @Test
-    void hvp_hpcPref_matchesNumerical_sumCubic() {
-        assumeTrue(hpcPresent, "HPC not available");
-        double[] x = {0.7, 1.3, -0.9, 0.4};
-        double[] v = {2.0, -1.0, 0.5, 1.5};
-        assertHvpMatchesNumerical("sum(x^3)", x, v, z -> z.pow(3).sum(), AD.Backend.HPC);
-    }
-
-    @Test
-    void hvp_hpcPref_matchesNumerical_dotSelf() {
-        assumeTrue(hpcPresent, "HPC not available");
-        double[] x = {1.0, -2.0, 3.0};
-        double[] v = {0.5, 1.5, -2.0};
-        assertHvpMatchesNumerical("x·x", x, v, z -> z.dot(z), AD.Backend.HPC);
-    }
-
-    @Test
-    void hessian_hpcPref_matchesNumerical() {
-        // Full Hessian via n native HVP calls — exercises repeated native
-        // second-order backwards on the same leaf within one JVM; must not
-        // accumulate residual gradients across columns.
-        assumeTrue(hpcPresent, "HPC not available");
-        double[] x = {0.2, -0.1, 0.4};
-        Function<IDiffVector, IDiffVector> fn = z -> z.exp().sum();
-        float[][] H = MixedMode.hessian(fn, AD.vector(x), AD.Backend.HPC).getData();
-        // H = diag(exp(x)); each column i = H @ e_i.
-        for (int i = 0; i < x.length; i++) {
-            double[] ei = new double[x.length]; ei[i] = 1.0;
-            double[] numerical = numericalHvp(x, ei, fn);
-            for (int j = 0; j < x.length; j++) {
-                assertEquals(numerical[j], (double) H[j][i], NUM_TOL,
-                    "hessian[HPC] H[" + j + "][" + i + "]");
-            }
-        }
-    }
-
     // ── GPU-prefer path (backend-agnostic correctness) ───────────────
 
     @Test
     void hvp_gpuPref_matchesNumerical_sumExp() {
         // Whether GPU executes or falls back to HPC/CPU, the result must
         // match the numerical HVP — this is the silent-wrong-result guard.
-        assumeTrue(gpuPresent || hpcPresent, "no native backend available");
+        assumeTrue(gpuPresent, "GPU not available");
         double[] x = {0.3, -0.5, 0.8, 1.1};
         double[] v = {1.0, -2.0, 0.5, 3.0};
         assertHvpMatchesNumerical("sum(exp(x))", x, v, z -> z.exp().sum(), AD.Backend.GPU);
@@ -147,7 +97,7 @@ public class MixedModeGpuTest {
 
     @Test
     void hvp_gpuPref_matchesNumerical_dotSelf() {
-        assumeTrue(gpuPresent || hpcPresent, "no native backend available");
+        assumeTrue(gpuPresent, "GPU not available");
         double[] x = {1.0, -2.0, 3.0};
         double[] v = {0.5, 1.5, -2.0};
         assertHvpMatchesNumerical("x·x", x, v, z -> z.dot(z), AD.Backend.GPU);
@@ -155,7 +105,7 @@ public class MixedModeGpuTest {
 
     @Test
     void hessian_gpuPref_matchesNumerical() {
-        assumeTrue(gpuPresent || hpcPresent, "no native backend available");
+        assumeTrue(gpuPresent, "GPU not available");
         double[] x = {0.2, -0.1, 0.4};
         Function<IDiffVector, IDiffVector> fn = z -> z.exp().sum();
         float[][] H = MixedMode.hessian(fn, AD.vector(x), AD.Backend.GPU).getData();

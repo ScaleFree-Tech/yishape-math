@@ -208,10 +208,13 @@ public class RereOnlineAdam implements IOnlineOptimizer {
         float wd = weightDecay;
 
         for (int i = 0; i < n; i++) {
-            float gi = g[i] + wd * p[i];
-            float mi = beta1 * mArr[i] + oneMinusBeta1 * gi;
+            // Math.fma(a,b,c) = a*b+c with single rounding — hardware FMA instruction.
+            // Improves precision for the m/v moment updates vs separate mul+add.
+            float gi = Math.fma(wd, p[i], g[i]);
+            float mi = Math.fma(beta1, mArr[i], oneMinusBeta1 * gi);
             newM[i] = mi;
-            float vi = beta2 * vArr[i] + oneMinusBeta2 * gi * gi;
+            float giSq = gi * gi;
+            float vi = Math.fma(beta2, vArr[i], oneMinusBeta2 * giSq);
             newV[i] = vi;
             float vForUpdateI = vi * invBeta2Corr;
             if (amsgrad) {
@@ -219,7 +222,9 @@ public class RereOnlineAdam implements IOnlineOptimizer {
                 newVMax[i] = vMaxI;
                 vForUpdateI = vMaxI;
             }
-            newP[i] = (float)(p[i] - learningRate * (mi * invBeta1Corr) / (Math.sqrt(vForUpdateI) + epsilon));
+            float mCorr = mi * invBeta1Corr;
+            float denom = (float)(Math.sqrt(vForUpdateI) + epsilon);
+            newP[i] = Math.fma(-learningRate, mCorr / denom, p[i]);
         }
 
         currentParams = com.yishape.lab.math.linalg.IFloatVector.of(newP);

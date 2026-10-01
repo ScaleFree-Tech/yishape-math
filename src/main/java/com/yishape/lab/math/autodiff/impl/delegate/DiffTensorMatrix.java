@@ -14,11 +14,6 @@ import com.yishape.lab.math.compute.FloatFlatGemm;
 import com.yishape.lab.math.compute.FloatVectorComputer;
 import com.yishape.lab.math.compute.gpu.GpuActivation;
 import com.yishape.lab.math.compute.gpu.GpuReduce;
-import com.yishape.lab.math.compute.hpc.HpcIm2col;
-import com.yishape.lab.math.compute.hpc.HpcLoss;
-import com.yishape.lab.math.compute.hpc.HpcCross;
-import com.yishape.lab.math.compute.hpc.HpcGridSample;
-import com.yishape.lab.math.compute.hpc.HpcTrapezoidalScan;
 import com.yishape.lab.math.compute.ops.UniversalOperation;
 import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.IMatrix;
@@ -77,8 +72,10 @@ public static IDiffTensor mmul(RereDiffTensor tensor, IFloatTensor other) {
     // execution (mmul node had fewer than2 inputs → "missing inputs" error).
     List<RereDiffTensor> inputs = new ArrayList<>();
     inputs.add(tensor);
-    RereDiffTensor otherNode = (RereDiffTensor) other;  // safe: mmul callers always pass RereDiffTensor
-    inputs.add(otherNode);
+    // other may be RereFloatTensor (via toDouble conversion) in vmap paths;
+    // bNeedsGrad is only true when other instanceof IDiffTensor, so inputs[1] is
+    // never accessed in backward when other is non-diff.
+    inputs.add(other instanceof RereDiffTensor rdt ? rdt : tensor);
 
     int fM = M, fK = K, fN = N;
     Consumer<RereDiffTensor> bw = self -> {
@@ -144,8 +141,10 @@ public static IDiffTensor bmm(RereDiffTensor tensor, IFloatTensor other) {
     // Always include both operands in inputs for GPU/HPC graph serialization.
     List<RereDiffTensor> inputs = new ArrayList<>();
     inputs.add(tensor);
-    RereDiffTensor otherNode = (RereDiffTensor) other;
-    inputs.add(otherNode);
+    // other may be RereFloatTensor (via toDouble conversion) when called from vmap;
+    // bNeedsGrad is only true when other instanceof IDiffTensor, so inputs[1] is
+    // never accessed in backward when other is non-diff.
+    inputs.add(other instanceof RereDiffTensor rdt ? rdt : tensor);
 
     int fB = B, fM = M, fK = K, fN = N;
     Consumer<RereDiffTensor> bw = self -> {
@@ -221,9 +220,51 @@ public static IDiffTensor einsum(RereDiffTensor tensor, String subscript, IFloat
 static IDiffTensor einsumPair(RereDiffTensor tensor, String subscript, IDiffTensor other) {
     EinsumParser.EinsumSpec spec = EinsumParser.parse(subscript, tensor.shape(), other.shape());
 
+    // H16: canonicalize operand layouts. The bmm core below slices flat data as
+    // A=[batch|kept|contract] and B=[batch|contract|kept]; that assumption held only
+    // for already-canonical subscripts. Non-canonical orders (e.g. "ji,jk->ik" where
+    // A's contract axis j comes first) silently read the wrong slices — forward values
+    // AND gradients were garbage with no error. permuteA/permuteB produce the
+    // canonical orders; gradients are inverse-permuted back before accGrad.
+    int[] pa = spec.permuteA();
+    int[] pb = spec.permuteB();
+    boolean aCanonical = isIdentityPerm(pa);
+    boolean bCanonical = isIdentityPerm(pb);
+
     if (spec.contractAxes.isEmpty()) {
-        // No contraction: treat as element-wise multiply with broadcasting
-        return tensor.mul(other);
+        // No contraction. If either operand's label order differs from the output
+        // order (e.g. "ij,ji->ij"), permute to output order first, then multiply.
+        // Labels that appear on an input but NOT in the output must be reduced —
+        // that is not element-wise and is not supported here.
+        for (int idx = 0; idx < 2; idx++) {
+            String labels = spec.inputLabels[idx];
+            for (int i = 0; i < labels.length(); i++) {
+                if (spec.outputLabels.indexOf(labels.charAt(i)) < 0) {
+                    throw new UnsupportedOperationException(
+                        "einsum no-contraction path cannot reduce leftover label '"
+                            + labels.charAt(i) + "' in subscript: " + subscript);
+                }
+            }
+        }
+        RereDiffTensor a2;
+        RereDiffTensor b2;
+        {
+            // No-contraction elementwise path: align BOTH operands to the OUTPUT label
+            // order directly. permuteA/permuteB classify every shared axis as "batch"
+            // here (batchAxes = inputs∩output = everything), which yields identity
+            // orders and left "ji" un-transposed ("ij,ji->ij" then tried to mul
+            // [2,3]×[3,2]). Output-order perm is the correct alignment for elementwise.
+            int[] outOrderA = permToOutputOrder(spec.inputLabels[0], spec.outputLabels);
+            int[] outOrderB = permToOutputOrder(spec.inputLabels[1], spec.outputLabels);
+            a2 = isIdentityPerm(outOrderA) ? tensor : permuteDiff(tensor, outOrderA);
+            if (other instanceof RereDiffTensor rdt) {
+                b2 = isIdentityPerm(outOrderB) ? rdt : permuteDiff(rdt, outOrderB);
+            } else {
+                RereDiffTensor carrier = asCarrier(other.detach());
+                b2 = isIdentityPerm(outOrderB) ? carrier : permuteDiff(carrier, outOrderB);
+            }
+        }
+        return a2.mul(b2);
     }
 
     // Empty (scalar) 2-input output (e.g. "ij,jk->"): rewrite to keep non-shared
@@ -257,8 +298,21 @@ static IDiffTensor einsumPair(RereDiffTensor tensor, String subscript, IDiffTens
         return einsumPair(tensor, fullSub, other).sum();
     }
 
+    // Canonicalize operand data layouts for the bmm core.
+    final RereDiffTensor aNode = aCanonical ? tensor : permuteDiff(tensor, pa);
+    final RereDiffTensor bNode;
+    final float[] bValueData;
+    if (other instanceof RereDiffTensor rdt) {
+        bNode = bCanonical ? rdt : permuteDiff(rdt, pb);
+        bValueData = bNode.value.toFloatArray();
+    } else {
+        IFloatTensor bv = other.detach();
+        RereDiffTensor carrier = asCarrier(bv);
+        bNode = bCanonical ? carrier : permuteDiff(carrier, pb);
+        bValueData = bNode.value.toFloatArray();
+    }
+
     // Per-slice batch loop using FloatFlatGemm for forward, custom backward for autodiff.
-    // bmm([B*keptA,1,J]@[B,J,K]) doesn't work because bmm M=1 (not keptA) and batch dims may not broadcast.
     int B = 1, keptA = 1, K = 1;
     for (char c : spec.inputLabels[0].toCharArray()) {
         if (spec.batchAxes.contains(c)) B *= spec.axisSizes.get(c);
@@ -275,10 +329,8 @@ static IDiffTensor einsumPair(RereDiffTensor tensor, String subscript, IDiffTens
         contractSize *= spec.axisSizes.get(c);
     }
 
-    float[] aData = tensor.value.toFloatArray();
-    IFloatTensor bVal = (other instanceof RereDiffTensor rt) ? rt.value
-        : (other instanceof IDiffTensor dt) ? dt.detach() : other;
-    float[] bData = bVal.toFloatArray();
+    float[] aData = aNode.value.toFloatArray();
+    float[] bData = bValueData;
 
     int outTotal = B * keptA * K;
     float[] outData = new float[outTotal];
@@ -296,17 +348,19 @@ static IDiffTensor einsumPair(RereDiffTensor tensor, String subscript, IDiffTens
 
     // Build custom backward — capture final copies for lambda
     final int fB = B, fKeptA = keptA, fK = K, fContractSize = contractSize;
+    final int[] fInvPa = aCanonical ? null : inversePerm(pa);
+    final int[] fInvPb = bCanonical ? null : inversePerm(pb);
+    final int[] fAShape = tensor.shape();
+    final int[] fBShape = other.shape();
     java.util.List<RereDiffTensor> inputs = new java.util.ArrayList<>();
     inputs.add(tensor);
-    // Include other in inputs for GPU/HPC graph serialization if it is a RereDiffTensor.
-    // ConstantDiffTensor (from wrapping a plain IFloatTensor) cannot be cast — skip.
     final RereDiffTensor fOtherNode = (other instanceof RereDiffTensor rdt) ? rdt : null;
     if (fOtherNode != null) inputs.add(fOtherNode);
 
     java.util.function.Consumer<RereDiffTensor> bw = self -> {
         float[] dC = self.grad;
-        float[] dA = new float[aData.length];
-        float[] dB = new float[bData.length];
+        float[] dACan = new float[aData.length];
+        float[] dBCan = new float[bData.length];
 
         for (int bi = 0; bi < fB * fKeptA; bi++) {
             int bj = fB > 1 ? bi / fKeptA : 0;
@@ -314,27 +368,102 @@ static IDiffTensor einsumPair(RereDiffTensor tensor, String subscript, IDiffTens
             float[] bSlice = java.util.Arrays.copyOfRange(bData, bj * fContractSize * fK, (bj + 1) * fContractSize * fK);
 
             float[] bT = com.yishape.lab.math.compute.FloatFlatGemm.flatTranspose(bSlice, fContractSize, fK);
-            // dCSlice is [1, fK]; bT is [fK, fContractSize]; dA slice = [1, fContractSize].
             // flatMmul(a, m, k, b, n): m MUST be 1 (one row), not 0 — m=0 yields an empty
-            // product and ArrayIndexOutOfBounds in the arraycopy below. (Pre-existing bug
-            // exposed once a differentiable operand routes backward through einsumPair.)
+            // product and ArrayIndexOutOfBounds in the arraycopy below.
             float[] dASlice = com.yishape.lab.math.compute.FloatFlatGemm.flatMmul(dCSlice, 1, fK, bT, fContractSize);
-            System.arraycopy(dASlice, 0, dA, bi * fContractSize, fContractSize);
+            System.arraycopy(dASlice, 0, dACan, bi * fContractSize, fContractSize);
 
             float[] aSlice = java.util.Arrays.copyOfRange(aData, bi * fContractSize, (bi + 1) * fContractSize);
             float[] aT = com.yishape.lab.math.compute.FloatFlatGemm.flatTranspose(aSlice, 1, fContractSize);
             float[] dBSlice = com.yishape.lab.math.compute.FloatFlatGemm.flatMmul(aT, fContractSize, 1, dCSlice, fK);
             int dBOff = bj * fContractSize * fK;
             for (int i = 0; i < fContractSize * fK; i++) {
-                dB[dBOff + i] += dBSlice[i];
+                dBCan[dBOff + i] += dBSlice[i];
             }
         }
 
+        // H16: inverse-permute canonical gradients back to the operands' original layouts.
+        float[] dA = fInvPa == null ? dACan : permuteData(dACan, shapeOf(aNode, fAShape), fInvPa, fAShape);
+        float[] dB = fInvPb == null ? dBCan : permuteData(dBCan, shapeOf(bNode, fBShape), fInvPb, fBShape);
         if (tensor.requiresGrad) tensor.accGrad(dA);
         if (fOtherNode != null && fOtherNode.requiresGrad) fOtherNode.accGrad(dB);
     };
 
     return new RereDiffTensor(outData, outShape, inputs, bw, "einsum");
+}
+
+/** H16: permutation aligning an input's axes to the output label order. */
+private static int[] permToOutputOrder(String inputLabels, String outputLabels) {
+    int[] order = new int[outputLabels.length()];
+    for (int k = 0; k < outputLabels.length(); k++) {
+        int pos = inputLabels.indexOf(outputLabels.charAt(k));
+        if (pos < 0) {
+            throw new UnsupportedOperationException(
+                "einsum output label '" + outputLabels.charAt(k)
+                + "' missing from input '" + inputLabels + "'");
+        }
+        order[k] = pos;
+    }
+    return order;
+}
+
+/** H16: true when the permutation is the identity. */
+private static boolean isIdentityPerm(int[] perm) {
+    for (int i = 0; i < perm.length; i++) {
+        if (perm[i] != i) return false;
+    }
+    return true;
+}
+
+/** H16: inverse permutation — inv[perm[k]] = k. */
+private static int[] inversePerm(int[] perm) {
+    int[] inv = new int[perm.length];
+    for (int k = 0; k < perm.length; k++) inv[perm[k]] = k;
+    return inv;
+}
+
+/** H16: non-diff carrier from a detached IFloatTensor value. */
+private static RereDiffTensor asCarrier(IFloatTensor t) {
+    RereDiffTensor c = new RereDiffTensor(t.toFloatArray(), t.shape());
+    c.setRequiresGrad(false);
+    return c;
+}
+
+/** H16: differentiable permute node (identity-gradient via DiffTensorView permute). */
+private static RereDiffTensor permuteDiff(RereDiffTensor t, int[] perm) {
+    return (RereDiffTensor) t.permute(perm);
+}
+
+/** H16: static shape lookup (canonical node keeps the original logical shape). */
+private static int[] shapeOf(RereDiffTensor t, int[] fallback) {
+    int[] s = t.shape();
+    return s != null ? s : fallback;
+}
+
+/**
+ * H16: permute flat data from layout {@code srcShape} to layout
+ * {@code srcShape[perm]} (axis k of the result = axis perm[k] of the source).
+ */
+private static float[] permuteData(float[] src, int[] srcShape, int[] perm, int[] unusedOriginal) {
+    int[] dstShape = new int[perm.length];
+    for (int k = 0; k < perm.length; k++) dstShape[k] = srcShape[perm[k]];
+    int total = 1;
+    for (int d : dstShape) total *= d;
+    float[] dst = new float[total];
+    int[] srcIdx = new int[perm.length];
+    int[] dstIdx = new int[perm.length];
+    for (int flat = 0; flat < total; flat++) {
+        int rem = flat;
+        for (int k = perm.length - 1; k >= 0; k--) {
+            dstIdx[k] = rem % dstShape[k];
+            rem /= dstShape[k];
+        }
+        for (int k = 0; k < perm.length; k++) srcIdx[perm[k]] = dstIdx[k];
+        int srcFlat = 0;
+        for (int k = 0; k < srcShape.length; k++) srcFlat = srcFlat * srcShape[k] + srcIdx[k];
+        dst[flat] = src[srcFlat];
+    }
+    return dst;
 }
 
 static IDiffTensor einsumSingle(RereDiffTensor tensor, String subscript) {

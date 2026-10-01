@@ -309,10 +309,27 @@ public static IDiffTensor prod(RereDiffTensor tensor, int dim, boolean keepdim) 
             for (int i = 0; i < fInner; i++) {
                 float prodVal = savedResult[o * fInner + i];
                 float gi = self.grad[o * fInner + i];
+                // M8: when the group contains zeros, Π/x is 0/0 at the zero indices.
+                // Exactly one zero → its true gradient is the product of the REST;
+                // two or more zeros → every gradient is genuinely 0.
+                int zeroCount = 0;
+                int zeroR = -1;
+                float nonzeroProd = 1.0f;
+                for (int r = 0; r < fReduce; r++) {
+                    float xv = savedVals[(o * fReduce + r) * fInner + i];
+                    if (xv == 0.0f) { zeroCount++; zeroR = r; }
+                    else nonzeroProd *= xv;
+                }
                 for (int r = 0; r < fReduce; r++) {
                     int idx = (o * fReduce + r) * fInner + i;
                     float xi = savedVals[idx];
-                    inGrad[idx] = (xi != 0.0f) ? gi * prodVal / xi : 0.0f;
+                    if (zeroCount == 0) {
+                        inGrad[idx] = gi * prodVal / xi;
+                    } else if (zeroCount == 1 && r == zeroR) {
+                        inGrad[idx] = gi * nonzeroProd;
+                    } else {
+                        inGrad[idx] = 0.0f;
+                    }
                 }
             }
         }

@@ -1270,6 +1270,10 @@ public class TangentDiffTensor implements IDiffTensor {
         return new TangentDiffTensor(p, new RereFloatTensor(jvp, p.shape()), List.of(this), p);
     }
 
+    @Override public IDiffTensor maxPool2dNhwc(int kH, int kW, int stride, int padding) {
+        throw new UnsupportedOperationException("maxPool2dNhwc JVP not yet implemented for TangentDiffTensor");
+    }
+
     @Override public IDiffTensor avgPool2d(int kH, int kW, int stride, int padding) {
         RereDiffTensor p = (RereDiffTensor) primal.avgPool2d(kH, kW, stride, padding);
         // avgPool2d is linear: JVP = avgPool2d(tangent) — same averaging applied to tangent

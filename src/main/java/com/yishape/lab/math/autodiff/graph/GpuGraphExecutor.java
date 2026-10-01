@@ -83,6 +83,7 @@ public final class GpuGraphExecutor {
     private static volatile boolean GPU_COOLDOWN_WARNED = false;
     private static volatile boolean GPU_BINARY_FAIL_WARNED = false;
     private static volatile boolean GPU_JSON_FAIL_WARNED = false;
+    private static volatile boolean GPU_RESULT_FAIL_WARNED = false;
 
     /**
      * Ops supported in tensor-native GPU execution.
@@ -142,7 +143,7 @@ public final class GpuGraphExecutor {
                 float[] data = new float[fdata.length];
                 for (int j = 0; j < fdata.length; j++) data[j] = fdata[j];
                 int off = dataOffsets[i];
-                int dataEnd = off + 4 + data.length * 8;
+                int dataEnd = off + 4 + data.length * 4; // f32 skeleton slots (M39: was *8 from the f64 era)
                 if (dataEnd > buf.length) return null; // size increased, invalidate
                 // Read the original data length from the skeleton to detect batch size changes.
                 // The skeleton preserves shapes from the initial capture — if the data length
@@ -160,7 +161,7 @@ public final class GpuGraphExecutor {
                 // When data.length == originalDataLen, normal path (no shape mismatch).
                 java.nio.ByteBuffer.wrap(buf, off, 4)
                     .order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(data.length);
-                java.nio.ByteBuffer db = java.nio.ByteBuffer.wrap(buf, off + 4, data.length * 8)
+                java.nio.ByteBuffer db = java.nio.ByteBuffer.wrap(buf, off + 4, data.length * 4) // f32 slots (M39)
                     .order(java.nio.ByteOrder.LITTLE_ENDIAN);
                 db.asFloatBuffer().put(data);
             }
@@ -262,6 +263,11 @@ public final class GpuGraphExecutor {
             return null;
         }
 
+        // L15: FloatDiffTensor master weights (floatValue) must be copied into value()
+        // before any serialization — the trace path never synced, so native execution
+        // read stale weights whenever the optimizer had updated only the master copy.
+        com.yishape.lab.math.autodiff.impl.FloatDiffTensor.syncFloatLeaves(trace.leaves());
+
         // P1 Fast Path: If GPU cache is warm, bypass full serialization+parse.
         // Extract ALL leaf data (concatenated) and call the cached step FFI.
         // This eliminates: (1) skeleton clone + leaf data overwrite, (2) FFI byte transfer,
@@ -289,14 +295,16 @@ public final class GpuGraphExecutor {
                 if (adamRaw != null && adamRaw.length >= 8) {
                     java.nio.ByteBuffer adamBuf = java.nio.ByteBuffer.wrap(adamRaw)
                         .order(java.nio.ByteOrder.LITTLE_ENDIAN);
-                    float adamLoss = adamBuf.getFloat();
+                    // M37: Rust serialize_result writes loss as f64 (8 bytes) — reading it as
+                    // f32 desynchronized the whole buffer (leafSize parsed from loss high bits).
+                    float adamLoss = (float) adamBuf.getDouble();
 
                     if (Float.isNaN(adamLoss) || Float.isInfinite(adamLoss)) {
                         log.warn("GPU Adam: loss is NaN/Inf, falling back to CPU path");
                         // Fall through to standard cached step
                     } else {
                         // Parse weight data from GPU and refresh trace weight leaves.
-                        // Binary format: [loss:8] [leaf0_size:4] [leaf0_data:...] [leaf1_size:4] ...
+                        // Binary format (Rust): [loss:8 f64] [leaf0_size:4] [leaf0_data: f64×size] ...
                         // Rust returns data for weight leaves in the order of weight_leaf_indices.
                         // Use trace.weightLeafIndices() to map back to correct trace leaves.
                         java.util.List<Integer> weightIndices = getWeightLeafIndices(trace);
@@ -307,10 +315,10 @@ public final class GpuGraphExecutor {
                                 for (int wi = 0; wi < nWeightLeaves; wi++) {
                                     if (adamBuf.remaining() < 4) break;
                                     int leafSize = adamBuf.getInt();
-                                    if (leafSize <= 0 || adamBuf.remaining() < leafSize * 8) break;
+                                    if (leafSize <= 0 || adamBuf.remaining() < leafSize * 8L) break;
                                     float[] weightData = new float[leafSize];
                                     for (int k = 0; k < leafSize; k++) {
-                                        weightData[k] = adamBuf.getFloat();
+                                        weightData[k] = (float) adamBuf.getDouble();
                                     }
                                     // Refresh the trace leaf's backing data in-place (zero-alloc)
                                     int leafIdx = weightIndices.get(wi);
@@ -318,10 +326,11 @@ public final class GpuGraphExecutor {
                                     parsedCount++;
                                 }
                             } catch (Exception e) {
-                                if (log.isDebugEnabled()) {
-                                    log.debug("GPU Adam: failed to parse weight data", e);
-                                }
+                                log.warn("GPU Adam: failed to parse weight data", e);
                             }
+                        } else if (nWeightLeaves > 0) {
+                            log.warn("GPU Adam: weight sync buffer exhausted after {}/{} leaves — weights stale in Java",
+                                parsedCount, nWeightLeaves);
                         }
                         if (log.isInfoEnabled()) {
                             log.info("GPU P1 Adam timing: concat={}ms ffi+exec={}ms total={}ms loss={} weights_synced={}/{}",
@@ -450,10 +459,10 @@ public final class GpuGraphExecutor {
 
     /** Concatenate all leaf data into one double[] array (in leaf list order). */
     // Cached leaf data for loss_only mode: avoids re-reading stale weight data every step.
-    // Only the first leaf (input) changes between steps; weights are persistent on GPU.
-    private static float[] cachedLeafData;
-    private static int cachedLeafCount;
-    private static int cachedInputLen;
+    // Thread-confined (M26): a static shared array let concurrent training threads overwrite
+    // each other's leaf data (sample/weight mismatch) — same isolation as GPU_CACHE/TRACE_CACHE.
+    private static final ThreadLocal<float[]> CACHED_LEAF_DATA = new ThreadLocal<>();
+    private static final ThreadLocal<int[]> CACHED_LEAF_COUNT = ThreadLocal.withInitial(() -> new int[]{0});
 
     /**
      * Concatenate all leaf data into one array, reusing a cached array to avoid allocation.
@@ -472,12 +481,14 @@ public final class GpuGraphExecutor {
 
         // Reuse cached array if size matches (same topology) — avoids allocation
         float[] result;
+        float[] cachedLeafData = CACHED_LEAF_DATA.get();
+        int cachedLeafCount = CACHED_LEAF_COUNT.get()[0];
         if (cachedLeafData != null && cachedLeafData.length == totalLen && cachedLeafCount == leaves.size()) {
             result = cachedLeafData;
         } else {
             result = new float[totalLen];
-            cachedLeafData = result;
-            cachedLeafCount = leaves.size();
+            CACHED_LEAF_DATA.set(result);
+            CACHED_LEAF_COUNT.get()[0] = leaves.size();
         }
 
         // Refresh ALL leaf data every step. Both input and target change each step;
@@ -1096,7 +1107,11 @@ public final class GpuGraphExecutor {
 
         byte[] resultBytes = GpuOptionalRuntime.tryExecuteGraphBinary(data);
         if (resultBytes == null || resultBytes.length == 0) {
-            log.debug("GPU binary execution returned null/empty result");
+            if (!GPU_RESULT_FAIL_WARNED) {
+                GPU_RESULT_FAIL_WARNED = true;
+                log.warn("GPU binary execution returned null/empty result ({} nodes, {} bytes sent)",
+                    order.size(), data.length);
+            }
             cacheEntry.invalidate();
             return null;
         }

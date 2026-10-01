@@ -3,7 +3,6 @@ package com.yishape.lab.math.autodiff.vmap;
 import java.io.Serializable;
 
 import com.yishape.lab.math.compute.ComputerConfig;
-import com.yishape.lab.math.compute.hpc.HpcOptionalRuntime;
 import com.yishape.lab.math.compute.ops.BinaryOperation;
 import com.yishape.lab.math.compute.ops.ReduceOperation;
 import com.yishape.lab.math.compute.ops.UniversalOperation;
@@ -30,12 +29,10 @@ public class VMap implements IVMap, Serializable {
 
     // ---- lazy singletons ----
     private static volatile GpuVMap gpu;
-    private static volatile HpcVMap hpc;
     private static volatile SimdVMap simd;
     private static volatile SisdVMap sisd;
 
     // ---- cached availability flags ----
-    private static volatile Boolean hpcSupported;
     private static volatile Boolean gpuSupported;
 
     // ---- cached resolved base (best of HPC/SIMD/SISD) ----
@@ -57,16 +54,6 @@ public class VMap implements IVMap, Serializable {
         return gpuSupported;
     }
 
-    private static boolean checkIfHpcSupported() {
-        if (hpcSupported == null) {
-            hpcSupported = HpcOptionalRuntime.isNativeRuntimeAvailable();
-            if (hpcSupported) {
-                log.info("HPC vmap backend available");
-            }
-        }
-        return hpcSupported;
-    }
-
     private static boolean checkIfSimdSupported() {
         return ComputerConfig.checkIfSIMDSupported();
     }
@@ -82,7 +69,7 @@ public class VMap implements IVMap, Serializable {
             return baseImpl;
         }
 
-        // Resolve base: HPC → SIMD → SISD
+        // Resolve base: SIMD → SISD (HPC DL 裁撤)
         IVMap bestBase = resolveBase();
         resolvedBase = bestBase;
 
@@ -94,7 +81,6 @@ public class VMap implements IVMap, Serializable {
                     if (gpu == null) {
                         gpu = new GpuVMap(bestBase);
                         log.info("GPU VMap initialized, wrapping {}",
-                            bestBase instanceof HpcVMap ? "HPC" :
                             bestBase instanceof SimdVMap ? "SIMD" : "SISD");
                     }
                 }
@@ -108,17 +94,7 @@ public class VMap implements IVMap, Serializable {
     }
 
     private static IVMap resolveBase() {
-        if (checkIfHpcSupported()) {
-            if (hpc == null) {
-                synchronized (VMap.class) {
-                    if (hpc == null) {
-                        hpc = new HpcVMap(resolveSimdOrSisd());
-                        log.info("HPC VMap initialized");
-                    }
-                }
-            }
-            return hpc;
-        }
+        // HPC DL 裁撤 2026-10-01：vmap 的 HPC 后端已移除，CPU 基座 = SIMD → SISD。
         return resolveSimdOrSisd();
     }
 

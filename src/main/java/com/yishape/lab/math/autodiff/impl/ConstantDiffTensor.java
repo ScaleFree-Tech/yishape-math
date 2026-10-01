@@ -298,6 +298,9 @@ public final class ConstantDiffTensor implements IDiffTensor {
     @Override public IDiffTensor maxPool2d(int kH, int kW, int stride, int padding) {
         throw new UnsupportedOperationException("maxPool2d is not available on constant tensors");
     }
+    @Override public IDiffTensor maxPool2dNhwc(int kH, int kW, int stride, int padding) {
+        throw new UnsupportedOperationException("maxPool2dNhwc is not available on constant tensors");
+    }
     @Override public IDiffTensor avgPool2d(int kH, int kW, int stride, int padding) {
         throw new UnsupportedOperationException("avgPool2d is not available on constant tensors");
     }

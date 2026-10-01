@@ -39,7 +39,6 @@ import com.yishape.lab.math.autodiff.graph.GraphOptimizer;
 import com.yishape.lab.math.autodiff.graph.TensorGraphExporter;
 import com.yishape.lab.math.autodiff.graph.TensorGraphOptimizer;
 import com.yishape.lab.math.autodiff.graph.GpuGraphExecutor;
-import com.yishape.lab.math.autodiff.graph.HpcGraphExecutor;
 import com.yishape.lab.math.autodiff.graph.GraphRenderer;
 import com.yishape.lab.math.autodiff.impl.RereDiffComplex;
 import com.yishape.lab.math.autodiff.impl.RereDiffMatrix;
@@ -806,7 +805,7 @@ public class AD {
 
     /**
      * Dumps the computation graph as human-readable JSON for debugging/inspection only.
-     * Execution uses the binary YSGP protocol (via tryGpuExecute / tryHpcExecute).
+     * Execution uses the binary YSGP protocol (via tryGpuExecute).
      * 导出 JSON 计算图供调试/检查使用（执行路径使用二进制 YSGP 协议）。
      */
     public static String dumpGraphJson(IDiffVector root) {
@@ -819,7 +818,7 @@ public class AD {
 
     /**
      * Dumps the tensor computation graph as human-readable JSON for debugging/inspection only.
-     * Execution uses the binary YSGP protocol (via tryGpuExecute / tryHpcExecute).
+     * Execution uses the binary YSGP protocol (via tryGpuExecute).
      * 导出张量计算图 JSON 供调试/检查使用（执行路径使用二进制 YSGP 协议）。
      */
     public static String dumpGraphJson(IDiffTensor root) {
@@ -828,30 +827,6 @@ public class AD {
                 "dumpGraphJson requires RereDiffTensor, got: " + root.getClass().getSimpleName());
         }
         return TensorGraphExporter.toJson(rdt);
-    }
-
-    /**
-     * Attempts HPC graph execution. On success, leaf gradients are populated
-     * and the loss value is stored in the root node's value.
-     *
-     * @param root the computation graph root
-     * @return true if HPC execution succeeded and gradients were applied
-     */
-    public static boolean tryHpcExecute(IDiffVector root) {
-        if (!(root instanceof RereDiffVector rdv)) return false;
-        return !Double.isNaN(HpcGraphExecutor.tryExecute(rdv));
-    }
-
-    /**
-     * Attempts HPC execution of a tensor computation graph.
-     * On success, leaf gradients are populated and the loss value is stored in the root node's value.
-     *
-     * @param root the tensor computation graph root
-     * @return true if HPC execution succeeded
-     */
-    public static boolean tryHpcExecute(IDiffTensor root) {
-        if (!(root instanceof RereDiffTensor rdt)) return false;
-        return !Double.isNaN(HpcGraphExecutor.tryExecute(rdt));
     }
 
     /**
@@ -879,22 +854,15 @@ public class AD {
     }
 
     /**
-     * Unified backward pass with GPU → HPC → CPU fallback chain.
-     *
-     * <p>This is the <strong>recommended API for yishape-dl and all training loops</strong>.
-     * Unlike {@link IDiffVector#backward()} which always runs on CPU, this method
-     * attempts GPU execution first, falls back to HPC, and finally to CPU.</p>
-     *
-     * <p>On success, leaf gradients are populated via the native execution path
-     * and the graph is detached (subsequent CPU backward returns zero gradients).
-     * On CPU fallback, a standard {@link IDiffVector#backward()} is performed.</p>
+     * Unified backward pass with GPU → CPU fallback chain.
+     * (HPC DL/AD 裁撤 2026-10-01：HPC 图执行阶段已移除，见 hpc-dl-ad-removal-plan.md；
+     * HPC 仍服务于线性代数/LP/优化原语，不经此入口。)
      *
      * @param root the computation graph root (loss scalar)
      * @return the backend that executed the backward pass
      */
     public static Backend backwardWithNativeFallback(IDiffVector root) {
         if (tryGpuExecute(root)) return Backend.GPU;
-        if (tryHpcExecute(root)) return Backend.HPC;
         root.backward();
         return Backend.CPU;
     }
@@ -905,13 +873,12 @@ public class AD {
      */
     public static Backend backwardWithNativeFallback(IDiffTensor root) {
         if (tryGpuExecute(root)) return Backend.GPU;
-        if (tryHpcExecute(root)) return Backend.HPC;
         root.backward();
         return Backend.CPU;
     }
 
     /** Backend that executed the backward pass. */
-    public enum Backend { GPU, HPC, CPU }
+    public enum Backend { GPU, CPU }
 
     // ---- infrastructure ----
 
@@ -1229,11 +1196,9 @@ public class AD {
                 IVector params = base.getCurrentParams();
                 IDiffVector var = diffVectorFromIVector(params);
                 IDiffVector loss = lossBuilder.apply(var, t);
-                // GPU → HPC → CPU fallback chain
+                // GPU → CPU fallback chain (HPC DL 裁撤)
                 if (!tryGpuExecute(loss)) {
-                    if (!tryHpcExecute(loss)) {
-                        loss.backward();
-                    }
+                    loss.backward();
                 }
                 IFloatVector g = var.getGradient();
                 return base.step(g == null ? IDoubleVector.zeros(params.length()) : toDoubleVector(g));
@@ -1258,11 +1223,9 @@ public class AD {
                 IVector params = optimizer.getCurrentParams();
                 IDiffVector var = diffVectorFromIVector(params);
                 IDiffVector loss = lossBuilder.apply(var, sample);
-                // GPU → HPC → CPU fallback chain
+                // GPU → CPU fallback chain (HPC DL 裁撤)
                 if (!tryGpuExecute(loss)) {
-                    if (!tryHpcExecute(loss)) {
-                        loss.backward();
-                    }
+                    loss.backward();
                 }
                 IFloatVector g = var.getGradient();
                 optimizer.step(g == null ? IDoubleVector.zeros(params.length()) : toDoubleVector(g),

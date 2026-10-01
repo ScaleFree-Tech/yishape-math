@@ -85,6 +85,35 @@ public interface IDiffTensor extends IFloatTensor {
     IDiffTensor hardtanh(float minVal, float maxVal);
     IDiffTensor dropout(float p);
 
+    /**
+     * BatchNorm with running statistics and an explicit train/eval flag (N3).
+     *
+     * <p>{@code training=true}: normalizes with the current batch's per-feature
+     * mean/variance (the legacy semantics) and EMA-updates {@code runningMean}/
+     * {@code runningVar} in place with {@code momentum}. {@code training=false}:
+     * normalizes with the running statistics (no batch coupling — required for
+     * eval/inference; batch-stat eval made batch=1 outputs collapse to β) and does
+     * not touch the buffers.</p>
+     *
+     * <p>Requires rank-2 input {@code [N, features]}; spatial maps must be flattened
+     * or handled by a dedicated batchNorm2d (the legacy overload's last-dim folding
+     * is a semantic trap for {@code [N,C,H,W]}).</p>
+     */
+    default IDiffTensor batchNorm(IDiffTensor gamma, IDiffTensor beta, float eps,
+            float[] runningMean, float[] runningVar, float momentum, boolean training) {
+        throw new UnsupportedOperationException(
+            "batchNorm with running stats not supported on " + getClass().getSimpleName());
+    }
+
+    /**
+     * Dropout with an explicit training flag (M5). {@code training=false} is an
+     * identity passthrough (eval/inference mode — no randomness, graph intact);
+     * {@code training=true} matches {@link #dropout(float)}.
+     */
+    default IDiffTensor dropout(float p, boolean training) {
+        return training ? dropout(p) : this;
+    }
+
     @Override IDiffTensor sum(int dim, boolean keepdim);
 
     /**
@@ -233,6 +262,16 @@ facades delegate here rather than reimplementing mean.
      * @return pooled output [N, C, outH, outW]
      */
     IDiffTensor maxPool2d(int kH, int kW, int stride, int padding);
+
+    /**
+     * 2D Max Pooling for NHWC layout. Input shape: [B, H, W, C].
+     * @param kH      kernel height
+     * @param kW      kernel width
+     * @param stride  stride (defaults to kernel size if 0)
+     * @param padding zero-padding
+     * @return pooled output [B, outH, outW, C]
+     */
+    IDiffTensor maxPool2dNhwc(int kH, int kW, int stride, int padding);
 
     /**
      * 2D Average Pooling. Input shape: [N, C, H, W].

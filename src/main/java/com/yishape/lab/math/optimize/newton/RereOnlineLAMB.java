@@ -139,11 +139,12 @@ public class RereOnlineLAMB implements IOnlineOptimizer {
         float paramNormSq = 0.0f;
         float updateNormSq = 0.0f;
         for (int i = 0; i < n; i++) {
-            float mi = beta1 * mArr[i] + oneMinusBeta1 * g[i];
+            float mi = Math.fma(beta1, mArr[i], oneMinusBeta1 * g[i]);
             newM[i] = mi;
-            float vi = beta2 * vArr[i] + oneMinusBeta2 * g[i] * g[i];
+            float giSq = g[i] * g[i];
+            float vi = Math.fma(beta2, vArr[i], oneMinusBeta2 * giSq);
             newV[i] = vi;
-            float ui = (float)(mi * invBc1 / (Math.sqrt(vi * invBc2) + eps) + wd * p[i]);
+            float ui = (float)(mi * invBc1 / (Math.sqrt(vi * invBc2) + eps)) + wd * p[i];
             uArr[i] = ui;
             paramNormSq += p[i] * p[i];
             updateNormSq += ui * ui;

@@ -2,7 +2,7 @@ package com.yishape.lab.math.compute;
 
 import static com.yishape.lab.math.compute.gpu.GpuReduce.PROD;
 import com.yishape.lab.math.compute.hpc.HpcGemm;
-import com.yishape.lab.math.compute.hpc.HpcIm2col;
+import com.yishape.lab.math.compute.hpc.HpcGemm;
 import com.yishape.lab.math.compute.ops.BinaryOperation;
 import static com.yishape.lab.math.compute.ops.BinaryOperation.ADD;
 import static com.yishape.lab.math.compute.ops.BinaryOperation.DIVIDE;
@@ -3005,7 +3005,7 @@ public class SIMDDoubleComputer implements IDoubleVectorComputer,Serializable {
      */
     public static double[] flatMmul(double[] a, int m, int k, double[] b, int n) {
         double[] c = new double[m * n];
-        if (HpcIm2col.tryFlatDgemm(m, n, k, a, b, c)) {
+        if (HpcGemm.tryFlatDgemm(m, n, k, a, b, c)) {
             return c;
         }
         flatMmulBlocked(a, 0, m, k, b, 0, n, c, 0);
@@ -3120,7 +3120,7 @@ public class SIMDDoubleComputer implements IDoubleVectorComputer,Serializable {
     public static double[] flatMmulBatched(double[] a, double[] b,
                                             int batch, int m, int k, int n) {
         double[] c = new double[batch * m * n];
-        if (HpcIm2col.tryFlatDgemmBatch(batch, m, n, k, a, b, c)) {
+        if (HpcGemm.tryFlatDgemmBatch(batch, m, n, k, a, b, c)) {
             return c;
         }
         // Fallback: per-batch flat GEMM with SIMD blocked kernel

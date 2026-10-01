@@ -46,6 +46,7 @@ public class ProtocolContractTest {
     @BeforeAll
     static void detect() {
         System.setProperty("yishape.gpu.minElements", "0");
+        System.setProperty("yishape.gpu.minAvgNodeElems", "0");
         gpuPresent = GpuOptionalRuntime.isGpuAvailable();
         GpuGraphExecutor.resetCooldown();
         System.out.println("[Protocol] GPU " + (gpuPresent ? "present" : "absent"));
@@ -625,6 +626,8 @@ public class ProtocolContractTest {
         assertEquals(8,    TensorBinaryProtocol.FLAG_HAS_INDICES, "FLAG_HAS_INDICES should be 8");
         assertEquals(16,   TensorBinaryProtocol.FLAG_IS_LEAF,     "FLAG_IS_LEAF should be 16");
         assertEquals(32,   TensorBinaryProtocol.FLAG_HAS_INPUT_SHAPES, "FLAG_HAS_INPUT_SHAPES should be 32");
+        assertEquals(512,  TensorBinaryProtocol.FLAG_HAS_DATA_F32, "FLAG_HAS_DATA_F32 should be 512");
+        assertEquals(1024, TensorBinaryProtocol.FLAG_IS_WEIGHT,   "FLAG_IS_WEIGHT should be 1024");
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -633,7 +636,8 @@ public class ProtocolContractTest {
 
     @Test void testFlagMetadata_complete() {
         // Every known flag bit must have a FlagMeta entry
-        int[] knownBits = {1, 2, 4, 8, 16, 32};
+        // (bit9 FLAG_HAS_DATA_F32 + bit10 FLAG_IS_WEIGHT added with the v2-f32 protocol)
+        int[] knownBits = {1, 2, 4, 8, 16, 32, 512, 1024};
         for (int bit : knownBits) {
             assertNotNull(TensorBinaryProtocol.FLAG_METADATA.get(bit),
                 () -> "FLAG_METADATA missing entry for bit 0x" + Integer.toHexString(bit));

@@ -32,8 +32,8 @@ import com.yishape.lab.math.linalg.tensor.IFloatTensor;
  *   u16 num_inputs
  *   [num_inputs × u32] inputs (refer to other nodes by id)
  *   if has_input_shapes: u16 count, then per input: u16 ndim, [ndim × u32]
- *   if has_scalar: f32 (IEEE 754 single precision)
- *   if has_param2: f32
+ *   if has_scalar: f64 (always f64 — bit-packed params are denormal doubles)
+ *   if has_param2: f64
  *   if has_data: u32 data_len, [data_len × f32]
  *   if has_indices: u32 indices_len, [indices_len × i32]
  *
@@ -94,6 +94,10 @@ public final class TensorBinaryProtocol {
     public static final int FLAG_IS_OUTPUT   = 1 << 6;
     /** Marks a leaf node as a weight/parameter (Adam-updated, not input/target). Bit 10. */
     public static final int FLAG_IS_WEIGHT   = 1 << 10;
+    // YSGP v2-f32: leaf data fields are f32 when this flag is set (f64 otherwise, legacy).
+    // Scalars are ALWAYS f64 — bit-packed ScalarParamEncoding values are denormal doubles
+    // that flush to 0.0 if narrowed to f32 (audit M36).
+    public static final int FLAG_HAS_DATA_F32 = 1 << 9;
 
     // V2 header flags — keep in sync with Rust binary_graph.rs
     /** Header flag: forward-only mode (skip backward pass). */
@@ -128,11 +132,12 @@ public final class TensorBinaryProtocol {
      */
     public static final Map<Integer, FlagMeta> FLAG_METADATA = Map.of(
         FLAG_HAS_DATA,         new FlagMeta(0, FlagDataKind.LENGTH_PREFIXED_U32,  0, "leaf data (f32[])"),
-        FLAG_HAS_SCALAR,       new FlagMeta(1, FlagDataKind.FIXED,                4, "scalar param (f32)"),
-        FLAG_HAS_PARAM2,       new FlagMeta(2, FlagDataKind.FIXED,                4, "second scalar param (f32)"),
+        FLAG_HAS_SCALAR,       new FlagMeta(1, FlagDataKind.FIXED,                8, "scalar param (f64 — always)"),
+        FLAG_HAS_PARAM2,       new FlagMeta(2, FlagDataKind.FIXED,                8, "second scalar param (f64 — always)"),
         FLAG_HAS_INDICES,      new FlagMeta(3, FlagDataKind.LENGTH_PREFIXED_I32,  0, "backward indices (i32[])"),
         FLAG_IS_LEAF,          new FlagMeta(4, FlagDataKind.NONE,                 0, "is leaf node"),
         FLAG_HAS_INPUT_SHAPES, new FlagMeta(5, FlagDataKind.INPUT_SHAPES,         0, "input shapes for broadcast"),
+        FLAG_HAS_DATA_F32,     new FlagMeta(9, FlagDataKind.NONE,                 0, "leaf data is f32 (else legacy f64)"),
         FLAG_IS_WEIGHT,        new FlagMeta(10, FlagDataKind.NONE,                0, "weight leaf (Adam-updated)")
     );
 
@@ -240,6 +245,7 @@ public final class TensorBinaryProtocol {
 
         int flags = (v.isLeaf() ? FLAG_IS_LEAF : 0)
                   | (v.isLeaf() ? FLAG_HAS_DATA : 0)
+                  | (v.isLeaf() ? FLAG_HAS_DATA_F32 : 0)
                   | (!Double.isNaN(v.scalarParam()) ? FLAG_HAS_SCALAR : 0)
                   | (!Double.isNaN(v.scalarParam2()) ? FLAG_HAS_PARAM2 : 0)
                   | (v.backwardIndices() != null && v.backwardIndices().length > 0 ? FLAG_HAS_INDICES : 0)
@@ -294,10 +300,10 @@ public final class TensorBinaryProtocol {
 
         // Scalar params
         if (!Double.isNaN(v.scalarParam())) {
-            seg.setAtIndex(ValueLayout.JAVA_FLOAT, off / 4, (float) v.scalarParam()); off += 4;
+            seg.setAtIndex(ValueLayout.JAVA_DOUBLE, off / 8, v.scalarParam()); off += 8;
         }
         if (!Double.isNaN(v.scalarParam2())) {
-            seg.setAtIndex(ValueLayout.JAVA_FLOAT, off / 4, (float) v.scalarParam2()); off += 4;
+            seg.setAtIndex(ValueLayout.JAVA_DOUBLE, off / 8, v.scalarParam2()); off += 8;
         }
 
         // Leaf data — bulk copy via MemorySegment.asSlice().copyFrom() (single FFM call)
@@ -327,7 +333,7 @@ public final class TensorBinaryProtocol {
      * Serializes graph execution result (loss + gradients) into a binary buffer.
      */
     public static ByteBuffer serializeResult(double loss, List<double[]> grads) {
-        int size = 4 + 4; // loss (f32) + num_grads (u32)
+        int size = 4 + 4 + 1; // loss (f32) + num_grads (u32) + has_buf_ids (u8, M38)
         for (double[] g : grads) {
             size += 4 + g.length * 4; // grad_len (u32) + data (f32[])
         }
@@ -335,6 +341,7 @@ public final class TensorBinaryProtocol {
         ByteBuffer buf = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN);
         buf.putFloat((float) loss);
         buf.putInt(grads.size());
+        buf.put((byte) 0); // M38: explicit has_buf_ids flag (no buf-id results from this path)
         for (double[] g : grads) {
             buf.putInt(g.length);
             for (double v : g) buf.putFloat((float) v);
@@ -479,8 +486,8 @@ public final class TensorBinaryProtocol {
             }
         }
 
-        if (!Double.isNaN(v.scalarParam())) s += 4; // f32
-        if (!Double.isNaN(v.scalarParam2())) s += 4; // f32
+        if (!Double.isNaN(v.scalarParam())) s += 8; // f64 (M36: bit-packed scalars must not flush)
+        if (!Double.isNaN(v.scalarParam2())) s += 8; // f64
         if (v.isLeaf()) s += 4 + v.totalSize() * 4; // data_len (u32) + data (f32[])
         if (v.backwardIndices() != null && v.backwardIndices().length > 0)
             s += 4 + v.backwardIndices().length * 4; // indices_len + indices (i32[])
@@ -495,13 +502,11 @@ public final class TensorBinaryProtocol {
         byte[] opBytes = opTag(v).getBytes(StandardCharsets.UTF_8);
         int[] shape = v.serializationShape();
 
-        // FLAG_HAS_INPUT_SHAPES: only set when at least one input shape differs
-        // from the output shape — i.e., broadcasting is actually needed. Previously
-        // this was set for every node with any valid input, which broke HPC Rust
-        // parsers that don't know about bit 5 (unexpected EOF reading u32). GPU
-        // Rust handles this flag correctly; HPC falls back to JSON on broadcast nodes.
-        boolean hasInputShapes = false;
-        if (v.inputs() != null) {
+        // FLAG_HAS_INPUT_SHAPES: set when at least one input shape differs from
+        // the output shape (broadcasting needed), OR for ops that require source
+        // shape info (expand, broadcast).
+        boolean hasInputShapes = "expand".equals(opTag(v));
+        if (!hasInputShapes && v.inputs() != null) {
             for (RereDiffTensor inp : v.inputs()) {
                 if (posMap.containsKey(inp)) {
                     int[] inShape = inp.shape();
@@ -516,6 +521,7 @@ public final class TensorBinaryProtocol {
         // Flags
         int flags = (v.isLeaf() ? FLAG_IS_LEAF : 0)
                   | (v.isLeaf() ? FLAG_HAS_DATA : 0)
+                  | (v.isLeaf() ? FLAG_HAS_DATA_F32 : 0)
                   | (!Double.isNaN(v.scalarParam()) ? FLAG_HAS_SCALAR : 0)
                   | (!Double.isNaN(v.scalarParam2()) ? FLAG_HAS_PARAM2 : 0)
                   | (v.backwardIndices() != null && v.backwardIndices().length > 0 ? FLAG_HAS_INDICES : 0)
@@ -559,8 +565,8 @@ public final class TensorBinaryProtocol {
             }
         }
 
-        if ((flags & FLAG_HAS_SCALAR) != 0) { buf.putFloat((float) v.scalarParam()); }
-        if ((flags & FLAG_HAS_PARAM2) != 0) { buf.putFloat((float) v.scalarParam2()); }
+        if ((flags & FLAG_HAS_SCALAR) != 0) { buf.putDouble(v.scalarParam()); }
+        if ((flags & FLAG_HAS_PARAM2) != 0) { buf.putDouble(v.scalarParam2()); }
         if ((flags & FLAG_HAS_DATA) != 0) {
             float[] data = leafDataToFloat(v);
             buf.putInt(data.length);
@@ -735,7 +741,8 @@ public final class TensorBinaryProtocol {
             // DATA+INPUT_SHAPES never co-occur — but SCALAR/PARAM2/INDICES + INPUT_SHAPES
             // can, e.g. a broadcast op with a scalar parameter.)
             int knownMask = FLAG_HAS_DATA | FLAG_HAS_SCALAR | FLAG_HAS_PARAM2
-                          | FLAG_HAS_INDICES | FLAG_IS_LEAF | FLAG_HAS_INPUT_SHAPES;
+                          | FLAG_HAS_INDICES | FLAG_IS_LEAF | FLAG_HAS_INPUT_SHAPES
+                          | FLAG_HAS_DATA_F32 | FLAG_IS_WEIGHT;
             if ((flags & ~knownMask) != 0) {
                 // Preserve the old all-16-bit loop's fail-fast: a flag the scanner
                 // cannot size must abort rather than silently desync.
@@ -1061,6 +1068,7 @@ public final class TensorBinaryProtocol {
 
         int flags = (op.isLeaf() ? FLAG_IS_LEAF : 0)
                   | (op.isLeaf() ? FLAG_HAS_DATA : 0)
+                  | (op.isLeaf() ? FLAG_HAS_DATA_F32 : 0)
                   | (isWeight ? FLAG_IS_WEIGHT : 0)
                   | (!Double.isNaN(op.scalar()) ? FLAG_HAS_SCALAR : 0)
                   | (!Double.isNaN(op.scalar2()) ? FLAG_HAS_PARAM2 : 0)
@@ -1086,8 +1094,8 @@ public final class TensorBinaryProtocol {
             }
         }
 
-        if (!Double.isNaN(op.scalar())) buf.putFloat((float) op.scalar());
-        if (!Double.isNaN(op.scalar2())) buf.putFloat((float) op.scalar2());
+        if (!Double.isNaN(op.scalar())) buf.putDouble(op.scalar());
+        if (!Double.isNaN(op.scalar2())) buf.putDouble(op.scalar2());
         if (op.isLeaf()) {
             // Zero leaf data in skeleton — actual data will be overwritten later
             int dataLen = (int) leaf.totalSize();
@@ -1110,6 +1118,7 @@ public final class TensorBinaryProtocol {
 
         int flags = (op.isLeaf() ? FLAG_IS_LEAF : 0)
                   | (op.isLeaf() ? FLAG_HAS_DATA : 0)
+                  | (op.isLeaf() ? FLAG_HAS_DATA_F32 : 0)
                   | (isWeight ? FLAG_IS_WEIGHT : 0)
                   | (!Double.isNaN(op.scalar()) ? FLAG_HAS_SCALAR : 0)
                   | (!Double.isNaN(op.scalar2()) ? FLAG_HAS_PARAM2 : 0)
@@ -1134,8 +1143,8 @@ public final class TensorBinaryProtocol {
             }
         }
 
-        if (!Double.isNaN(op.scalar())) buf.putFloat((float) op.scalar());
-        if (!Double.isNaN(op.scalar2())) buf.putFloat((float) op.scalar2());
+        if (!Double.isNaN(op.scalar())) buf.putDouble(op.scalar());
+        if (!Double.isNaN(op.scalar2())) buf.putDouble(op.scalar2());
         if (op.isLeaf()) {
             // Zero leaf data in skeleton — actual data will be overwritten later
             int dataLen = (int) leaf.totalSize();
@@ -1176,8 +1185,8 @@ public final class TensorBinaryProtocol {
                 s += 2 + inShape.length * 4;
             }
         }
-        if (!Double.isNaN(op.scalar())) s += 4; // f32
-        if (!Double.isNaN(op.scalar2())) s += 4; // f32
+        if (!Double.isNaN(op.scalar())) s += 8; // f64 (v2-f32 协议：scalar 恒 f64，防位打包 denormal flush)
+        if (!Double.isNaN(op.scalar2())) s += 8; // f64
         if (op.isLeaf()) {
             // Leaf data length is dynamic (weights/input update per step); read from the
             // live leaf's totalSize. Stable within one single-threaded serialize call.
@@ -1205,6 +1214,7 @@ public final class TensorBinaryProtocol {
 
         int flags = (op.isLeaf() ? FLAG_IS_LEAF : 0)
                   | (op.isLeaf() ? FLAG_HAS_DATA : 0)
+                  | (op.isLeaf() ? FLAG_HAS_DATA_F32 : 0)
                   | (isWeight ? FLAG_IS_WEIGHT : 0)
                   | (!Double.isNaN(op.scalar()) ? FLAG_HAS_SCALAR : 0)
                   | (!Double.isNaN(op.scalar2()) ? FLAG_HAS_PARAM2 : 0)
@@ -1229,8 +1239,8 @@ public final class TensorBinaryProtocol {
             }
         }
 
-        if ((flags & FLAG_HAS_SCALAR) != 0) buf.putFloat((float) op.scalar());
-        if ((flags & FLAG_HAS_PARAM2) != 0) buf.putFloat((float) op.scalar2());
+        if ((flags & FLAG_HAS_SCALAR) != 0) buf.putDouble(op.scalar());
+        if ((flags & FLAG_HAS_PARAM2) != 0) buf.putDouble(op.scalar2());
         if ((flags & FLAG_HAS_DATA) != 0) {
             float[] data = leafDataToFloat(leaf);
             buf.putInt(data.length);

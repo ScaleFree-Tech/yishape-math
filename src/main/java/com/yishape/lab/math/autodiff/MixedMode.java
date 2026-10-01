@@ -80,7 +80,7 @@ public final class MixedMode {
      * by {@link AD#grad}: a native backend that cannot execute the graph
      * (unsupported op, or a grad-count/length mismatch on the tape-of-tape
      * gradient graph) returns {@code false} via {@link AD#tryGpuExecute} /
-     * {@link AD#tryHpcExecute}, and we retry on the next tier — never a silent
+     * {@link AD#tryGpuExecute}, and we retry on the next tier — never a silent
      * wrong result. Correctness is guaranteed by the CPU fallback; native is
      * purely an optimization.
      *
@@ -97,11 +97,10 @@ public final class MixedMode {
         // contract; existing callers (HvpCorrectnessTest, MixedModeTest) are
         // unaffected and never touch the native path.
         if (prefer == AD.Backend.CPU) { g.backward(); return; }
-        // GPU-prefer: GPU → HPC → CPU. HPC-prefer: HPC → CPU. Each native tier
+        // GPU-prefer: GPU → CPU (HPC DL 裁撤 2026-10-01). Each native tier
         // returns false (and leaves grads untouched) when it cannot execute,
         // so a wrong native result can never reach the caller.
         if (prefer == AD.Backend.GPU && AD.tryGpuExecute(g)) return;
-        if (AD.tryHpcExecute(g)) return;
         g.backward();
     }
 

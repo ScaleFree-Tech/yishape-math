@@ -21,9 +21,11 @@ import static org.junit.jupiter.api.Assertions.*;
  *   </li>
  * </ul>
  *
- * <p><b>Broadcast shape compatibility:</b> This library uses NumPy-style left-aligned
- * broadcasting. Shapes must have the same rank with size-1 dims for broadcast.
- * E.g., [1,4] + [2,1] → [2,4] works, but [4] + [2] fails (both rank-1, neither is 1).</p>
+ * <p><b>Broadcast shape compatibility (§7e):</b> rank ≥ 2 uses NumPy left-alignment
+ * with size-1 dims stretched ([1,4] + [2,1] → [2,4]). Rank-1 operands ALWAYS
+ * right-align to the LAST dim and TILE: [2] + [4] → [4] with values [a,b,a,b];
+ * [C] + [B,C] indexes the vector by feature j%C. (Earlier doc claimed [4]+[2]
+ * fails — stale: dual rank-1 takes the max size and tiles.)</p>
  */
 public class BroadcastSemanticContractTest {
 
@@ -230,29 +232,7 @@ public class BroadcastSemanticContractTest {
         float cpuLoss = loss.toFloatArray()[0];
         float[] bGradCpu = b.grad().toFloatArray();
 
-        // HPC path (if available) — use fresh tensors
-        var xHpc = AD.tensor(new double[]{1.0, 2.0, 3.0, 4.0}, 1, 4);
-        xHpc.setRequiresGrad(true);
-        var bHpc = AD.tensor(new double[]{10.0, 20.0}, 2, 1);
-        bHpc.setRequiresGrad(true);
-        var yHpc = xHpc.add(bHpc);
-        var lossHpc = yHpc.mul(yHpc).sum();
-
-        boolean hpcRan = AD.tryHpcExecute(lossHpc);
-        if (hpcRan) {
-            float hpcLoss = lossHpc.toFloatArray()[0];
-            assertEquals(cpuLoss, hpcLoss, 1e-6, "HPC loss should match CPU");
-            // HPC may fail to populate gradients for some ops (e.g., broadcast count mismatch).
-            // If gradients are available, compare them; otherwise just verify loss correctness.
-            if (bHpc.grad() != null) {
-                float[] bGradHpc = bHpc.grad().toFloatArray();
-                assertEquals(bGradCpu[0], bGradHpc[0], 1e-6);
-                assertEquals(bGradCpu[1], bGradHpc[1], 1e-6);
-            } else {
-                System.out.println("[BroadcastSemanticContractTest] HPC ran but gradients null — "
-                    + "likely broadcast gradient count mismatch in HPC binary protocol");
-            }
-        }
+        // (HPC 图执行路径已于 2026-10-01 随 HPC DL 裁撤移除；本用例保留 CPU 断言)
     }
 
     // ==================== 边界情况 ====================

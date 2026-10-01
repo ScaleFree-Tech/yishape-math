@@ -84,6 +84,12 @@ public final class BceLoss {
             float[] diff = vc.binaryOperate(clamped, td, BinaryOperation.SUBTRACT);
             float[] ratio = vc.binaryOperate(diff, denom, BinaryOperation.DIVIDE);
             float[] dx = vc.binaryOperate(ratio, scale, BinaryOperation.MULTIPLY);
+            // M6: outside the clamp region the clamp derivative is 0 — zero those
+            // gradients instead of evaluating (p-y)/(p(1-p)) at the clamped endpoint
+            // (≈1e7 blow-up for saturated confident misclassifications).
+            for (int i = 0; i < ni; i++) {
+                if (xd[i] <= eps || xd[i] >= 1.0f - eps) dx[i] = 0.0f;
+            }
 
             // dt = scale * (log(1-p) - log(p))
             float[] logDiff = vc.binaryOperate(logOneMinusP, logP, BinaryOperation.SUBTRACT);

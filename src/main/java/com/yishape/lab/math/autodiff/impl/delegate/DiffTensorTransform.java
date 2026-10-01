@@ -14,11 +14,6 @@ import com.yishape.lab.math.compute.FloatFlatGemm;
 import com.yishape.lab.math.compute.FloatVectorComputer;
 import com.yishape.lab.math.compute.gpu.GpuActivation;
 import com.yishape.lab.math.compute.gpu.GpuReduce;
-import com.yishape.lab.math.compute.hpc.HpcIm2col;
-import com.yishape.lab.math.compute.hpc.HpcLoss;
-import com.yishape.lab.math.compute.hpc.HpcCross;
-import com.yishape.lab.math.compute.hpc.HpcGridSample;
-import com.yishape.lab.math.compute.hpc.HpcTrapezoidalScan;
 import com.yishape.lab.math.compute.ops.UniversalOperation;
 import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.IMatrix;
@@ -192,12 +187,7 @@ public static IDiffTensor groupNorm(RereDiffTensor tensor, int numGroups, IDiffT
 
     // Forward: normalize within each group
     int groupSize = groupCh * spatialPerSample;
-    // Try HPC f32 forward (no double conversion needed)
-    boolean hpcFwdOk = com.yishape.lab.math.compute.hpc.HpcNorm.tryGroupNormForwardF32(
-            xd, gd, bd, outer, C, spatialPerSample, numGroups, (float) eps, y);
-
-    // Always compute SISD to populate means/sigmas/xHat (needed for CPU backward fallback).
-    // When HPC forward succeeded, skip writing to y (HPC output is already in y).
+    // SISD forward computes y + means/sigmas/xHat (HPC DL 裁撤 2026-10-01：HpcNorm 后端已移除).
     for (int n = 0; n < N; n++) {
         for (int g = 0; g < numGroups; g++) {
             int groupIdx = n * numGroups + g;
@@ -229,9 +219,7 @@ public static IDiffTensor groupNorm(RereDiffTensor tensor, int numGroups, IDiffT
                     int idx = n * C * spatialPerSample + c * spatialPerSample + sp;
                     float xh = (xd[idx] - mean) * invSigma;
                     xHat[idx] = xh;
-                    if (!hpcFwdOk) {
-                        y[idx] = xh * gd[c] + (bd != null ? bd[c] : 0.0f);
-                    }
+                    y[idx] = xh * gd[c] + (bd != null ? bd[c] : 0.0f);
                 }
             }
         }
@@ -262,31 +250,7 @@ public static IDiffTensor groupNorm(RereDiffTensor tensor, int numGroups, IDiffT
             return;
         }
 
-        // Try f32 HPC backward first (zero conversion overhead)
-        float[] dxHpcF = new float[(int) m];
-        float[] dGammaHpcF = new float[fC];
-        float[] dBetaHpcF = new float[fC];
-        if (com.yishape.lab.math.compute.hpc.HpcNorm.tryGroupNormBackwardF32(
-                xd, gd, g, fC, fNumGroups, fHW, 1, (float) fEps, dxHpcF, dGammaHpcF, dBetaHpcF)) {
-            inpX.accGrad(dxHpcF);
-            inpG.accGrad(dGammaHpcF);
-            if (inpB != null) inpB.accGrad(bd != null ? dBetaHpcF : new float[fC]);
-            return;
-        }
-
-        // Fall back to double[] HPC
-        double[] dxHpcD = new double[(int) m];
-        double[] dGammaHpcD = new double[fC];
-        double[] dBetaHpcD = new double[fC];
-        if (com.yishape.lab.math.compute.hpc.HpcGroupNorm.tryBackward(
-                toDouble(xd), toDouble(gd), toDouble(g), fC, fNumGroups, fHW, 1, fEps, dxHpcD, dGammaHpcD, dBetaHpcD)) {
-            inpX.accGrad(toFloat(dxHpcD));
-            inpG.accGrad(toFloat(dGammaHpcD));
-            if (inpB != null) inpB.accGrad(bd != null ? toFloat(dBetaHpcD) : new float[fC]);
-            return;
-        }
-
-        // CPU fallback
+        // CPU fallback (HPC DL 裁撤 2026-10-01：HpcNorm/HpcGroupNorm 后端已移除)
         float[] dx = FloatAutodiffBufferPool.acquire((int) m);
         float[] dGamma = new float[fC];
         float[] dBeta = (bd != null) ? new float[fC] : null;

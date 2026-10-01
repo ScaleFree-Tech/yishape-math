@@ -472,28 +472,34 @@ public class DefensiveRegressionTest {
     // ==================== C3: 多次 backward 调用 ====================
 
     /**
-     * Verifies that calling backward() twice on the same graph
-     * produces consistent results (gradient is reset and recomputed).
+     * PyTorch-compatible accumulation semantics (audit C3, 2026-10-01): backward()
+     * ACCUMULATES into leaf gradients across calls; zeroGradient() resets them.
+     * (The previous overwrite semantics silently dropped micro-batch gradient
+     * accumulation — Trainer.backward-per-microbatch only kept the last batch.)
      */
     @Test
     public void testMultipleBackwardCallsConsistent() {
         var x = AD.tensor(new double[]{1.0, 2.0, 3.0}, 3);
         x.setRequiresGrad(true);
 
-        // First backward
+        // First backward: d(x^2)/dx = 2x
         var loss1 = x.pow(2).sum();
         loss1.backward();
         float[] grad1 = x.grad().toFloatArray();
+        assertEquals(2.0, grad1[0], 1e-5);
 
-        // Second backward with different input
-        x.setRequiresGrad(true); // reset requiresGrad flag
+        // Second backward on a DIFFERENT graph, same leaf: gradients ACCUMULATE (2x + 3x^2)
         var loss2 = x.pow(3).sum();
         loss2.backward();
         float[] grad2 = x.grad().toFloatArray();
+        assertEquals(2.0 + 3.0, grad2[0], 1e-5); // 2*1 + 3*1^2 = 5
 
-        // Gradients should be different (2x vs 3x^2)
-        assertEquals(2.0, grad1[0], 1e-5);
-        assertEquals(3.0, grad2[0], 1e-5); // 3 * 1^2 = 3
+        // zeroGradient resets; a fresh backward yields only the new contribution
+        x.zeroGradient();
+        var loss3 = x.pow(3).sum();
+        loss3.backward();
+        float[] grad3 = x.grad().toFloatArray();
+        assertEquals(3.0, grad3[0], 1e-5); // 3 * 1^2 = 3
     }
 
     /**
@@ -512,24 +518,10 @@ public class DefensiveRegressionTest {
         // Simple linear: y = sum(x * w)
         var y = x.mul(w).sum();
 
-        // CPU path
+        // CPU path (HPC DL 图执行已于 2026-10-01 裁撤，本用例保留 CPU 梯度断言)
         y.backward();
         float[] wGradCpu = w.grad().toFloatArray();
-
-        // Reset gradients and re-create graph for HPC path.
-        // backward() releases intermediate node references (inputs=null)
-        // in the graph; HPC execution needs an intact graph, so we rebuild it.
-        x.zeroGradient();
-        w.zeroGradient();
-        var y2 = x.mul(w).sum();
-        boolean hpcOk = AD.tryHpcExecute(y2);
-        if (hpcOk) {
-            float[] wGradHpc = w.grad().toFloatArray();
-            for (int i = 0; i < 4; i++) {
-                assertEquals(wGradCpu[i], wGradHpc[i], 1e-5,
-                    "HPC gradient mismatch at index " + i);
-            }
-        }
+        assertEquals(1.0, wGradCpu[0], 1e-5); // d/dw0 sum(x*w) = x0 = 1
     }
 
     // ==================== B1 补充: 更多融合模式验证 ====================
