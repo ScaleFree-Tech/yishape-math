@@ -243,6 +243,9 @@ public class SvgSubplotsRenderer extends AbstractSvgChartRenderer {
         }
         drawPairplotAxisFrame(plotLeft, plotRight, plotTop, plotBottom,
             row, col, rows, cols, dataMin, dataMax, 0, maxCount, y, h);
+        // LOOP7：HIST 对角 + hue 时必须叠加分组直方图（曾只写 extraData 未绘制）
+        drawHueHistogramsOverlay(sub, plotLeft, plotRight, plotTop, plotBottom,
+                padX, pw, ph, dataMin, dataMax, 0, maxCount);
     }
 
     private void drawMiniLine(StringBuilder sb, SeriesData sub,

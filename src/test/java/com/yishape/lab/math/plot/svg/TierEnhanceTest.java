@@ -41,19 +41,14 @@ class TierEnhanceTest {
         assertTrue(foundHueHists, "对角应含 hueHistCounts（≥2 组）");
         String svg = plot.toSvgString();
         assertFalse(svg.contains("NaN"));
-        // 分组直方图半透明柱应出现 ≥2 种 fill 色
-        java.util.Set<String> fills = new java.util.HashSet<>();
+        // LOOP7：hue 叠加柱特征是 opacity=0.35（底色 hist 为 0.6）——必须断言叠加层真的画了
+        int hueBars = 0;
         int idx = 0;
-        while ((idx = svg.indexOf("fill=\"#", idx)) >= 0) {
-            int end = svg.indexOf('"', idx + 6);
-            if (end > idx) {
-                fills.add(svg.substring(idx + 6, Math.min(end, idx + 13)));
-                idx = end;
-            } else {
-                break;
-            }
+        while ((idx = svg.indexOf("opacity=\"0.35\"", idx)) >= 0) {
+            hueBars++;
+            idx += 10;
         }
-        assertTrue(fills.size() >= 2, "hue 分组直方图应出现 ≥2 种 fill 色, got " + fills);
+        assertTrue(hueBars >= 4, "HIST 对角 hue 分组直方图应绘制半透明叠加柱(≥4), got " + hueBars);
     }
 
     @Test
