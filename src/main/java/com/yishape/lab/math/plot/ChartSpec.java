@@ -1,5 +1,6 @@
 package com.yishape.lab.math.plot;
 
+import com.yishape.lab.math.linalg.IVector;
 import com.yishape.lab.math.plot.svg.SvgPlot;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -61,10 +62,14 @@ public final class ChartSpec {
             Map<String, Object> extra = new LinkedHashMap<>();
             if (s.extraData != null) {
                 for (var e : s.extraData.entrySet()) {
-                    if (e.getValue() instanceof double[] || e.getValue() instanceof int[]
-                            || e.getValue() instanceof String || e.getValue() instanceof Number
-                            || e.getValue() instanceof Boolean) {
-                        extra.put(e.getKey(), e.getValue());
+                    Object v = e.getValue();
+                    if (v instanceof double[] || v instanceof int[] || v instanceof float[]
+                            || v instanceof String || v instanceof Number
+                            || v instanceof Boolean) {
+                        extra.put(e.getKey(), v);
+                    } else if (v instanceof IVector) {
+                        // bubble sizes 等以 IVector 存 extra——物化为 double[] 进 spec
+                        extra.put(e.getKey(), SeriesData.toDoubleArray((IVector<?>) v));
                     }
                 }
             }
