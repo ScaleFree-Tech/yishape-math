@@ -41,4 +41,32 @@ final class OptimizerParams {
     static IFloatVector zerosLike(IVector<?> proto) {
         return IFloatVector.of(new float[proto.size()]);
     }
+
+    /** Double-backed deep copy of any IVector (no-op copy when already double). */
+    static IDoubleVector asDoubleCopy(IVector<?> src) {
+        if (src instanceof IDoubleVector df) {
+            return df.copy();
+        }
+        if (src instanceof IFloatVector ff) {
+            float[] f = ff.getData();
+            double[] d = new double[f.length];
+            for (int i = 0; i < f.length; i++) d[i] = f[i];
+            return IDoubleVector.of(d);
+        }
+        int n = src.size();
+        double[] d = new double[n];
+        for (int i = 0; i < n; i++) {
+            Object v = src.get(i);
+            d[i] = (v instanceof Number num) ? num.doubleValue() : Double.NaN;
+        }
+        return IDoubleVector.of(d);
+    }
+
+    /** Extract raw double[] from any IVector backing (float/double/generic). */
+    static double[] dataOf(IVector<?> src) {
+        if (src instanceof IDoubleVector df) {
+            return df.getData();
+        }
+        return asDoubleCopy(src).getData();
+    }
 }

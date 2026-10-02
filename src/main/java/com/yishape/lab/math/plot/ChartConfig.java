@@ -60,6 +60,12 @@ public class ChartConfig {
     /** Optional label for secondary Y axis (when any series has yAxisIndex == 1). */
     public String y2AxisLabel = "";
 
+    /**
+     * Scatter 点数上限：超过时按像素桶降采样（每像素至多一点），防 SVG DOM 爆炸。
+     * {@code <= 0} 表示不限制。2026-10-02 新增。
+     */
+    public int maxScatterPoints = 5000;
+
     public ChartConfig(int width, int height) {
         this.width = width;
         this.height = height;

@@ -530,7 +530,11 @@ public class AD {
                 return tracer.buildFused();
             }
         } catch (RuntimeException e) {
-            // non-fusible op detected, fall through to fallback
+            // MED-8: do not swallow silently — a real bug (NPE/shape error) hiding here
+            // is indistinguishable from "op not fusible". Warn, then fall back.
+            // NOTE: the fallback below re-invokes fn; fn must be side-effect-free.
+            log.warn("AD.elementwise: fusion attempt threw ({}), falling back to non-fused path — "
+                + "if fn has side effects (BN EMA/dropout RNG) they will run twice", e.toString());
         }
         return fn.apply(x);
     }
@@ -626,16 +630,31 @@ public class AD {
         float[] outputData = fr.output().getData();
         int n = outputData.length;
         List<RereDiffTensor> insList = java.util.Arrays.asList(tensorInputs);
+        final String opTag = op.graphOpTag != null ? op.graphOpTag : "CustomOp";
         java.util.function.Consumer<RereDiffTensor> tensorBackwardFn = (self) -> {
             Object ctx = op.getCache(id);
+            // NEW-H4/HIGH-13: MISSING cache entry (not a null-valued one!) means the
+            // context was evicted or consumed by a prior backward. Ops that legitimately
+            // forward null context (recompute from saved tensors) still pass.
+            if (!op.hasCache(id)) {
+                throw new IllegalStateException(
+                    "AD.op backward: forward context for id=" + id + " is gone — "
+                    + "fwdCache was evicted or the graph was reused after release. "
+                    + "retainGraph=true with CustomOp is not supported yet; re-run forward before backward.");
+            }
             IFloatVector[] grads = op.backward(IFloatVector.of(self.gradData()), ctx);
-            for (int j = 0; j < tensorInputs.length && j < grads.length; j++) {
+            if (grads == null || grads.length != tensorInputs.length) {
+                throw new IllegalStateException(
+                    "AD.op '" + opTag + "' backward returned " + (grads == null ? 0 : grads.length)
+                    + " gradient(s) for " + tensorInputs.length + " input(s) — must match exactly.");
+            }
+            for (int j = 0; j < tensorInputs.length; j++) {
                 if (grads[j] != null) {
                     tensorInputs[j].accGrad(grads[j].getData());
                 }
             }
         };
-        String tag = op.graphOpTag != null ? op.graphOpTag : "CustomOp";
+        String tag = opTag;
         RereDiffTensor resultTensor = new RereDiffTensor(outputData, new int[]{n}, insList, tensorBackwardFn, tag);
         if (op.graphOpTag != null) {
             if (!Double.isNaN(op.graphScalarParam)) resultTensor.setScalarParam( op.graphScalarParam);
@@ -1211,8 +1230,8 @@ public class AD {
 
             @Override public IVector getCurrentParams() { return base.getCurrentParams(); }
             @Override public void setCurrentParams(IVector params) { base.setCurrentParams(params); }
-            @Override public float getCurrentLearningRate() { return base.getCurrentLearningRate(); }
-            @Override public void setLearningRate(float learningRate) { base.setLearningRate(learningRate); }
+            @Override public double getCurrentLearningRate() { return base.getCurrentLearningRate(); }
+            @Override public void setLearningRate(double learningRate) { base.setLearningRate(learningRate); }
             @Override public int getCurrentStep() { return base.getCurrentStep(); }
             @Override public void reset() { base.reset(); }
             @Override public boolean isInitialized() { return base.isInitialized(); }

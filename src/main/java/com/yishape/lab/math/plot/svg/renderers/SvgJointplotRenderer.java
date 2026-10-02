@@ -137,28 +137,28 @@ public class SvgJointplotRenderer extends AbstractSvgChartRenderer {
             double margBarH = marginalSize - 10;
             double histBaselineY = scatterY + scatterH + 5;
             double plotW = scatterW - 2 * pad;
-            path.append(String.format("M %.2f %.2f", scatterX + pad, histBaselineY));
+            path.append(String.format(java.util.Locale.US, "M %.2f %.2f", scatterX + pad, histBaselineY));
             for (int k = 0; k < grid.length; k++) {
                 double t = (grid[k] - axisMinP) / axisRangeP;
                 if (t < 0 || t > 1) continue;
                 double px = scatterX + pad + t * plotW;
                 double h = density[k] / maxD * margBarH;
-                path.append(String.format(" L %.2f %.2f", px, histBaselineY + h));
+                path.append(String.format(java.util.Locale.US, " L %.2f %.2f", px, histBaselineY + h));
             }
-            path.append(String.format(" L %.2f %.2f Z", scatterX + scatterW - pad, histBaselineY));
+            path.append(String.format(java.util.Locale.US, " L %.2f %.2f Z", scatterX + scatterW - pad, histBaselineY));
         } else {
             double margBarW = marginalSize - 10;
             double histBaselineX = scatterX + scatterW + 5;
             double plotH = scatterH - 2 * pad;
-            path.append(String.format("M %.2f %.2f", histBaselineX, scatterY + scatterH - pad));
+            path.append(String.format(java.util.Locale.US, "M %.2f %.2f", histBaselineX, scatterY + scatterH - pad));
             for (int k = 0; k < grid.length; k++) {
                 double t = (axisMaxP - grid[k]) / axisRangeP;
                 if (t < 0 || t > 1) continue;
                 double py = scatterY + pad + t * plotH;
                 double w = density[k] / maxD * margBarW;
-                path.append(String.format(" L %.2f %.2f", histBaselineX + w, py));
+                path.append(String.format(java.util.Locale.US, " L %.2f %.2f", histBaselineX + w, py));
             }
-            path.append(String.format(" L %.2f %.2f Z", histBaselineX, scatterY + pad));
+            path.append(String.format(java.util.Locale.US, " L %.2f %.2f Z", histBaselineX, scatterY + pad));
         }
         svg.path(path.toString()).fill(color).fillOpacity(0.55).stroke(color).strokeWidth(1.2).done();
     }

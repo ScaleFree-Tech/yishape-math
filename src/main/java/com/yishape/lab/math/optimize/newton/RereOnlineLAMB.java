@@ -37,7 +37,7 @@ public class RereOnlineLAMB implements IOnlineOptimizer {
 
     private static final YishapeLogger log = YishapeLogger.getLogger(RereOnlineLAMB.class);
 
-    private float learningRate = 0.001f;
+    private double learningRate = 0.001;
     private float beta1 = 0.9f;
     private float beta2 = 0.999f;
     private float epsilon = 1e-6f;
@@ -53,25 +53,25 @@ public class RereOnlineLAMB implements IOnlineOptimizer {
 
     public RereOnlineLAMB() {}
 
-    public RereOnlineLAMB(float learningRate) {
-        setLearningRate((float)learningRate);
+    public RereOnlineLAMB(double learningRate) {
+        setLearningRate(learningRate);
     }
 
-    public RereOnlineLAMB(float learningRate, float beta1, float beta2) {
-        setLearningRate((float)learningRate);
+    public RereOnlineLAMB(double learningRate, float beta1, float beta2) {
+        setLearningRate(learningRate);
         setBeta1(beta1);
         setBeta2(beta2);
     }
 
-    public RereOnlineLAMB(float learningRate, float beta1, float beta2, float weightDecay) {
-        setLearningRate((float)learningRate);
+    public RereOnlineLAMB(double learningRate, float beta1, float beta2, float weightDecay) {
+        setLearningRate(learningRate);
         setBeta1(beta1);
         setBeta2(beta2);
         setWeightDecay(weightDecay);
     }
 
-    public RereOnlineLAMB(float learningRate, float beta1, float beta2, float epsilon, float weightDecay) {
-        setLearningRate((float)learningRate);
+    public RereOnlineLAMB(double learningRate, float beta1, float beta2, float epsilon, float weightDecay) {
+        setLearningRate(learningRate);
         setBeta1(beta1);
         setBeta2(beta2);
         setEpsilon(epsilon);
@@ -136,7 +136,7 @@ public class RereOnlineLAMB implements IOnlineOptimizer {
         float oneMinusBeta2 = 1.0f - beta2;
         float wd = weightDecay;
         float eps = epsilon;
-        float lr = learningRate;
+        float lr = (float) learningRate;
 
         float paramNormSq = 0.0f;
         float updateNormSq = 0.0f;
@@ -194,11 +194,11 @@ public class RereOnlineLAMB implements IOnlineOptimizer {
     }
 
     @Override
-    public float getCurrentLearningRate() { return learningRate; }
+    public double getCurrentLearningRate() { return learningRate; }
 
     @Override
-    public void setLearningRate(float learningRate) {
-        if (learningRate <= 0.0 || Float.isNaN(learningRate) || Float.isInfinite(learningRate)) {
+    public void setLearningRate(double learningRate) {
+        if (learningRate <= 0.0 || Double.isNaN(learningRate) || Double.isInfinite(learningRate)) {
             throw new IllegalArgumentException("学习率必须大于0");
         }
         this.learningRate = learningRate;

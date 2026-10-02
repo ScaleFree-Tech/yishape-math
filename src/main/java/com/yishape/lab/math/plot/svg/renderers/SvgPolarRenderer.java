@@ -70,7 +70,7 @@ public class SvgPolarRenderer extends AbstractSvgChartRenderer {
         int n = series.y.length();
         if (n == 0) return;
 
-        double maxValue = Double.MIN_VALUE;
+        double maxValue = Double.NEGATIVE_INFINITY;
         for (int i = 0; i < n; i++) {
             maxValue = Math.max(maxValue, series.y.get(i));
         }
@@ -123,11 +123,11 @@ public class SvgPolarRenderer extends AbstractSvgChartRenderer {
                 double a1 = wedgeEnd(ang, i);
                 double r = (series.y.get(i) / maxValue) * maxR;
                 StringBuilder d = new StringBuilder();
-                d.append("M").append(String.format("%.2f,%.2f", cx, cy));
+                d.append("M").append(String.format(java.util.Locale.US, "%.2f,%.2f", cx, cy));
                 int steps = 16;
                 for (int k = 0; k <= steps; k++) {
                     double t = a0 + (a1 - a0) * k / steps;
-                    d.append(" L").append(String.format("%.2f,%.2f",
+                    d.append(" L").append(String.format(java.util.Locale.US, "%.2f,%.2f",
                         cx + Math.cos(t) * r, cy + Math.sin(t) * r));
                 }
                 d.append(" Z");
@@ -141,7 +141,7 @@ public class SvgPolarRenderer extends AbstractSvgChartRenderer {
                 double px = cx + Math.cos(ang[i]) * r;
                 double py = cy + Math.sin(ang[i]) * r;
                 if (i > 0) pts.append(" ");
-                pts.append(String.format("%.1f,%.1f", px, py));
+                pts.append(String.format(java.util.Locale.US, "%.1f,%.1f", px, py));
             }
             svg.polyline(pts.toString()).fill("none").stroke(color).strokeWidth(2).done();
         } else {

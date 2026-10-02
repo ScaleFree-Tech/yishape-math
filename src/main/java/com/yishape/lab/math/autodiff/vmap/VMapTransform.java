@@ -9,6 +9,9 @@ import com.yishape.lab.math.autodiff.BatchedDiffTensor;
 import com.yishape.lab.math.autodiff.BatchedDiffVector;
 import com.yishape.lab.math.autodiff.IDiffTensor;
 import com.yishape.lab.math.autodiff.IDiffVector;
+import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
+import com.yishape.lab.math.autodiff.impl.RereDiffVector;
+import com.yishape.lab.math.linalg.tensor.IFloatTensor;
 import com.yishape.lab.util.Messages;
 
 /**
@@ -54,17 +57,21 @@ public final class VMapTransform {
             }
         }
 
-        float[][] raw = new float[n][];
+        // F-HIGH-1 (2026-10-02): build the batched input via graph-preserving stack.
+        // The old code copied sample data into a fresh AD.vector(stacked) LEAF —
+        // gradients of the vmap result accumulated on that detached leaf and never
+        // reached xs[i], so vector-vmap training silently never updated parameters
+        // (tensor vmapT already used stack and preserved the graph).
+        RereDiffTensor[] sampleT = new RereDiffTensor[n];
         for (int i = 0; i < n; i++) {
-            raw[i] = xs.get(i).getValue().getData();
+            sampleT[i] = RereDiffVector.resolveToRere(xs.get(i)).tensor;
         }
-        // Inline float stack (VMap.stack expects double[][])
-        float[] stacked = new float[n * d];
-        for (int i = 0; i < n; i++) {
-            System.arraycopy(raw[i], 0, stacked, i * d, d);
+        IFloatTensor[] rest = new IFloatTensor[n - 1];
+        for (int i = 1; i < n; i++) {
+            rest[i - 1] = sampleT[i];
         }
-
-        IDiffVector batchedInput = AD.vector(stacked);
+        RereDiffTensor stackedTensor = (RereDiffTensor) sampleT[0].stack(0, rest);
+        IDiffVector batchedInput = new RereDiffVector(stackedTensor);
         BatchedDiffVector bdv = new BatchedDiffVector(batchedInput, n, d);
         IDiffVector batchedResult = fn.apply(bdv);
 

@@ -30,6 +30,7 @@ public class SvgViolinRenderer extends AbstractSvgChartRenderer {
             }
         }
 
+        if (yData.length() == 0) return;
         double[] sorted = new double[yData.length()];
         for (int i = 0; i < yData.length(); i++) sorted[i] = yData.get(i);
         java.util.Arrays.sort(sorted);
@@ -39,7 +40,12 @@ public class SvgViolinRenderer extends AbstractSvgChartRenderer {
         double q1 = quantileLinear(sorted, 0.25), q3 = quantileLinear(sorted, 0.75);
         double iqr = q3 - q1;
         double bandwidth = 1.06 * Math.min(std, iqr / 1.34) * Math.pow(series.y.length(), -0.2);
-        if (bandwidth <= 0 || Double.isNaN(bandwidth)) bandwidth = (max - min) / 30;
+        // 退化数据（常数/零方差）：(max-min)/30 仍为 0 → KDE 0/0=NaN → path 含 NaN 被浏览器丢弃。
+        // 用相对跨度 epsilon 兜底，保证 bandwidth > 0。
+        if (!(bandwidth > 0) || Double.isNaN(bandwidth)) {
+            double span = max - min;
+            bandwidth = span > 0 ? span / 30 : Math.max(1e-8, Math.abs(max) * 1e-6 + 1e-8);
+        }
         double kdeMin = min - 3 * bandwidth, kdeMax = max + 3 * bandwidth;
 
         double chartWidth = config.width - config.paddingLeft - config.paddingRight;
@@ -66,15 +72,22 @@ public class SvgViolinRenderer extends AbstractSvgChartRenderer {
         double globalMin = Double.MAX_VALUE;
         double globalMax = -Double.MAX_VALUE;
         java.util.List<double[]> groupSorted = new java.util.ArrayList<>();
+        java.util.List<String> keptNames = new java.util.ArrayList<>();
         for (String name : names) {
             java.util.List<Double> vals = groups.get(name);
+            if (vals == null || vals.isEmpty()) continue; // 空组跳过
             double[] sorted = new double[vals.size()];
             for (int i = 0; i < vals.size(); i++) sorted[i] = vals.get(i);
             java.util.Arrays.sort(sorted);
             groupSorted.add(sorted);
+            keptNames.add(name);
             globalMin = Math.min(globalMin, sorted[0]);
             globalMax = Math.max(globalMax, sorted[sorted.length - 1]);
         }
+        if (groupSorted.isEmpty()) return;
+        names = keptNames;
+        g = names.size();
+        slot = chartWidth / g;
         double pad = (globalMax - globalMin) * 0.15;
         if (pad <= 0) pad = 1;
         double displayMin = globalMin - pad;
@@ -94,13 +107,17 @@ public class SvgViolinRenderer extends AbstractSvgChartRenderer {
     private void renderViolinShape(double[] sorted, double centerX, double maxViolinWidth,
                                    String strokeColor, ChartConfig config,
                                    double yMin, double yMax) {
+        if (sorted.length == 0) return;
         double min = sorted[0], max = sorted[sorted.length - 1];
         double q1 = quantileLinear(sorted, 0.25), median = quantileLinear(sorted, 0.50);
         double q3 = quantileLinear(sorted, 0.75), iqr = q3 - q1;
 
         double std = calculateStd(sorted);
         double bandwidth = 1.06 * Math.min(std, iqr / 1.34) * Math.pow(sorted.length, -0.2);
-        if (bandwidth <= 0 || Double.isNaN(bandwidth)) bandwidth = (max - min) / 30;
+        if (!(bandwidth > 0) || Double.isNaN(bandwidth)) {
+            double span = max - min;
+            bandwidth = span > 0 ? span / 30 : Math.max(1e-8, Math.abs(max) * 1e-6 + 1e-8);
+        }
 
         int numPoints = 200;
 
@@ -115,23 +132,24 @@ public class SvgViolinRenderer extends AbstractSvgChartRenderer {
                 kde += Math.exp(-0.5 * u * u);
             }
             kde *= normFactor;
+            if (Double.isNaN(kde) || Double.isInfinite(kde)) kde = 0;
             kdeValues[i] = kde;
             maxKde = Math.max(maxKde, kde);
             py[i] = dataToY(config, y, yMin, yMax);
         }
+        if (!(maxKde > 0)) maxKde = 1; // 全零密度时避免除零
 
-        // Violin fill
-
+        // Violin fill（Locale.US：逗号小数 locale 下 path 坐标会损坏）
         StringBuilder pathD = new StringBuilder();
-        pathD.append(String.format("M %.1f %.1f", centerX, py[0]));
+        pathD.append(String.format(java.util.Locale.US, "M %.1f %.1f", centerX, py[0]));
         for (int i = 1; i < numPoints; i++) {
             double w = (kdeValues[i] / maxKde) * maxViolinWidth;
-            pathD.append(String.format(" L %.1f %.1f", centerX + w, py[i]));
+            pathD.append(String.format(java.util.Locale.US, " L %.1f %.1f", centerX + w, py[i]));
         }
-        pathD.append(String.format(" L %.1f %.1f", centerX, py[numPoints - 1]));
+        pathD.append(String.format(java.util.Locale.US, " L %.1f %.1f", centerX, py[numPoints - 1]));
         for (int i = numPoints - 2; i >= 0; i--) {
             double w = (kdeValues[i] / maxKde) * maxViolinWidth;
-            pathD.append(String.format(" L %.1f %.1f", centerX - w, py[i]));
+            pathD.append(String.format(java.util.Locale.US, " L %.1f %.1f", centerX - w, py[i]));
         }
         pathD.append(" Z");
         svg.path(pathD.toString()).fill(strokeColor).fillOpacity(0.6).stroke(strokeColor).strokeWidth(1.5).done();

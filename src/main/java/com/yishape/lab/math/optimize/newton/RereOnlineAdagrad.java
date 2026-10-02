@@ -33,7 +33,7 @@ public class RereOnlineAdagrad implements IOnlineOptimizer {
 
     private static final YishapeLogger log = YishapeLogger.getLogger(RereOnlineAdagrad.class);
 
-    private float learningRate = 0.01f;
+    private double learningRate = 0.01;
     private float epsilon = 1e-8f;
     private float weightDecay = 0.0f;
     private boolean verbose = false;
@@ -46,17 +46,17 @@ public class RereOnlineAdagrad implements IOnlineOptimizer {
 
     public RereOnlineAdagrad() {}
 
-    public RereOnlineAdagrad(float learningRate) {
-        setLearningRate((float)learningRate);
+    public RereOnlineAdagrad(double learningRate) {
+        setLearningRate(learningRate);
     }
 
-    public RereOnlineAdagrad(float learningRate, float epsilon) {
-        setLearningRate((float)learningRate);
+    public RereOnlineAdagrad(double learningRate, float epsilon) {
+        setLearningRate(learningRate);
         setEpsilon(epsilon);
     }
 
-    public RereOnlineAdagrad(float learningRate, float epsilon, float weightDecay) {
-        setLearningRate((float)learningRate);
+    public RereOnlineAdagrad(double learningRate, float epsilon, float weightDecay) {
+        setLearningRate(learningRate);
         setEpsilon(epsilon);
         setWeightDecay(weightDecay);
     }
@@ -106,7 +106,7 @@ public class RereOnlineAdagrad implements IOnlineOptimizer {
 
         float[] newG = new float[n];
         float[] newP = new float[n];
-        float lr = learningRate;
+        float lr = (float) learningRate;
         float eps = epsilon;
         float wd = weightDecay;
 
@@ -151,11 +151,11 @@ public class RereOnlineAdagrad implements IOnlineOptimizer {
     }
 
     @Override
-    public float getCurrentLearningRate() { return learningRate; }
+    public double getCurrentLearningRate() { return learningRate; }
 
     @Override
-    public void setLearningRate(float learningRate) {
-        if (learningRate <= 0.0 || Float.isNaN(learningRate) || Float.isInfinite(learningRate)) {
+    public void setLearningRate(double learningRate) {
+        if (learningRate <= 0.0 || Double.isNaN(learningRate) || Double.isInfinite(learningRate)) {
             throw new IllegalArgumentException("学习率必须大于0");
         }
         this.learningRate = learningRate;

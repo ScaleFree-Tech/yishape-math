@@ -87,8 +87,16 @@ public abstract class CustomOp {
     /** Set the operation tag for GPU/HPC graph dispatch. */
     public void setGraphOpTag(String tag) { graphOpTag = tag; }
 
+    /** Sentinel stored for ops that legitimately forward a null context.
+     *  ConcurrentHashMap cannot hold null values, and a missing key must remain
+     *  distinguishable from "op recomputes from saved tensors" (see hasCache). */
+    private static final Object NULL_CTX_SENTINEL = new Object();
+
     void putCache(long id, Object ctx) {
-        if (ctx != null) {
+        // Sentinel: null contexts still occupy a cache slot so hasCache(id) can tell
+        // "legit null context" apart from "consumed/evicted entry" (HIGH-13 guard).
+        Object stored = (ctx == null) ? NULL_CTX_SENTINEL : ctx;
+        {
             // Prevent unbounded growth when backward is never called (e.g. inference).
             // Evict ONLY already-consumed entries — never in-flight ones that
             // a pending backwardFn still depends on.
@@ -114,12 +122,22 @@ public abstract class CustomOp {
                     }
                 }
             }
-            fwdCache.put(id, ctx);
+            fwdCache.put(id, stored);
         }
     }
 
     Object getCache(long id) {
-        return fwdCache.get(id);
+        Object v = fwdCache.get(id);
+        return v == NULL_CTX_SENTINEL ? null : v;
+    }
+
+    /**
+     * True when the cache entry exists for {@code id} — even if its value is null.
+     * Ops that recompute from saved tensors legitimately forward a null context;
+     * only a MISSING entry (evicted / consumed by a prior backward) is an error.
+     */
+    boolean hasCache(long id) {
+        return fwdCache.containsKey(id);
     }
 
     /** Remove the cached forward context after backward to prevent unbounded growth. */
@@ -244,6 +262,17 @@ public abstract class CustomOp {
 
         Consumer<RereDiffTensor> backwardFn = (self) -> {
             Object ctx = getCache(id);
+            // HIGH-13: MISSING cache entry (not a null-valued one!) means a prior
+            // backward consumed it (removeCache below) — retainGraph=true double
+            // backward would NPE or silently mis-compute. Ops that legitimately
+            // forward null context (recompute from saved tensors) still pass.
+            if (!hasCache(id)) {
+                throw new IllegalStateException(
+                    "CustomOp '" + (graphOpTag != null ? graphOpTag : "CustomOp")
+                    + "' backward: forward context for id=" + id + " is gone — already consumed by a "
+                    + "previous backward. retainGraph=true with CustomOp is not supported yet; "
+                    + "re-run forward before backward.");
+            }
             removeCache(id); // release cache entry immediately after retrieval
             // Unwrap TensorContext if present: forwardTensor() wraps the raw context
             // in a TensorContext (for shape preservation), but subclasses' backward()

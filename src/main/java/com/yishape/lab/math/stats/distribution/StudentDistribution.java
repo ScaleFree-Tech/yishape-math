@@ -77,12 +77,12 @@ public class StudentDistribution implements IContinuousDistribution, Serializabl
         this.halfDof = dof / 2.0;
         this.halfDofPlusHalf = (dof + 1.0) / 2.0;
 
-        // 计算归一化常数
-        // Calculate normalization constant
-        double x1 = RereMathUtil.gamma(halfDofPlusHalf);
-        double x2 = Math.sqrt(dof * Math.PI) * RereMathUtil.gamma(halfDof);
-
-        this.normalizationConstant = x1 / x2;
+        // 归一化常数经 logGamma 计算：df 较大时直接 gamma() 会溢出（gamma(172+) = Inf），
+        // 导致 pdf 的 Inf/Inf = NaN——这是历史上 df>=30 回退正态近似的根源。
+        this.normalizationConstant = Math.exp(
+                RereMathUtil.logGamma(halfDofPlusHalf)
+                - RereMathUtil.logGamma(halfDof)
+                - 0.5 * Math.log(dof * Math.PI));
     }
 
     /**
@@ -111,17 +111,7 @@ public class StudentDistribution implements IContinuousDistribution, Serializabl
     public double cdf(double x) {
         // 对于位置-尺度变换: 如果Z~t(ν), 则X = μ + σ*Z 的CDF为 F_Z((x-μ)/σ)
         double standardized = (x - location) / scale;
-
-        if (degreesOfFreedom >= 30) {
-            // 对于大自由度，使用正态分布近似
-            // For large degrees of freedom, use normal distribution approximation
-            return 0.5 * (1.0 + RereMathUtil.erf(standardized / Math.sqrt(2.0)));
-        }
-
-        // 使用不完全贝塔函数
-        // Using incomplete beta function
-        double t = standardized / Math.sqrt(degreesOfFreedom + standardized * standardized);
-        return 0.5 + 0.5 * sign(standardized) * RereMathUtil.regularizedIncompleteBeta(halfDof, 0.5, t * t);
+        return standardCdf(standardized);
     }
 
     /**
@@ -144,15 +134,13 @@ public class StudentDistribution implements IContinuousDistribution, Serializabl
             return Double.POSITIVE_INFINITY;
         }
 
-        // 对于位置-尺度变换: 如果Z~t(ν), 则X = μ + σ*Z 的PPF为 μ + σ*F_Z^(-1)(p)
+        // 对于位置-尺度变换: 如果Z~t(ν), 则X = μ + σ*Z 的PPF为 μ + σ*F_Z^(-1)(p)。
+        // 全自由度走数值反演：正态近似在 df=30 处 t_{0.975}=2.042 vs 1.96（偏差 4%），
+        // df>=1000 时正态近似误差才 <0.2%。
         double standardPpf;
-        if (degreesOfFreedom >= 30) {
-            // 对于大自由度，使用正态分布近似
-            // For large degrees of freedom, use normal distribution approximation
+        if (degreesOfFreedom >= 1000) {
             standardPpf = RereMathUtil.inverseNormalCDF(p);
         } else {
-            // 使用数值方法求解标准t分布的分位数
-            // Using numerical method to solve for standard t-distribution quantile
             standardPpf = inverseTCDF(p);
         }
 
@@ -199,30 +187,28 @@ public class StudentDistribution implements IContinuousDistribution, Serializabl
     // 使用RereMathUtil中的erf和inverseNormalCDF函数
     // Using erf and inverseNormalCDF functions from RereMathUtil
     /**
-     * 逆t分布累积分布函数的数值求解 Numerical solution for inverse t-distribution CDF
+     * 逆t分布累积分布函数的数值求解（二分法，基于精确 standardCdf）。
+     * Numerical inverse of the standard t CDF (bisection on {@link #standardCdf}).
      */
     private double inverseTCDF(double p) {
-        // 使用改进的二分法求解
-        // Using improved bisection method to solve
         double left = -10.0;
         double right = 10.0;
-        double tolerance = 1e-8;
-        int maxIter = 200;
+        final double tolerance = 1e-10;
+        final int maxIter = 200;
 
-        // 调整边界以确保包含解
-        // Adjust boundaries to ensure solution is included
-        while (standardCDF(left) > p && left > -1000.0) {
+        // 调整边界以确保包含解（重尾：小 p 时分位数可远超 10）
+        while (standardCdf(left) > p && left > -1e6) {
             left *= 2.0;
         }
-        while (standardCDF(right) < p && right < 1000.0) {
+        while (standardCdf(right) < p && right < 1e6) {
             right *= 2.0;
         }
 
         for (int i = 0; i < maxIter; i++) {
             double mid = (left + right) / 2.0;
-            double cdfMid = standardCDF(mid);
+            double cdfMid = standardCdf(mid);
 
-            if (Math.abs(cdfMid - p) < tolerance) {
+            if (Math.abs(cdfMid - p) < tolerance || right - left < tolerance) {
                 return mid;
             }
 
@@ -231,45 +217,108 @@ public class StudentDistribution implements IContinuousDistribution, Serializabl
             } else {
                 right = mid;
             }
-
-            // 检查收敛
-            if (right - left < tolerance) {
-                break;
-            }
         }
 
         return (left + right) / 2.0;
     }
 
     /**
-     * 标准t分布的累积分布函数 CDF of standard t-distribution
+     * 标准t分布的累积分布函数（全自由度精确路径）。
+     * <p>历史 bug：df≥30 时用正态 erf 近似，df=30 处 CDF/PPF 偏差可达 4%。
+     * 根因是 {@code RereMathUtil.beta()} 用 gamma() 直接计算，df 大时溢出；
+     * 本方法改用 logGamma + 连分式（Lentz）计算正则化不完全 Beta，数值稳定。</p>
      *
-     * @param t 输入值 / Input value
-     * @return 累积分布函数值 / CDF value
+     * @param t 标准化后的输入 (x-location)/scale
+     * @return CDF 值
      */
-    private double standardCDF(double t) {
-        if (degreesOfFreedom >= 30) {
-            // 对于大自由度，使用正态分布近似
-            // For large degrees of freedom, use normal distribution approximation
-            return 0.5 * (1.0 + RereMathUtil.erf(t / Math.sqrt(2.0)));
-        }
-
-        // 使用正则化的不完全贝塔函数
-        // Using incomplete beta function
+    private double standardCdf(double t) {
         double x = degreesOfFreedom / (degreesOfFreedom + t * t);
-        double betaValue = RereMathUtil.regularizedIncompleteBeta(halfDof, 0.5, x);
-        if (t >= 0) {
-            return 1.0 - 0.5 *betaValue;
-        } else {
-            return 0.5 *betaValue;
-        }
+        double ib = regularizedIncompleteBetaStable(halfDof, 0.5, x);
+        return t >= 0 ? 1.0 - 0.5 * ib : 0.5 * ib;
     }
 
     /**
-     * 符号函数 Sign function
+     * 数值稳定的正则化不完全 Beta 函数 I_x(a,b) = B_x(a,b)/B(a,b)。
+     * 前因子与 Beta 比值全部经 logGamma 计算，避免 gamma 上溢。
+     * Uses the modified Lentz continued fraction (Numerical Recipes betacf).
      */
-    private double sign(double x) {
-        return x >= 0 ? 1.0f : -1.0f;
+    private static double regularizedIncompleteBetaStable(double a, double b, double x) {
+        if (x <= 0.0) {
+            return 0.0;
+        }
+        if (x >= 1.0) {
+            return 1.0;
+        }
+        // 对称化：x 靠近 1 时用 I_x(a,b) = 1 - I_{1-x}(b,a)，加速收敛
+        boolean useSymmetry = x > (a + 1.0) / (a + b + 2.0);
+        double aa = useSymmetry ? b : a;
+        double bb = useSymmetry ? a : b;
+        double xx = useSymmetry ? 1.0 - x : x;
+
+        double lbeta = RereMathUtil.logGamma(aa) + RereMathUtil.logGamma(bb)
+                - RereMathUtil.logGamma(aa + bb);
+        // front = xx^aa * (1-xx)^bb / B(aa,bb)
+        double front = Math.exp(aa * Math.log(xx) + bb * Math.log1p(-xx) - lbeta);
+
+        double cf = betaContinuedFraction(aa, bb, xx);
+        double ib = front * cf / aa;
+        if (useSymmetry) {
+            ib = 1.0 - ib;
+        }
+        if (ib < 0.0) {
+            return 0.0;
+        }
+        return Math.min(1.0, ib);
+    }
+
+    /**
+     * 不完全 Beta 连分式展开（modified Lentz 算法）。
+     */
+    private static double betaContinuedFraction(double a, double b, double x) {
+        final double tiny = 1e-300;
+        double qab = a + b;
+        double qap = a + 1.0;
+        double qam = a - 1.0;
+        double c = 1.0;
+        double d = 1.0 - qab * x / qap;
+        if (Math.abs(d) < tiny) {
+            d = tiny;
+        }
+        d = 1.0 / d;
+        double h = d;
+
+        for (int m = 1; m <= 300; m++) {
+            int m2 = 2 * m;
+            // 偶数步
+            double aa = m * (b - m) * x / ((qam + m2) * (a + m2));
+            d = 1.0 + aa * d;
+            if (Math.abs(d) < tiny) {
+                d = tiny;
+            }
+            c = 1.0 + aa / c;
+            if (Math.abs(c) < tiny) {
+                c = tiny;
+            }
+            d = 1.0 / d;
+            h *= d * c;
+            // 奇数步
+            aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2));
+            d = 1.0 + aa * d;
+            if (Math.abs(d) < tiny) {
+                d = tiny;
+            }
+            c = 1.0 + aa / c;
+            if (Math.abs(c) < tiny) {
+                c = tiny;
+            }
+            d = 1.0 / d;
+            double del = d * c;
+            h *= del;
+            if (Math.abs(del - 1.0) < 1e-14) {
+                break;
+            }
+        }
+        return h;
     }
 
     /**

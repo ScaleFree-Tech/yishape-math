@@ -41,7 +41,7 @@ public class RereOnlineSGD implements IOnlineOptimizer {
     private static final YishapeLogger log = YishapeLogger.getLogger(RereOnlineSGD.class);
 
 
-    private float learningRate = 0.01f;      // 学习率 / Learning rate
+    private double learningRate = 0.01;      // 学习率 / Learning rate
     private float momentum = 0.0f;           // 动量系数 / Momentum coefficient
     private float weightDecay = 0.0f;        // 权重衰减 / Weight decay
     private boolean verbose = false;         // 是否输出详细信息 / Whether to output detailed information
@@ -72,8 +72,8 @@ public class RereOnlineSGD implements IOnlineOptimizer {
      * @param learningRate 学习率，必须大于0 / Learning rate, must be greater than 0
      * @throws IllegalArgumentException 如果学习率无效 / If learning rate is invalid
      */
-    public RereOnlineSGD(float learningRate) {
-        this.setLearningRate((float)learningRate);
+    public RereOnlineSGD(double learningRate) {
+        this.setLearningRate(learningRate);
     }
 
     /**
@@ -84,8 +84,8 @@ public class RereOnlineSGD implements IOnlineOptimizer {
      * @param momentum 动量系数，默认为0 / Momentum coefficient, default 0
      * @throws IllegalArgumentException 如果任何参数无效 / If any parameter is invalid
      */
-    public RereOnlineSGD(float learningRate, float momentum) {
-        this.setLearningRate((float)learningRate);
+    public RereOnlineSGD(double learningRate, float momentum) {
+        this.setLearningRate(learningRate);
         this.setMomentum(momentum);
     }
 
@@ -98,8 +98,8 @@ public class RereOnlineSGD implements IOnlineOptimizer {
      * @param weightDecay 权重衰减 / Weight decay
      * @throws IllegalArgumentException 如果任何参数无效 / If any parameter is invalid
      */
-    public RereOnlineSGD(float learningRate, float momentum, float weightDecay) {
-        this.setLearningRate((float)learningRate);
+    public RereOnlineSGD(double learningRate, float momentum, float weightDecay) {
+        this.setLearningRate(learningRate);
         this.setMomentum(momentum);
         this.setWeightDecay(weightDecay);
     }
@@ -181,7 +181,7 @@ public class RereOnlineSGD implements IOnlineOptimizer {
 
         float mom = momentum;
         float wd = weightDecay;
-        float lr = learningRate;
+        float lr = (float) learningRate;
 
         for (int i = 0; i < n; i++) {
             float gi = g[i] + wd * p[i];
@@ -283,7 +283,7 @@ public class RereOnlineSGD implements IOnlineOptimizer {
      * @return 当前学习率 / Current learning rate
      */
     @Override
-    public float getCurrentLearningRate() {
+    public double getCurrentLearningRate() {
         return learningRate;
     }
 
@@ -295,8 +295,8 @@ public class RereOnlineSGD implements IOnlineOptimizer {
      * @throws IllegalArgumentException 如果学习率无效 / If learning rate is invalid
      */
     @Override
-    public void setLearningRate(float learningRate) {
-        if (learningRate <= 0.0 || Float.isNaN(learningRate) || Float.isInfinite(learningRate)) {
+    public void setLearningRate(double learningRate) {
+        if (learningRate <= 0.0 || Double.isNaN(learningRate) || Double.isInfinite(learningRate)) {
             throw new IllegalArgumentException("学习率必须大于0且为有效数值 / Learning rate must be greater than 0 and a valid number");
         }
         this.learningRate = learningRate;

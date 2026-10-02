@@ -171,7 +171,12 @@ public class SvgSankeyRenderer extends AbstractSvgChartRenderer {
         if (o instanceof Number) {
             return ((Number) o).intValue();
         }
-        return Integer.parseInt(String.valueOf(o));
+        try {
+            return Integer.parseInt(String.valueOf(o).trim());
+        } catch (NumberFormatException e) {
+            // 字符串节点名（非索引）曾直接 NumberFormatException 崩溃；返回 -1 由调用方跳过
+            return -1;
+        }
     }
 
     private static double asDouble(Object o) {

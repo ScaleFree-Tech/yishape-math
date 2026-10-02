@@ -254,18 +254,20 @@ public abstract class AbstractSvgChartRenderer {
         double cWidth = cRight - cLeft;
         double cHeight = cBottom - cTop;
 
+        // nice ticks，与数据映射同一 scale（曾：tick 线性插值 + 数据 log 映射 → 标签错位）
+        double[] xTickVals = AxisScaleMapping.ticks(xMin, xMax,
+                Math.min(axisTickCount(config.width), 10), config.xAxisScale);
+        double[] yTickVals = AxisScaleMapping.ticks(yMin, yMax,
+                Math.min(axisTickCount(config.height), 8), config.yAxisScale);
+
         // Grid lines
-        int xTicks = Math.min(axisTickCount(config.width), 10);
-        int yTicks = Math.min(axisTickCount(config.height), 8);
         if (config.showGrid) {
             svg.g().stroke(gridColor).strokeWidth(0.8).opacity(0.7).open();
-            for (int i = 0; i <= yTicks; i++) {
-                double val = AxisScaleMapping.tickValue(yMin, yMax, i, yTicks, config.yAxisScale);
+            for (double val : yTickVals) {
                 double y = AxisScaleMapping.toScreenY(config, val, yMin, yMax, config.yAxisScale);
                 svg.line(cLeft, y, cRight, y).done();
             }
-            for (int i = 0; i <= xTicks; i++) {
-                double val = AxisScaleMapping.tickValue(xMin, xMax, i, xTicks, config.xAxisScale);
+            for (double val : xTickVals) {
                 double x = AxisScaleMapping.toScreenX(config, val, xMin, xMax, config.xAxisScale);
                 svg.line(x, cTop, x, cBottom).done();
             }
@@ -278,8 +280,7 @@ public abstract class AbstractSvgChartRenderer {
         svg.line(cLeft, cTop, cLeft, cBottom).stroke(axisColor).strokeWidth(1).done();
 
         // X axis tick labels
-        for (int i = 0; i <= xTicks; i++) {
-            double val = AxisScaleMapping.tickValue(xMin, xMax, i, xTicks, config.xAxisScale);
+        for (double val : xTickVals) {
             double x = AxisScaleMapping.toScreenX(config, val, xMin, xMax, config.xAxisScale);
             svg.text(x, cBottom + 16, formatTickLabel(val))
                .textAnchor("middle").cssClass("tick-label").done();
@@ -287,8 +288,7 @@ public abstract class AbstractSvgChartRenderer {
         }
 
         // Y axis tick labels
-        for (int i = 0; i <= yTicks; i++) {
-            double val = AxisScaleMapping.tickValue(yMin, yMax, i, yTicks, config.yAxisScale);
+        for (double val : yTickVals) {
             double y = AxisScaleMapping.toScreenY(config, val, yMin, yMax, config.yAxisScale);
             svg.text(cLeft - 6, y + 4, formatTickLabel(val))
                .textAnchor("end").cssClass("tick-label").done();
@@ -317,13 +317,13 @@ public abstract class AbstractSvgChartRenderer {
         double cRight = config.width - config.paddingRight;
         double cTop = config.paddingTop;
         double cBottom = config.height - config.paddingBottom;
-        double cHeight = cBottom - cTop;
-        int yTicks = 5;
+        // nice ticks + 尊重 yscale（曾固定线性 5 等分，log 设置被静默丢弃）
+        double[] yTickVals = AxisScaleMapping.ticks(yMin, yMax, 5, config.yAxisScale);
 
         if (config.showGrid) {
             svg.g().stroke(gridColor).strokeWidth(0.8).opacity(0.7).open();
-            for (int i = 0; i <= yTicks; i++) {
-                double y = cBottom - i * cHeight / yTicks;
+            for (double val : yTickVals) {
+                double y = AxisScaleMapping.toScreenY(config, val, yMin, yMax, config.yAxisScale);
                 svg.line(cLeft, y, cRight, y).done();
             }
             svg.gEnd();
@@ -332,9 +332,8 @@ public abstract class AbstractSvgChartRenderer {
         svg.line(cLeft, cBottom, cRight, cBottom).stroke(axisColor).strokeWidth(1).done();
         svg.line(cLeft, cTop, cLeft, cBottom).stroke(axisColor).strokeWidth(1).done();
 
-        for (int i = 0; i <= yTicks; i++) {
-            double value = yMin + (yMax - yMin) * i / yTicks;
-            double y = cBottom - i * cHeight / yTicks;
+        for (double value : yTickVals) {
+            double y = AxisScaleMapping.toScreenY(config, value, yMin, yMax, config.yAxisScale);
             svg.text(cLeft - 6, y + 4, formatTickLabel(value))
                .textAnchor("end").cssClass("tick-label").done();
             svg.line(cLeft, y, cLeft - 4, y).stroke(axisColor).strokeWidth(0.8).done();
@@ -598,7 +597,18 @@ public abstract class AbstractSvgChartRenderer {
     }
 
     protected String fontCss(String family) {
-        return family.contains(",") ? family : "\"" + family + "\"";
+        if (family == null || family.isEmpty()) {
+            return "sans-serif";
+        }
+        // CSS 字符串消毒：剔除可闭合 <style> 或注入声明的字符（主题/用户可控字体名）
+        String safe = family.replace("\\", "").replace("\"", "")
+                .replace("'", "").replace("<", "").replace(">", "")
+                .replace(";", "").replace("}", "").replace("{", "")
+                .replace("\n", "").replace("\r", "").trim();
+        if (safe.isEmpty()) {
+            return "sans-serif";
+        }
+        return safe.contains(",") ? safe : "\"" + safe + "\"";
     }
 
     // ==================== 共享的图表计算（供子类调用） ====================

@@ -45,7 +45,7 @@ public class RereOnlineAdam implements IOnlineOptimizer {
     private static final YishapeLogger log = YishapeLogger.getLogger(RereOnlineAdam.class);
 
 
-    private float learningRate = 0.001f;     // 学习率 (α) / Learning rate (α)
+    private double learningRate = 0.001;     // 学习率 (α) / Learning rate (α)
     private float beta1 = 0.9f;              // 一阶矩估计的指数衰减率 / Exponential decay rate for first moment estimate
     private float beta2 = 0.999f;            // 二阶矩估计的指数衰减率 / Exponential decay rate for second moment estimate
     private float epsilon = 1e-8f;           // 数值稳定性常数 / Numerical stability constant
@@ -81,8 +81,8 @@ public class RereOnlineAdam implements IOnlineOptimizer {
      * @param learningRate 学习率，必须大于0 / Learning rate, must be greater than 0
      * @throws IllegalArgumentException 如果学习率无效 / If learning rate is invalid
      */
-    public RereOnlineAdam(float learningRate) {
-        this.setLearningRate((float)learningRate);
+    public RereOnlineAdam(double learningRate) {
+        this.setLearningRate(learningRate);
     }
 
     /**
@@ -94,8 +94,8 @@ public class RereOnlineAdam implements IOnlineOptimizer {
      * @param beta2 二阶矩衰减率，必须在[0, 1)范围内 / Second moment decay rate, must be in [0, 1)
      * @throws IllegalArgumentException 如果任何参数无效 / If any parameter is invalid
      */
-    public RereOnlineAdam(float learningRate, float beta1, float beta2) {
-        this.setLearningRate((float)learningRate);
+    public RereOnlineAdam(double learningRate, float beta1, float beta2) {
+        this.setLearningRate(learningRate);
         this.setBeta1(beta1);
         this.setBeta2(beta2);
     }
@@ -111,9 +111,9 @@ public class RereOnlineAdam implements IOnlineOptimizer {
      * @param weightDecay 权重衰减 / Weight decay
      * @throws IllegalArgumentException 如果任何参数无效 / If any parameter is invalid
      */
-    public RereOnlineAdam(float learningRate, float beta1, float beta2,
+    public RereOnlineAdam(double learningRate, float beta1, float beta2,
                           float epsilon, float weightDecay) {
-        this.setLearningRate((float)learningRate);
+        this.setLearningRate(learningRate);
         this.setBeta1(beta1);
         this.setBeta2(beta2);
         this.setEpsilon(epsilon);
@@ -226,7 +226,7 @@ public class RereOnlineAdam implements IOnlineOptimizer {
             }
             float mCorr = mi * invBeta1Corr;
             float denom = (float)(Math.sqrt(vForUpdateI) + epsilon);
-            newP[i] = Math.fma(-learningRate, mCorr / denom, p[i]);
+            newP[i] = Math.fma(-(float) learningRate, mCorr / denom, p[i]);
         }
 
         currentParams = com.yishape.lab.math.linalg.IFloatVector.of(newP);
@@ -322,7 +322,7 @@ public class RereOnlineAdam implements IOnlineOptimizer {
      * @return 当前学习率 / Current learning rate
      */
     @Override
-    public float getCurrentLearningRate() {
+    public double getCurrentLearningRate() {
         return learningRate;
     }
 
@@ -334,8 +334,8 @@ public class RereOnlineAdam implements IOnlineOptimizer {
      * @throws IllegalArgumentException 如果学习率无效 / If learning rate is invalid
      */
     @Override
-    public void setLearningRate(float learningRate) {
-        if (learningRate <= 0.0 || Float.isNaN(learningRate) || Float.isInfinite(learningRate)) {
+    public void setLearningRate(double learningRate) {
+        if (learningRate <= 0.0 || Double.isNaN(learningRate) || Double.isInfinite(learningRate)) {
             throw new IllegalArgumentException("学习率必须大于0且为有效数值 / Learning rate must be greater than 0 and a valid number");
         }
         this.learningRate = learningRate;

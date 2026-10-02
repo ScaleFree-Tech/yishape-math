@@ -18,7 +18,7 @@ public class SvgFunnelRenderer extends AbstractSvgChartRenderer {
         double chartHeight = config.height - config.paddingTop - config.paddingBottom - 50;
         double maxWidth = (config.width - config.paddingLeft - config.paddingRight) * 0.8;
 
-        double maxValue = Double.MIN_VALUE;
+        double maxValue = Double.NEGATIVE_INFINITY;
         for (int i = 0; i < series.y.length(); i++) maxValue = Math.max(maxValue, series.y.get(i));
 
         int n = series.y.length();
@@ -33,12 +33,12 @@ public class SvgFunnelRenderer extends AbstractSvgChartRenderer {
             double x2n = i + 1 < n ? cx + (series.y.get(i + 1) / maxValue) * maxWidth / 2 : x2;
 
             String color = colorPalette[i % colorPalette.length];
-            String pts = String.format("%.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f",
+            String pts = String.format(java.util.Locale.US, "%.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f",
                 x1, y, x2, y, x2n, y + sectionH, x1n, y + sectionH);
             svg.polygon(pts).fill(color).opacity(0.85).stroke("white").strokeWidth(1).done();
 
             // Label
-            String label = series.labels != null && i < series.labels.size() ? series.labels.get(i) : String.format("%.0f", val);
+            String label = series.labels != null && i < series.labels.size() ? series.labels.get(i) : String.format(java.util.Locale.US, "%.0f", val);
             svg.text(cx, y + sectionH / 2 + 4, label)
                .textAnchor("middle").cssClass("tick-label").fill("white").fontSize(11).done();
         }

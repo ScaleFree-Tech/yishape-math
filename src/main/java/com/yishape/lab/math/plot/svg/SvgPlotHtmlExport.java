@@ -19,12 +19,14 @@ final class SvgPlotHtmlExport {
         }
         int w = plot.getWidth();
         int h = plot.getHeight();
+        // CSP：默认拒绝一切资源，仅允许内联样式与 data: 图片——即使 SVG 内嵌脚本也无法执行
         return """
                 <!DOCTYPE html>
-                <html lang="zh-CN">
+                <html lang="en">
                 <head>
                 <meta charset="UTF-8">
                 <meta name="viewport" content="width=device-width, initial-scale=1">
+                <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;">
                 <title>%s</title>
                 <style>
                   body { margin: 0; background: #f9fafb; display: flex; justify-content: center; align-items: flex-start; min-height: 100vh; padding: 16px; box-sizing: border-box; }
@@ -65,6 +67,7 @@ final class SvgPlotHtmlExport {
         return text.replace("&", "&amp;")
                 .replace("<", "&lt;")
                 .replace(">", "&gt;")
-                .replace("\"", "&quot;");
+                .replace("\"", "&quot;")
+                .replace("'", "&#39;");
     }
 }

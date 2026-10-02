@@ -123,10 +123,10 @@ public class SeabornStyleMapper implements Serializable {
                                          List<String> size, List<String> marker) {
         GroupStyleMapping mapping = new GroupStyleMapping();
         
-        // 处理色调映射
+        // 处理色调映射（i 从已有缓存大小起跳：曾从 0 起跳导致复用实例时新 hue 撞已有颜色）
         if (hue != null) {
             Set<String> uniqueHues = new LinkedHashSet<>(hue);
-            int i = 0;
+            int i = hueColorMap.size();
             for (String h : uniqueHues) {
                 if (!hueColorMap.containsKey(h)) {
                     hueColorMap.put(h, huePalette[i % huePalette.length]);
@@ -135,11 +135,11 @@ public class SeabornStyleMapper implements Serializable {
             }
             mapping.setHueMapping(new HashMap<>(hueColorMap));
         }
-        
+
         // 处理样式映射
         if (style != null) {
             Set<String> uniqueStyles = new LinkedHashSet<>(style);
-            int i = 0;
+            int i = styleMap.size();
             for (String s : uniqueStyles) {
                 if (!styleMap.containsKey(s)) {
                     styleMap.put(s, styleSequence[i % styleSequence.length]);
@@ -148,11 +148,11 @@ public class SeabornStyleMapper implements Serializable {
             }
             mapping.setStyleMapping(new HashMap<>(styleMap));
         }
-        
+
         // 处理标记映射
         if (marker != null) {
             Set<String> uniqueMarkers = new LinkedHashSet<>(marker);
-            int i = 0;
+            int i = markerMap.size();
             for (String m : uniqueMarkers) {
                 if (!markerMap.containsKey(m)) {
                     markerMap.put(m, markerSequence[i % markerSequence.length]);
@@ -161,11 +161,11 @@ public class SeabornStyleMapper implements Serializable {
             }
             mapping.setMarkerMapping(new HashMap<>(markerMap));
         }
-        
+
         // 处理尺寸映射
         if (size != null) {
             Set<String> uniqueSizes = new LinkedHashSet<>(size);
-            int i = 0;
+            int i = sizeMap.size();
             for (String sz : uniqueSizes) {
                 if (!sizeMap.containsKey(sz)) {
                     sizeMap.put(sz, sizeSequence[i % sizeSequence.length]);

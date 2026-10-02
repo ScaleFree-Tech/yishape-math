@@ -82,23 +82,28 @@ final class SisdVMap implements IVMap {
         if (total >= PARALLEL_ELEMENT_THRESHOLD && n >= PARALLEL_REDUCE_THRESHOLD) {
             reduceRowsParallel(flat, n, d, op, result);
         } else {
-            reduceRowsSequential(flat, n, d, op, result);
+            reduceRowsSequential(flat, 0, n, d, op, result);
         }
         return result;
     }
 
-    private static void reduceRowsSequential(float[] flat, int n, int d,
+    /**
+     * F-CRIT-6: rowOffset lets parallel chunks reduce their own row block.
+     * The old 5-arg signature always started at row 0, so every parallel chunk
+     * reduced rows [0, chunkLen) and wrote that result into out[from..to).
+     */
+    private static void reduceRowsSequential(float[] flat, int rowOffset, int n, int d,
                                               ReduceOperation op, float[] out) {
         switch (op) {
             case SUM -> {
-                for (int i = 0; i < n; i++) out[i] = (float) kahanSum(flat, i * d, d);
+                for (int i = 0; i < n; i++) out[i] = (float) kahanSum(flat, (rowOffset + i) * d, d);
             }
             case MEAN -> {
-                for (int i = 0; i < n; i++) out[i] = (float) (kahanSum(flat, i * d, d) / d);
+                for (int i = 0; i < n; i++) out[i] = (float) (kahanSum(flat, (rowOffset + i) * d, d) / d);
             }
             case MIN -> {
                 for (int i = 0; i < n; i++) {
-                    int off = i * d;
+                    int off = (rowOffset + i) * d;
                     float v = flat[off];
                     for (int j = 1; j < d; j++) if (flat[off + j] < v) v = flat[off + j];
                     out[i] = v;
@@ -106,7 +111,7 @@ final class SisdVMap implements IVMap {
             }
             case MAX -> {
                 for (int i = 0; i < n; i++) {
-                    int off = i * d;
+                    int off = (rowOffset + i) * d;
                     float v = flat[off];
                     for (int j = 1; j < d; j++) if (flat[off + j] > v) v = flat[off + j];
                     out[i] = v;
@@ -114,21 +119,21 @@ final class SisdVMap implements IVMap {
             }
             case VARIANCE -> {
                 for (int i = 0; i < n; i++) {
-                    int off = i * d;
+                    int off = (rowOffset + i) * d;
                     double mean = kahanSum(flat, off, d) / d;
                     out[i] = (float) (kahanSsd(flat, off, d, mean) / (d - 1));
                 }
             }
             case STANDARD_DEVIATION -> {
                 for (int i = 0; i < n; i++) {
-                    int off = i * d;
+                    int off = (rowOffset + i) * d;
                     double mean = kahanSum(flat, off, d) / d;
                     out[i] = (float) Math.sqrt(kahanSsd(flat, off, d, mean) / (d - 1));
                 }
             }
             case PROD -> {
                 for (int i = 0; i < n; i++) {
-                    int off = i * d;
+                    int off = (rowOffset + i) * d;
                     float p = 1.0f;
                     for (int j = 0; j < d; j++) p *= flat[off + j];
                     out[i] = p;
@@ -173,7 +178,10 @@ final class SisdVMap implements IVMap {
             if (from >= to) break;
             futures[t] = pool.submit(() -> {
                 float[] local = new float[to - from];
-                reduceRowsSequential(flat, to - from, d, op, local);
+                // F-CRIT-6: pass the row offset — the old call reduced rows
+                // [0, to-from) of the FULL array for EVERY chunk, so rows
+                // [chunk_start..n) all received chunk-0's result.
+                reduceRowsSequential(flat, from, to - from, d, op, local);
                 System.arraycopy(local, 0, out, from, local.length);
             });
         }

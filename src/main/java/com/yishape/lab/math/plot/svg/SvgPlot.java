@@ -29,6 +29,7 @@ import com.yishape.lab.math.linalg.IMatrix;
 import com.yishape.lab.math.linalg.IVector;
 import com.yishape.lab.math.linalg.Linalg;
 import com.yishape.lab.math.plot.PlotAxisScale;
+import com.yishape.lab.math.plot.PlotStats;
 import com.yishape.lab.math.plot.IPlot;
 import com.yishape.lab.math.plot.PlotException;
 import com.yishape.lab.math.plot.PlotHostBridge;
@@ -64,6 +65,9 @@ import java.util.Base64;
  * }</pre>
  */
 public class SvgPlot implements IPlot {
+
+    private static final com.yishape.lab.util.YishapeLogger log =
+            com.yishape.lab.util.YishapeLogger.getLogger(SvgPlot.class);
 
     private ChartType currentChartType = ChartType.LINE;
     private final List<SeriesData> seriesList = new ArrayList<>();
@@ -163,10 +167,26 @@ public class SvgPlot implements IPlot {
             facetCells[facetCursor] = s;
             return;
         }
-        if (!seriesList.isEmpty() && !sameRendererGroup(seriesList.get(0).type, s.type)) {
+        // 单内容图（pie/box/violin/…）：重复调用替换而非叠画整图（曾两次 pie() 叠在同一圆心）
+        if (isSingleContentChart(s.type) && !seriesList.isEmpty()) {
+            seriesList.clear();
+        } else if (!seriesList.isEmpty() && !sameRendererGroup(seriesList.get(0).type, s.type)) {
             seriesList.clear();
         }
         seriesList.add(s);
+    }
+
+    /** 非笛卡尔单内容图型：多序列调用应替换而非叠加整图。 */
+    private static boolean isSingleContentChart(String type) {
+        if (type == null) {
+            return false;
+        }
+        return switch (ChartType.fromKey(type)) {
+            case PIE, BOXPLOT, VIOLIN, HIST, GAUGE, RADAR, QQPLOT, FUNNEL,
+                 CANDLESTICK, HEATMAP, SUNBURST, TREEMAP, TREE, GRAPH, PARALLEL,
+                 THEME_RIVER, SANKEY, POLAR_BAR, POLAR_LINE, POLAR_SCATTER -> true;
+            default -> false;
+        };
     }
 
     /** 同渲染器组可叠加多序列（与 JavaFx {@code addSeries} 一致，供 legend / 多线叠加）。 */
@@ -178,9 +198,13 @@ public class SvgPlot implements IPlot {
         if (type == null) {
             return "";
         }
-        return switch (type) {
-            case "line", "scatter", "area", "step", "bubble", "errorbar", "ci_band" -> "cartesian";
-            case "bar" -> "bar";
+        // 经 ChartType 统一（曾为散落的字符串 switch，与枚举双轨漂移）
+        return switch (ChartType.fromKey(type)) {
+            case LINE, SCATTER, AREA, STEP, BUBBLE, ERRORBAR, CI_BAND -> "cartesian";
+            case BAR, BARH, BAR_STACKED -> "bar";
+            case VIOLIN -> "violin";
+            case HIST -> "histogram";
+            case NONE -> type == null ? "" : type;
             default -> type;
         };
     }
@@ -236,7 +260,10 @@ public class SvgPlot implements IPlot {
         return this;
     }
     public SvgPlot line(IVector x) {
-        SeriesData s = new SeriesData("Line", x, (IVector<Double>) x, new PlotStyle(), "line");
+        // IPlot 契约：单向量线图 = 值 vs 下标（曾误用 x 同时作两轴，画出对角线）
+        int n = x.length();
+        IVector<Double> idx = Linalg.linspace(0.0, Math.max(0, n - 1), n);
+        SeriesData s = new SeriesData("Line", idx, (IVector<Double>) x, new PlotStyle(), "line");
         assignPrimaryOrFacet(s, ChartType.LINE);
         return this;
     }
@@ -631,6 +658,16 @@ public class SvgPlot implements IPlot {
 
     public SvgPlot theme(String themeName) { this.theme = themeName; return this; }
     public String getTheme() { return theme; }
+
+    /**
+     * 设置 scatter 像素桶降采样上限（{@code <=0} 不限制；默认 5000）。
+     * 2026-10-02：大数据散点曾无上限生成 SVG 元素。
+     */
+    public SvgPlot maxScatterPoints(int maxPoints) {
+        chartConfig.maxScatterPoints = maxPoints;
+        return this;
+    }
+
     @Override
     public SvgPlot show() {
         if (PlotHostBridge.trySendToIde(this)) {
@@ -641,10 +678,14 @@ public class SvgPlot implements IPlot {
         }
         try {
             Path tmp = Files.createTempFile("yishape-chart-", ".svg");
+            tmp.toFile().deleteOnExit(); // headless 回退曾泄漏临时文件
             Files.writeString(tmp, toSvgString(), StandardCharsets.UTF_8);
             Desktop.getDesktop().browse(tmp.toUri());
-        } catch (Exception ignored) {
-            // Headless environment or no default browser — show() is best-effort
+        } catch (Exception ex) {
+            // Headless / no browser：必须留诊断线索，禁止静默
+            if (log.isWarnEnabled()) {
+                log.warn("show() fallback failed (headless or no browser): {}", ex.toString());
+            }
         }
         return this;
     }
@@ -657,7 +698,10 @@ public class SvgPlot implements IPlot {
     @Override
     public SvgPlot saveAsSvg(String filename) {
         finalizeFacetSubplotsIfNeeded();
-        if (seriesList.isEmpty()) return this;
+        if (seriesList.isEmpty()) {
+            // 曾静默 return this：报告成功却不写文件
+            throw new PlotException(Messages.get("plot.export.empty_chart"));
+        }
         try {
             Files.writeString(Path.of(filename), toSvgString(), StandardCharsets.UTF_8);
         } catch (Exception e) {
@@ -701,10 +745,17 @@ public class SvgPlot implements IPlot {
     // ──────────────────────────────────────────────────────
 
     @Override public IPlot line(IVector x, IVector y, String styleString) {
-        line(x, y); return this;
+        // 曾静默丢弃 styleString；现经 StyleExpression 解析并应用到 series 样式
+        SeriesData s = new SeriesData("Line", x, (IVector<Double>) y,
+                com.yishape.lab.math.plot.StyleExpression.parse(styleString), "line");
+        assignPrimaryOrFacet(s, ChartType.LINE);
+        return this;
     }
     @Override public IPlot line(IVector x, IVector y, PlotStyle style) {
-        line(x, y); return this;
+        SeriesData s = new SeriesData("Line", x, (IVector<Double>) y,
+                style != null ? style : new PlotStyle(), "line");
+        assignPrimaryOrFacet(s, ChartType.LINE);
+        return this;
     }
     @Override public IPlot line(IVector y, String styleString) {
         line(y); return this;
@@ -720,7 +771,10 @@ public class SvgPlot implements IPlot {
     }
 
     @Override public IPlot scatter(IVector x, IVector y, String styleString) {
-        scatter(x, y); return this;
+        SeriesData s = new SeriesData("Scatter", x, (IVector<Double>) y,
+                com.yishape.lab.math.plot.StyleExpression.parse(styleString), "scatter");
+        assignPrimaryOrFacet(s, ChartType.SCATTER);
+        return this;
     }
     @Override public IPlot scatter(IVector x, IVector y, PlotStyle style) {
         scatter(x, y); return this;
@@ -802,10 +856,16 @@ public class SvgPlot implements IPlot {
         return bar(y);
     }
     @Override public IPlot bar(List<String> xticks, IVector y) {
-        return bar(y);
+        // 曾静默丢弃 xticks → 无类别标签的柱图
+        bar(y);
+        if (!seriesList.isEmpty() && xticks != null) {
+            seriesList.get(seriesList.size() - 1).labels = new ArrayList<>(xticks);
+        }
+        return this;
     }
     @Override public IPlot bar(List<String> xticks, IVector y, List<String> hue) {
-        return bar(y);
+        // hue 分组柱尚未实现垂直分组渲染；至少保留 xticks 标签而非全部丢弃
+        return bar(xticks, y);
     }
 
     @Override public IPlot hist(IVector x, boolean fittingLine) {
@@ -947,15 +1007,26 @@ public class SvgPlot implements IPlot {
 
     // ──────────────────────────────────────────────────────
     // IPlot: Style/Theme system methods
+    // SVG 后端不支持的样式系统 API：抛异常而非静默 no-op（曾返回 this 毫无效果）
     // ──────────────────────────────────────────────────────
 
-    @Override public IPlot setDefaultStyle(PlotStyle style) { return this; }
-    @Override public IPlot setPalette(String paletteName) { return this; }
-    @Override public IPlot enableStyleSystem(boolean enabled) { return this; }
+    @Override public IPlot setDefaultStyle(PlotStyle style) {
+        throw new UnsupportedOperationException(Messages.get("plot.unsupported_by_backend", "setDefaultStyle"));
+    }
+    @Override public IPlot setPalette(String paletteName) {
+        throw new UnsupportedOperationException(Messages.get("plot.unsupported_by_backend", "setPalette"));
+    }
+    @Override public IPlot enableStyleSystem(boolean enabled) {
+        throw new UnsupportedOperationException(Messages.get("plot.unsupported_by_backend", "enableStyleSystem"));
+    }
     @Override public IPlot enableThemeSystem(boolean enabled) { return this; }
     @Override public IPlot applyTheme(String themeName) { this.theme = themeName; return this; }
-    @Override public IPlot createGradientTheme(String themeName, String startColor, String endColor, String backgroundColor) { return this; }
-    @Override public IPlot createMonochromeTheme(String themeName, String baseColor, String backgroundColor) { return this; }
+    @Override public IPlot createGradientTheme(String themeName, String startColor, String endColor, String backgroundColor) {
+        throw new UnsupportedOperationException(Messages.get("plot.unsupported_by_backend", "createGradientTheme"));
+    }
+    @Override public IPlot createMonochromeTheme(String themeName, String baseColor, String backgroundColor) {
+        throw new UnsupportedOperationException(Messages.get("plot.unsupported_by_backend", "createMonochromeTheme"));
+    }
 
     // ──────────────────────────────────────────────────────
     // IPlot: Seaborn/Matplotlib-style Cartesian extensions
@@ -1024,6 +1095,10 @@ public class SvgPlot implements IPlot {
     @Override public IPlot regplot(IVector x, IVector y, boolean confidenceBand) {
         abandonFacet();
         int n = x.length();
+        if (n < 2 || y == null || y.length() != n) {
+            // n<1 时 cov/=(n-1) 除零；长度不齐时 meanValue/循环越界
+            throw new PlotException(Messages.get("plot.data.insufficient", 2));
+        }
         double xm = (x.meanValue());
         double ym = (y.meanValue());
         double sx = (x.stdValue());
@@ -1071,12 +1146,14 @@ public class SvgPlot implements IPlot {
                 ssX += dx * dx;
             }
             double sxx = ssX + 1e-15;
+            // t_{0.975, n-2}：小样本用正态 1.96 会系统性低估带宽（n=5 时真值 3.182，偏窄 38%）
+            double tc = PlotStats.studentTCrit975(n - 2);
             double[] yErrLow = new double[nLine];
             double[] yErrHigh = new double[nLine];
             for (int i = 0; i < nLine; i++) {
                 double xi = (xLine.get(i));
                 double seMean = residualSe * Math.sqrt(1.0 / n + (xi - xm) * (xi - xm) / sxx);
-                double half = 1.96 * seMean;
+                double half = tc * seMean;
                 yErrLow[i] = yLineArr[i] - half;
                 yErrHigh[i] = yLineArr[i] + half;
             }
@@ -1121,9 +1198,18 @@ public class SvgPlot implements IPlot {
 
     @Override public IPlot kdeplot(IVector data, int gridPoints, double bandwidth) {
         int n = data.length();
+        if (n == 0) return this;
         double min = (data.minValue());
         double max = (data.maxValue());
-        double bw = bandwidth > 0 ? bandwidth : 1.06 * (data.stdValue()) * Math.pow(n, -0.2);
+        // 与 PlotKde.scottBandwidth 一致的稳健 Silverman 规则；常数数据时用正 epsilon 防 0/0=NaN
+        double std = data.stdValue();
+        double q1 = data.percentile(25), q3 = data.percentile(75);
+        double iqr = q3 - q1;
+        double bw = bandwidth > 0 ? bandwidth : 1.06 * Math.min(std, iqr / 1.34) * Math.pow(n, -0.2);
+        if (!(bw > 0) || Double.isNaN(bw)) {
+            double span = max - min;
+            bw = span > 0 ? span / 30 : Math.max(1e-8, Math.abs(max) * 1e-6 + 1e-8);
+        }
         int gp = gridPoints > 0 ? gridPoints : 256;
         IVector<Double> xGrid = Linalg.linspace(min - 3 * bw, max + 3 * bw, gp);
         double[] density = new double[gp];
@@ -1191,12 +1277,24 @@ public class SvgPlot implements IPlot {
         facetCols = p;
         facetCells = new SeriesData[p * p];
         PairplotDiagonal d = diagonal != null ? diagonal : PairplotDiagonal.KDE;
+
+        // 每列只抽取一次（曾 O(p²·n)：每个格子重复 matrixColumnForPairplot）
+        @SuppressWarnings("unchecked")
+        IVector<Double>[] cols = new IVector[p];
+        double[][] colArr = new double[p][];
         pendingPairplotColMin = new double[p];
         pendingPairplotColMax = new double[p];
         for (int j = 0; j < p; j++) {
-            IVector<Double> colRange = matrixColumnForPairplot(data, j);
-            pendingPairplotColMin[j] = colRange.minValue();
-            pendingPairplotColMax[j] = colRange.maxValue();
+            cols[j] = matrixColumnForPairplot(data, j);
+            colArr[j] = SeriesData.toDoubleArray(cols[j]);
+            double mn = Double.POSITIVE_INFINITY;
+            double mx = Double.NEGATIVE_INFINITY;
+            for (double v : colArr[j]) {
+                if (v < mn) mn = v;
+                if (v > mx) mx = v;
+            }
+            pendingPairplotColMin[j] = mn;
+            pendingPairplotColMax[j] = mx;
             if (pendingPairplotColMax[j] - pendingPairplotColMin[j] == 0) {
                 pendingPairplotColMax[j] = pendingPairplotColMin[j] + 1;
             }
@@ -1205,7 +1303,7 @@ public class SvgPlot implements IPlot {
             for (int j = 0; j < p; j++) {
                 int idx = i * p + j;
                 if (i == j) {
-                    IVector<Double> col = matrixColumnForPairplot(data, i);
+                    IVector<Double> col = cols[i];
                     if (d == PairplotDiagonal.NONE) {
                         facetCells[idx] = new SeriesData(names.get(i), null, null, new PlotStyle(), "empty");
                     } else if (d == PairplotDiagonal.KDE) {
@@ -1220,12 +1318,11 @@ public class SvgPlot implements IPlot {
                         facetCells[idx] = s;
                     }
                 } else {
-                    IVector<Double> xcol = matrixColumnForPairplot(data, j);
-                    IVector<Double> ycol = matrixColumnForPairplot(data, i);
+                    // 复用已抽取的列（同一 IVector 引用，渲染只读）
                     PlotStyle st = PlotStyle.defaultStyle().marker("o").markerSize(4);
                     st.setColor(palette[0]);
                     String nm = names.get(j) + " vs " + names.get(i);
-                    facetCells[idx] = new SeriesData(nm, xcol, ycol, st, "scatter");
+                    facetCells[idx] = new SeriesData(nm, cols[j], cols[i], st, "scatter");
                 }
             }
         }
@@ -1302,7 +1399,8 @@ public class SvgPlot implements IPlot {
     }
 
     @Override public IPlot gauge(double value, double max, double min) {
-        return (IPlot) gaugeWithLabel(value, max, min, null);
+        // IPlot 契约 (value, max, min)；gaugeWithLabel 签名为 (value, min, max, label)——曾直接透传导致 min/max 互换
+        return (IPlot) gaugeWithLabel(value, min, max, null);
     }
 
     @Override public IPlot gauge(double value, double max, double min, String styleString) {
@@ -1340,7 +1438,7 @@ public class SvgPlot implements IPlot {
     public SvgPlot saveAsHtml(String filename) {
         finalizeFacetSubplotsIfNeeded();
         if (seriesList.isEmpty()) {
-            return this;
+            throw new PlotException(Messages.get("plot.export.empty_chart"));
         }
         try {
             SvgPlotHtmlExport.saveAsHtml(this, filename);
@@ -1354,7 +1452,7 @@ public class SvgPlot implements IPlot {
     public SvgPlot saveAsPng(String filename) {
         finalizeFacetSubplotsIfNeeded();
         if (seriesList.isEmpty()) {
-            return this;
+            throw new PlotException(Messages.get("plot.export.empty_chart"));
         }
         try {
             SvgPlotFigureSupport.exportPng(this, new java.io.File(filename));
@@ -1393,13 +1491,10 @@ public class SvgPlot implements IPlot {
     @Override
     public String toHtml() {
         finalizeFacetSubplotsIfNeeded();
-        if (seriesList.isEmpty()) {
-            return SvgPlotHtmlExport.toHtml(this);
-        }
         return SvgPlotHtmlExport.toHtml(this);
     }
     @Override public String toJson() {
-        return "{}";
+        throw new UnsupportedOperationException(Messages.get("plot.unsupported_by_backend", "toJson"));
     }
 
     // ──────────────────────────────────────────────────────
@@ -1412,6 +1507,11 @@ public class SvgPlot implements IPlot {
     }
     @Override public void setXlabel(String name) { chartConfig.xlabel = name; }
     @Override public void setYlabel(String name) { chartConfig.ylabel = name; }
-    @Override public void setXticks(com.yishape.lab.math.plot.AxisTicks xticks) { }
-    @Override public void setYticks(com.yishape.lab.math.plot.AxisTicks yticks) { }
+    @Override public void setXticks(com.yishape.lab.math.plot.AxisTicks xticks) {
+        // 曾为空方法体：用户配置自定义刻度被静默忽略
+        throw new UnsupportedOperationException(Messages.get("plot.unsupported_by_backend", "setXticks"));
+    }
+    @Override public void setYticks(com.yishape.lab.math.plot.AxisTicks yticks) {
+        throw new UnsupportedOperationException(Messages.get("plot.unsupported_by_backend", "setYticks"));
+    }
 }

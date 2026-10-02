@@ -32,7 +32,10 @@ public class ThemeManager implements Serializable {
     public static final String THEME_COLORBLIND = "colorblind";
 
     // ========== Theme registry ==========
-    private static final Map<String, Theme> CUSTOM_THEMES = new HashMap<>();
+    private static final Map<String, Theme> CUSTOM_THEMES = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static final com.yishape.lab.util.YishapeLogger log =
+            com.yishape.lab.util.YishapeLogger.getLogger(ThemeManager.class);
 
     // ========== Instance state ==========
     private String currentTheme = THEME_DEFAULT;
@@ -51,12 +54,30 @@ public class ThemeManager implements Serializable {
      * @param themeName theme name
      */
     public void setTheme(String themeName) {
-        this.currentTheme = themeName;
-        if (CUSTOM_THEMES.containsKey(themeName)) {
-            this.themeConfig = CUSTOM_THEMES.get(themeName).getConfig();
-        } else {
-            this.themeConfig = getBuiltinTheme(themeName);
+        if (themeName == null) {
+            log.warn("setTheme(null) ignored, keeping current theme '{}'", currentTheme);
+            return;
         }
+        if (CUSTOM_THEMES.containsKey(themeName)) {
+            this.currentTheme = themeName;
+            this.themeConfig = CUSTOM_THEMES.get(themeName).getConfig();
+            return;
+        }
+        String key = themeName.toLowerCase();
+        boolean known = false;
+        for (String builtin : getBuiltinThemeNames()) {
+            if (builtin.equals(key)) {
+                known = true;
+                break;
+            }
+        }
+        if (!known) {
+            // 未知主题：曾静默回退默认主题但 currentTheme 记为错误名，图与配置脱节
+            log.warn("Unknown theme '{}', keeping current theme '{}'", themeName, currentTheme);
+            return;
+        }
+        this.currentTheme = themeName;
+        this.themeConfig = getBuiltinTheme(themeName);
     }
 
     /**
@@ -77,10 +98,11 @@ public class ThemeManager implements Serializable {
      * @return color palette as hex string array
      */
     public String[] getColorPalette() {
+        // 返回克隆：调用方改写不得污染主题配置或全局 PREMIUM_CHART_COLORS
         if (themeConfig.containsKey("color")) {
-            return (String[]) themeConfig.get("color");
+            return ((String[]) themeConfig.get("color")).clone();
         }
-        return ColorPalette.PREMIUM_CHART_COLORS;
+        return ColorPalette.PREMIUM_CHART_COLORS.clone();
     }
 
     /**
@@ -105,6 +127,9 @@ public class ThemeManager implements Serializable {
      */
     public static Map<String, Object> getBuiltinTheme(String themeName) {
         Map<String, Object> theme = new HashMap<>();
+        if (themeName == null) {
+            themeName = THEME_DEFAULT;
+        }
 
         switch (themeName.toLowerCase()) {
             case "dark":
@@ -127,7 +152,7 @@ public class ThemeManager implements Serializable {
                 theme.put("backgroundColor", "#ffffff");
                 theme.put("textColor", "#111827");
                 theme.put("mutedTextColor", "#6b7280");
-                theme.put("color", ColorPalette.PREMIUM_CHART_COLORS);
+                theme.put("color", ColorPalette.PREMIUM_CHART_COLORS.clone());
                 theme.put("titleFontFamily", "Segoe UI");
                 theme.put("titleFontSize", 20);
                 theme.put("labelFontFamily", "Segoe UI");
@@ -237,7 +262,7 @@ public class ThemeManager implements Serializable {
                 theme.put("backgroundColor", "#f4f6f9");
                 theme.put("textColor", "#1e293b");
                 theme.put("mutedTextColor", "#64748b");
-                theme.put("color", ColorPalette.SEABORN_MUTED);
+                theme.put("color", ColorPalette.SEABORN_MUTED.clone());
                 theme.put("titleFontFamily", "Segoe UI");
                 theme.put("titleFontSize", 20);
                 theme.put("labelFontFamily", "Segoe UI");
@@ -250,7 +275,7 @@ public class ThemeManager implements Serializable {
                 theme.put("backgroundColor", "#ffffff");
                 theme.put("textColor", "#0a0a0a");
                 theme.put("mutedTextColor", "#525252");
-                theme.put("color", ColorPalette.COLORBLIND_FRIENDLY);
+                theme.put("color", ColorPalette.COLORBLIND_FRIENDLY.clone());
                 theme.put("titleFontFamily", "Segoe UI");
                 theme.put("titleFontSize", 18);
                 theme.put("labelFontFamily", "Segoe UI");
@@ -263,7 +288,7 @@ public class ThemeManager implements Serializable {
                 theme.put("backgroundColor", "#f8fafc");
                 theme.put("textColor", "#0f172a");
                 theme.put("mutedTextColor", "#64748b");
-                theme.put("color", ColorPalette.PREMIUM_CHART_COLORS);
+                theme.put("color", ColorPalette.PREMIUM_CHART_COLORS.clone());
                 theme.put("titleFontFamily", "Segoe UI");
                 theme.put("titleFontSize", 20);
                 theme.put("labelFontFamily", "Segoe UI");

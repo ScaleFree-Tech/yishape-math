@@ -162,10 +162,10 @@ public class RereOnlineAdadelta implements IOnlineOptimizer {
     }
 
     @Override
-    public float getCurrentLearningRate() { return 1.0f; } // Adadelta is self-adaptive, no explicit lr
+    public double getCurrentLearningRate() { return 1.0; } // Adadelta is self-adaptive, no explicit lr
 
     @Override
-    public void setLearningRate(float learningRate) {
+    public void setLearningRate(double learningRate) {
         // Adadelta ignores explicit learning rate; this is a no-op
     }
 

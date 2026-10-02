@@ -111,9 +111,11 @@ public class RereLBFGS implements IOptimizer{
         long startTime = System.currentTimeMillis();
         
         // 初始化变量 / Initialize variables
-        IVector x = initX.copy();  // 当前点 / Current point
+        // 统一 double 路径：曾直接用 float 向量进入两循环递归，
+        // computeSearchDirection 强转 IDoubleVector 导致 RereFloatVector CCE
+        IVector x = OptimizerParams.asDoubleCopy(initX);
         int n = x.length();       // 问题维度 / Problem dimension
-        
+
         // 计算初始函数值 / Compute initial function value
         double initialValue = objFun.computeObjective(x);
         
@@ -132,8 +134,8 @@ public class RereLBFGS implements IOptimizer{
         int functionEvaluations = 1; // 初始函数值计算 / Initial function evaluation
         int gradientEvaluations = 0; // 梯度计算将在循环中开始计数 / Gradient evaluations will start counting in loop
         
-        // 计算初始梯度 / Compute initial gradient
-        IVector grad = grdFun.computeGradient(x);
+        // 计算初始梯度 / Compute initial gradient（统一 double 向量，避免下游强转 CCE）
+        IVector grad = OptimizerParams.asDoubleCopy(grdFun.computeGradient(x));
         gradientEvaluations++;
         
         // 缓存初始梯度范数 / Cache initial gradient norm
@@ -264,7 +266,7 @@ public class RereLBFGS implements IOptimizer{
             
             // 更新位置 / Update position
             IVector newX = x.add(direction.multiplyByScalar(stepSize));
-            IVector newGrad = grdFun.computeGradient(newX);
+            IVector newGrad = OptimizerParams.asDoubleCopy(grdFun.computeGradient(newX));
             gradientEvaluations++;
 
             // 计算新函数值并记录 / Compute new function value and record
@@ -336,15 +338,16 @@ public class RereLBFGS implements IOptimizer{
         double[] alpha = new double[historySize];
 
         // 获取原始数组，预提取 s/y 历史数据避免循环内反复拆箱
+        // dataOf 兼容 float/double 向量（曾硬转 IDoubleVector，float 梯度直接 CCE）
         double[][] sData = new double[historySize][];
         double[][] yData = new double[historySize][];
         for (int i = 0; i < historySize; i++) {
-            sData[i] = ((com.yishape.lab.math.linalg.IDoubleVector) s_history.get(i)).getData();
-            yData[i] = ((com.yishape.lab.math.linalg.IDoubleVector) y_history.get(i)).getData();
+            sData[i] = OptimizerParams.dataOf(s_history.get(i));
+            yData[i] = OptimizerParams.dataOf(y_history.get(i));
         }
 
         // q 初始化为 grad 的拷贝，之后原地修改
-        double[] qArr = ((com.yishape.lab.math.linalg.IDoubleVector) grad).getData().clone();
+        double[] qArr = OptimizerParams.dataOf(grad).clone();
         int n = qArr.length;
 
         // 第一个循环：向后递归，原地更新 qArr

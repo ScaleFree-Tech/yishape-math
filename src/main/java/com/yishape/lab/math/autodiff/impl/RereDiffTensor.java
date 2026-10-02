@@ -858,7 +858,17 @@ public class RereDiffTensor implements IDiffTensor {
         // Javadoc). incoming may be a slab-padded pool buffer or a view's oversized
         // storage; slice/bound to the expected length to avoid OOB and the
         // binaryOperateInPlace length-mismatch crash (M15).
+        //
+        // MED-6/L1: incoming LONGER than expected is a documented pool/view case →
+        // slice. incoming SHORTER than expected is always a bug (wrong-shaped
+        // gradient) — the old code silently zero-padded (first call) or left a
+        // stale tail (Math.min accumulate). Fail loudly instead.
         int expected = (value != null) ? (int) value.totalSize() : incoming.length;
+        if (incoming.length < expected) {
+            throw new IllegalArgumentException(
+                "accGrad: gradient length " + incoming.length + " < tensor size " + expected
+                + " — a short gradient would leave stale/zero tail values; this is a shape bug in the caller");
+        }
         if (grad == null) {
             grad = (incoming.length == expected)
                 ? incoming.clone()

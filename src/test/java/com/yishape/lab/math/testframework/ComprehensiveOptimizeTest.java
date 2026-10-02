@@ -704,7 +704,7 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testOnlineSGD_Clone() {
         RereOnlineSGD original = (RereOnlineSGD) Opts.onlineSGD();
-        original.setLearningRate(0.05f);
+        original.setLearningRate(0.05); // double 字面量：float 存储曾导致 0.05000000074505806
         original.setMomentum(0.9f);
 
         IVector init = Linalg.vector(new float[]{1.0f, 2.0f});
@@ -729,7 +729,7 @@ public class ComprehensiveOptimizeTest {
     @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testOnlineAdam_Clone() {
         RereOnlineAdam original = (RereOnlineAdam) Opts.onlineAdam();
-        original.setLearningRate(0.01f);
+        original.setLearningRate(0.01); // double 字面量
         original.setBeta1(0.95f);
 
         IVector init = Linalg.vector(new float[]{1.0f, 2.0f});
@@ -760,14 +760,14 @@ public class ComprehensiveOptimizeTest {
         IVector init = Linalg.vector(new float[]{1.0f});
         optimizer.initialize(init);
 
-        float initialLR = optimizer.getCurrentLearningRate();
+        double initialLR = optimizer.getCurrentLearningRate();
 
         // Run 10 steps
         for (int i = 0; i < 10; i++) {
             optimizer.step(Linalg.vector(new float[]{0.1f}));
         }
 
-        float afterDecayLR = optimizer.getCurrentLearningRate();
+        double afterDecayLR = optimizer.getCurrentLearningRate();
 
         TestResult r = recorder.record("online_sgd", "lr_decay");
         assertTrue(afterDecayLR < initialLR, "Learning rate should decay");
@@ -786,13 +786,13 @@ public class ComprehensiveOptimizeTest {
         IVector init = Linalg.vector(new float[]{1.0f});
         optimizer.initialize(init);
 
-        float initialLR = optimizer.getCurrentLearningRate();
+        double initialLR = optimizer.getCurrentLearningRate();
 
         for (int i = 0; i < 10; i++) {
             optimizer.step(Linalg.vector(new float[]{0.1f}));
         }
 
-        float afterDecayLR = optimizer.getCurrentLearningRate();
+        double afterDecayLR = optimizer.getCurrentLearningRate();
 
         TestResult r = recorder.record("online_adam", "lr_decay");
         assertTrue(afterDecayLR < initialLR, "Learning rate should decay");

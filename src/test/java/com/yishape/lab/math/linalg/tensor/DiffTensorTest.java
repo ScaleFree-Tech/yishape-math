@@ -135,16 +135,18 @@ class DiffTensorTest {
     @Test
     void testUnaryOps() {
         IDiffTensor x = IDiffTensor.fromDiffVector(AD.vector(4.0), 1);
-        assertEquals(-4.0, x.neg().item(), 1e-10);
-        assertEquals(2.0, x.sqrt().item(), 1e-10);
-        assertEquals(Math.exp(4), x.exp().item(), 1e-10);
-        assertEquals(Math.log(4), x.log().item(), 1e-10);
-        assertEquals(4.0, x.abs().item(), 1e-10);
-        assertEquals(16.0, x.square().item(), 1e-10);
-        assertEquals(16.0, x.pow(2).item(), 1e-10);
+        assertEquals(-4.0, x.neg().item(), 1e-6);
+        assertEquals(2.0, x.sqrt().item(), 1e-6);
+        // AD graph is float32 (since 9371dcf): exp(4)=54.598148... vs double 54.598150...
+        // Tolerance must be float32-scale (~1e-6), not double-scale 1e-10.
+        assertEquals(Math.exp(4), x.exp().item(), 1e-5);
+        assertEquals(Math.log(4), x.log().item(), 1e-6);
+        assertEquals(4.0, x.abs().item(), 1e-6);
+        assertEquals(16.0, x.square().item(), 1e-6);
+        assertEquals(16.0, x.pow(2).item(), 1e-6);
 
         IDiffTensor y = IDiffTensor.fromDiffVector(AD.vector(-2.0), 1);
-        assertEquals(2.0, y.abs().item(), 1e-10);
+        assertEquals(2.0, y.abs().item(), 1e-6);
     }
 
     @Test
@@ -408,9 +410,10 @@ class DiffTensorTest {
     @Test
     void testSinCosTan() {
         IDiffTensor x = IDiffTensor.fromDiffVector(AD.vector(Math.PI / 4), 1);
-        assertEquals(Math.sin(Math.PI/4), x.sin().item(), 1e-10);
-        assertEquals(Math.cos(Math.PI/4), x.cos().item(), 1e-10);
-        assertEquals(Math.tan(Math.PI/4), x.tan().item(), 1e-10);
+        // float32 AD graph: sin/cos/tan results differ from double by ~1e-8; use float32 tolerance
+        assertEquals(Math.sin(Math.PI/4), x.sin().item(), 1e-6);
+        assertEquals(Math.cos(Math.PI/4), x.cos().item(), 1e-6);
+        assertEquals(Math.tan(Math.PI/4), x.tan().item(), 1e-6);
     }
 
     // ==================== 转非可微 ====================
@@ -498,8 +501,9 @@ class DiffTensorTest {
         y.backward(customGrad);
         IFloatTensor g = x.grad();
         assertNotNull(g);
-        assertEquals(0.2, g.get(0), 1e-10);
-        assertEquals(0.6, g.get(2), 1e-10);
+        // float32 AD graph: 0.1f*2 = 0.20000000298... vs double 0.2 — float32 tolerance
+        assertEquals(0.2, g.get(0), 1e-6);
+        assertEquals(0.6, g.get(2), 1e-6);
     }
 
     @Test

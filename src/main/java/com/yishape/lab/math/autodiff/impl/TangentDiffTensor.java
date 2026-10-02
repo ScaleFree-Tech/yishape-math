@@ -65,7 +65,13 @@ public class TangentDiffTensor implements IDiffTensor {
     @Override public int rank() { return primal.rank(); }
     @Override public long totalSize() { return primal.totalSize(); }
     @Override public float get(int... indices) { return primal.get(indices); }
-    @Override public IDiffTensor fill_(float v) { primal.fill_(v); ((IFloatTensor)tangent).fill_(v); return this; }
+    @Override public IDiffTensor fill_(float v) {
+        primal.fill_(v);
+        // F-CRIT-3: a constant has ZERO derivative — writing v into the tangent
+        // planted a phantom JVP that polluted every subsequent forward-mode op.
+        ((IFloatTensor) tangent).fill_(0f);
+        return this;
+    }
     @Override public IDiffTensor copy_(IFloatTensor src) {
         if (src instanceof TangentDiffTensor tdt) {
             primal.copy_(tdt.primal);
@@ -207,9 +213,10 @@ public class TangentDiffTensor implements IDiffTensor {
         float[] invD = COMPUTER.universalOperate(negLogD, UniversalOperation.EXP, 0f);
         float[] scaledInv = COMPUTER.binaryOperate(invD, -scalar, BinaryOperation.MULTIPLY);
         float[] r = COMPUTER.binaryOperate(tv, scaledInv, BinaryOperation.MULTIPLY);
-        // JVP of scalar/x is -scalar*tangent/x²: negate the result
-        float[] rNeg = COMPUTER.binaryOperate(zero, r, BinaryOperation.SUBTRACT);
-        return new TangentDiffTensor(p, new RereFloatTensor(rNeg, p.shape()), List.of(this), p);
+        // F-CRIT-2: scaledInv already carries the −scalar (JVP = −scalar·t/x²).
+        // The old extra negation (rNeg = 0−r) double-flipped the sign, making rdiv's
+        // JVP +scalar·t/x² — reciprocal() used the same pipeline without it and was correct.
+        return new TangentDiffTensor(p, new RereFloatTensor(r, p.shape()), List.of(this), p);
     }
     @Override public IDiffTensor reciprocal() {
         RereDiffTensor p = (RereDiffTensor) primal.reciprocal();
@@ -738,7 +745,16 @@ public class TangentDiffTensor implements IDiffTensor {
         return new TangentDiffTensor(p, this.tangent.scatterAdd(dim, index, srcTan), List.of(this), p);
     }
     @Override public IDiffTensor where(IFloatTensor condition, IFloatTensor other) {
-        if (!(other instanceof TangentDiffTensor)) return this;
+        if (!(other instanceof TangentDiffTensor)) {
+            // F-CRIT-4: constant other must still apply the op — the old code returned
+            // `this` untouched (value AND tangent unchanged). JVP: masked tangent passthrough.
+            RereDiffTensor p = (RereDiffTensor) primal.where(condition, other);
+            float[] cd = condition.toFloatArray();
+            float[] tv = tangent.toFloatArray();
+            float[] nt = new float[tv.length];
+            for (int i = 0; i < tv.length; i++) nt[i] = (cd[i] != 0) ? tv[i] : 0f;
+            return new TangentDiffTensor(p, new RereFloatTensor(nt, p.shape()), List.of(this), p);
+        }
         TangentDiffTensor o = (TangentDiffTensor) other;
         RereDiffTensor p = (RereDiffTensor) primal.where(condition, o.primal);
         IFloatTensor t = tangentBinary(o.tangent, (a, b) -> {
@@ -1655,11 +1671,48 @@ public class TangentDiffTensor implements IDiffTensor {
     }
 
     // ---- delegate remaining IFloatTensor methods ----
+    // F-CRIT-1/3 (2026-10-02): in-place ops must update the tangent with the
+    // DERIVATIVE, not by applying the same op. JVP rules:
+    //   d(relu(x))  = [x>0]·t     — mask from OLD primal (capture before mutating)
+    //   d(σ(x))     = σ(x)·(1-σ(x))·t — σ of NEW primal equals σ of old
+    //   d(tanh(x))  = (1-tanh²)·t — tanh of NEW primal equals tanh of old
+    //   d(|x|)      = sign(x)·t   — sign must come from OLD primal (|x| loses it)
+    //   d(fill(c))  = 0           — a constant has zero derivative
     @Override public IFloatTensor neg_() { primal.neg_(); tangent.neg_(); return this; }
-    @Override public IFloatTensor abs_() { primal.abs_(); return this; }
-    @Override public IFloatTensor relu_() { primal.relu_(); tangent.relu_(); return this; }
-    @Override public IFloatTensor sigmoid_() { primal.sigmoid_(); tangent.sigmoid_(); return this; }
-    @Override public IFloatTensor tanh_() { primal.tanh_(); tangent.tanh_(); return this; }
+    @Override public IFloatTensor abs_() {
+        // capture sign from OLD primal before |x| destroys it
+        float[] xv = primal.toFloatArray();
+        float[] tv = tangent.toFloatArray();
+        for (int i = 0; i < tv.length; i++) tv[i] = (xv[i] < 0 ? -tv[i] : xv[i] > 0 ? tv[i] : 0f);
+        primal.abs_();
+        ((IFloatTensor) tangent).copy_(new RereFloatTensor(tv, primal.shape()));
+        return this;
+    }
+    @Override public IFloatTensor relu_() {
+        primal.relu_();
+        // after relu, primal>0 iff old primal>0 → mask from NEW primal is safe
+        float[] pv = primal.toFloatArray();
+        float[] tv = tangent.toFloatArray();
+        for (int i = 0; i < tv.length; i++) if (!(pv[i] > 0f)) tv[i] = 0f;
+        ((IFloatTensor) tangent).copy_(new RereFloatTensor(tv, primal.shape()));
+        return this;
+    }
+    @Override public IFloatTensor sigmoid_() {
+        primal.sigmoid_();
+        float[] s = primal.toFloatArray(); // σ of new primal == σ of old
+        float[] tv = tangent.toFloatArray();
+        for (int i = 0; i < tv.length; i++) tv[i] *= s[i] * (1f - s[i]);
+        ((IFloatTensor) tangent).copy_(new RereFloatTensor(tv, primal.shape()));
+        return this;
+    }
+    @Override public IFloatTensor tanh_() {
+        primal.tanh_();
+        float[] th = primal.toFloatArray(); // tanh of new primal == tanh of old
+        float[] tv = tangent.toFloatArray();
+        for (int i = 0; i < tv.length; i++) tv[i] *= 1f - th[i] * th[i];
+        ((IFloatTensor) tangent).copy_(new RereFloatTensor(tv, primal.shape()));
+        return this;
+    }
     @Override public String toString() { return "TangentDiffTensor(primal=" + primal + ")"; }
     @Override public boolean equals(Object o) {
         if (o instanceof TangentDiffTensor t) return primal.equals(t.primal);

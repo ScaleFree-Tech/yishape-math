@@ -9,6 +9,9 @@ package com.yishape.lab.math.plot;
  */
 public final class PlotHostBridge {
 
+    private static final com.yishape.lab.util.YishapeLogger log =
+            com.yishape.lab.util.YishapeLogger.getLogger(PlotHostBridge.class);
+
     private PlotHostBridge() {}
 
     /**
@@ -32,8 +35,11 @@ public final class PlotHostBridge {
             bridge.getMethod("send", IPlot.class).invoke(null, plot);
             return true;
         } catch (ClassNotFoundException e) {
-            return false;
-        } catch (Throwable e) {
+            return false; // 宿主不存在：正常场景
+        } catch (ReflectiveOperationException | LinkageError e) {
+            // 宿主存在但损坏/方法变更：必须留日志，禁止静默（曾 catch Throwable 吞掉一切）
+            log.warn("PlotHostBridge present but send failed, falling back to default show(): {}",
+                    e.toString());
             return false;
         }
     }

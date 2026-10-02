@@ -325,10 +325,8 @@ public static IDiffTensor ctcLoss(RereDiffTensor tensor, IDiffTensor targets, ID
 
 /** M30 helper: non-diff RereDiffTensor carrier for discrete CTC metadata inputs. */
 private static RereDiffTensor nonDiffCarrier(IDiffTensor t, String what) {
-    if (t instanceof RereDiffTensor rt) {
-        rt.setRequiresGrad(false);
-        return rt;
-    }
+    // MED-18: never mutate the caller's tensor — setRequiresGrad(false) on a shared
+    // RereDiffTensor silently cut gradient flow if reused elsewhere. Always copy.
     RereDiffTensor c = new RereDiffTensor(t.toFloatArray(), t.shape());
     c.setRequiresGrad(false);
     return c;

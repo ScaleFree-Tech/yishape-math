@@ -150,8 +150,14 @@ public class FusedReductionOps {
                 reduceSaved = sm; // save softmax output for backward
             }
             case NORMALIZE -> {
-                float norm = normalizeForward(mid, n, reduceParam);
-                result = mid; // in-place, mid already normalized
+                // F-CRIT-7: when numElem==0, mid aliases the LIVE input leaf storage
+                // (x.getValue().getData()). normalizeForward writes the normalized
+                // values back into x — silently corrupting the input tensor for every
+                // other graph node. Clone before normalizing unless mid is already a
+                // private pooled buffer.
+                float[] target = midPooled ? mid : mid.clone();
+                float norm = normalizeForward(target, n, reduceParam);
+                result = target; // normalized copy (or private pooled buffer)
                 reduceSaved = new float[]{norm};
             }
             case LAYER_NORM -> {

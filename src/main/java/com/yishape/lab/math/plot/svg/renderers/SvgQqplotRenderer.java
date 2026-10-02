@@ -24,6 +24,17 @@ public class SvgQqplotRenderer extends AbstractSvgChartRenderer {
                .textAnchor("middle").fill("#9ca3af").fontSize(13).done();
             return;
         }
+        if (sorted.length == 0) {
+            svg.text(50, 50, "Q-Q plot requires non-empty data")
+               .textAnchor("middle").fill("#9ca3af").fontSize(13).done();
+            return;
+        }
+        if (sorted.length == 1) {
+            // 单点：理论分位数跨度为 0，参考线退化——画占位而非 NaN 坐标
+            svg.text(50, 50, "Q-Q plot requires at least 2 points")
+               .textAnchor("middle").fill("#9ca3af").fontSize(13).done();
+            return;
+        }
 
         double cLeft = config.paddingLeft;
         double cRight = config.width - config.paddingRight;
@@ -85,7 +96,7 @@ public class SvgQqplotRenderer extends AbstractSvgChartRenderer {
            .textAnchor("middle").cssClass("axis-label").done();
         svg.text(14, cTop + cHeight / 2, yLab)
            .textAnchor("middle").cssClass("axis-label")
-           .transform(String.format("rotate(-90, 14, %.0f)", cTop + cHeight / 2)).done();
+           .transform(String.format(java.util.Locale.US, "rotate(-90, 14, %.0f)", cTop + cHeight / 2)).done();
 
         // Draw diagonal reference line
         double refX1 = cLeft + (theoretical[0] - theoMin) / (theoMax - theoMin) * cWidth;

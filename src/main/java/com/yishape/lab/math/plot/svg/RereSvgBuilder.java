@@ -4,9 +4,12 @@ import java.util.Locale;
 
 /**
  * Internal zero-dependency SVG DSL. Wraps a caller-owned {@link StringBuilder}
- * and appends fluent element builders. Thread-safe: all mutable state lives on
- * the caller's StringBuilder parameter, not on this instance — reuse a single
- * RereSvgBuilder across all render calls.
+ * and appends fluent element builders.
+ *
+ * <p><b>Not thread-safe.</b> {@code indentLevel} is instance state mutated by every
+ * element builder; {@link StringBuilder} itself is also not thread-safe. Use one
+ * builder per rendering thread — never share a single instance across threads.
+ * (2026-10-02: javadoc previously claimed thread-safety, which was false.)</p>
  *
  * <h3>Usage</h3>
  * <pre>{@code

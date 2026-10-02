@@ -194,19 +194,32 @@ public interface IOnlineOptimizer  extends Serializable{
     /**
      * 获取当前学习率
      * Get current learning rate
-     * 
+     *
+     * <p>2026-10-02：由 float 改为 double。曾以 float 存储学习率，
+     * {@code setLearningRate(0.05f)} 后 {@code getCurrentLearningRate()} 返回
+     * 0.05000000074505806，与 double 字面量无法在 1e-10 容差内比较。</p>
+     *
      * @return 当前学习率 / Current learning rate
      */
-    float getCurrentLearningRate();
-    
+    double getCurrentLearningRate();
+
     /**
-     * 设置学习率
-     * Set learning rate
-     * 
+     * 设置学习率（double 精度存储）
+     * Set learning rate (stored as double)
+     *
      * @param learningRate 新的学习率 / New learning rate
      * @throws IllegalArgumentException 如果学习率小于等于0 / if learning rate is &lt;= 0
      */
-    void setLearningRate(float learningRate);
+    void setLearningRate(double learningRate);
+
+    /**
+     * 兼容旧调用：float 参数经 double 提升后委托 {@link #setLearningRate(double)}。
+     * 注意：传入 {@code 0.05f} 时 double 值已是 float 近似（0.05000000074505806）；
+     * 需要精确 double 请直接调用 {@code setLearningRate(0.05)}。
+     */
+    default void setLearningRate(float learningRate) {
+        setLearningRate((double) learningRate);
+    }
     
     /**
      * 获取当前迭代步数

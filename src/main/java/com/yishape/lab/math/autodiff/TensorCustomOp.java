@@ -47,13 +47,17 @@ public abstract class TensorCustomOp {
 
     // Forward-data cache: maps forward pass ID to opaque context for backward.
     private final ConcurrentHashMap<Long, Object> fwdCache = new ConcurrentHashMap<>();
+    /** Sentinel for null contexts — ConcurrentHashMap cannot hold null; keeps
+     *  containsKey(id) meaningful for the HIGH-13 missing-entry guard. */
+    private static final Object NULL_CTX_SENTINEL = new Object();
 
     private void putCache(long id, Object ctx) {
-        fwdCache.put(id, ctx);
+        fwdCache.put(id, ctx == null ? NULL_CTX_SENTINEL : ctx);
     }
 
     private Object getCache(long id) {
-        return fwdCache.get(id);
+        Object v = fwdCache.get(id);
+        return v == NULL_CTX_SENTINEL ? null : v;
     }
 
     /**
@@ -90,6 +94,15 @@ public abstract class TensorCustomOp {
         List<RereDiffTensor> insList = Arrays.asList(tensorNodes);
         Consumer<RereDiffTensor> backwardFn = (self) -> {
             Object ctx = getCache(id);
+            // HIGH-13: MISSING cache entry (not a null-valued one!) — ops that
+            // legitimately forward null context still pass; only evicted/consumed
+            // entries (retainGraph double backward) fail loudly.
+            if (!fwdCache.containsKey(id)) {
+                throw new IllegalStateException(
+                    "TensorCustomOp '" + getClass().getSimpleName() + "' backward: forward context for id="
+                    + id + " is gone — fwdCache evicted or graph reused after release. "
+                    + "retainGraph=true with CustomOp is not supported yet; re-run forward before backward.");
+            }
             try {
                 IFloatTensor gradTensor = new RereFloatTensor(self.gradData(), outShape);
                 IFloatTensor[] grads = backward(gradTensor, ctx);

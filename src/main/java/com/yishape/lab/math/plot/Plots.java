@@ -97,10 +97,10 @@ public final class Plots {
         return PlotFactory3d.create(provider3d, width, height, theme);
     }
 
-//    private Plots() {
-//        // 工具类，防止实例化
-//        // Utility class, prevent instantiation
-//    }
+private Plots() {
+        // 工具类，防止实例化
+        // Utility class, prevent instantiation
+    }
     // ========== Basic Factory Methods 基础工厂方法 ==========
     /**
      * Create a default plot object 创建默认绘图对象

@@ -21,10 +21,15 @@ public class SvgGaugeRenderer extends AbstractSvgChartRenderer {
         double cx = config.width / 2.0;
         double cy = config.height / 2.0 + 50;
         double r = Math.min(config.width - 100, config.height - 150) / 2.0;
-        double pct = (value - min) / (max - min);
+        r = Math.max(10.0, r); // 小画布时 radius 曾为负 → 非法 SVG arc
+        double span = max - min;
+        if (!(span > 0)) span = 1; // max==min 时避免 0/0 → Inf/NaN path
+        double pct = (value - min) / span;
+        if (Double.isNaN(pct) || Double.isInfinite(pct)) pct = 0;
+        pct = Math.max(0.0, Math.min(1.0, pct));
 
-        // Background arc
-        String bgArc = String.format("M %.1f %.1f A %.1f %.1f 0 0 1 %.1f %.1f",
+        // Background arc（Locale.US：坐标输出必须点号小数）
+        String bgArc = String.format(java.util.Locale.US, "M %.1f %.1f A %.1f %.1f 0 0 1 %.1f %.1f",
             cx - r, cy, r, r, cx + r, cy);
         svg.path(bgArc).fill("none").stroke("#e5e7eb").strokeWidth(20).strokeLinecap("round").done();
 
@@ -33,7 +38,7 @@ public class SvgGaugeRenderer extends AbstractSvgChartRenderer {
         double endAngle = 180 - angleDeg;
         double endX = cx + Math.cos(Math.toRadians(endAngle)) * r;
         double endY = cy - Math.sin(Math.toRadians(endAngle)) * r;
-        String valArc = String.format("M %.1f %.1f A %.1f %.1f 0 0 1 %.1f %.1f",
+        String valArc = String.format(java.util.Locale.US, "M %.1f %.1f A %.1f %.1f 0 0 1 %.1f %.1f",
             cx - r, cy, r, r, endX, endY);
         svg.path(valArc).fill("none").stroke(colorPalette[0]).strokeWidth(20).strokeLinecap("round").done();
 
@@ -42,8 +47,8 @@ public class SvgGaugeRenderer extends AbstractSvgChartRenderer {
             double a = Math.PI * i / 10;
             double tx = cx + Math.cos(Math.PI - a) * (r + 30);
             double ty = cy - Math.sin(a) * (r + 30);
-            double tickVal = min + (max - min) * i / 10;
-            svg.text(tx, ty, String.format("%.0f", tickVal))
+            double tickVal = min + span * i / 10;
+            svg.text(tx, ty, String.format(java.util.Locale.US, "%.0f", tickVal))
                .textAnchor("middle").cssClass("tick-label").dy(".3em").done();
         }
 
@@ -55,7 +60,7 @@ public class SvgGaugeRenderer extends AbstractSvgChartRenderer {
         svg.circle(cx, cy, 8).fill(colorPalette[0]).done();
 
         // Value display
-        svg.text(cx, cy + 20, String.format("%.1f", value))
+        svg.text(cx, cy + 20, String.format(java.util.Locale.US, "%.1f", value))
            .textAnchor("middle").cssClass("title").fontSize(18).done();
     }
 }

@@ -74,24 +74,26 @@ public class SvgThemeRiverRenderer extends AbstractSvgChartRenderer {
         for (int i = 0; i < n; i++) yMax = Math.max(yMax, sums[i]);
 
         double chartBottom = startY + chartHeight;
+        if (!(yMax > 0)) yMax = 1; // 全零数据避免除零
         for (int t = 0; t < tCount; t++) {
+            // yTop 以原始数据值累加（曾以像素分数累加后又 /yMax*chartHeight，二次缩放导致堆叠高度=chartHeight²/yMax）
             double[] yTop = new double[n];
             for (int i = 0; i < n; i++) {
-                yTop[i] = yBase[i] + (sums[i] > 0 ? yVals[t][i] / sums[i] * chartHeight : 0);
+                yTop[i] = yBase[i] + yVals[t][i];
             }
 
             StringBuilder pts = new StringBuilder();
             // Bottom edge left-to-right
             for (int i = 0; i < n; i++) {
                 double x = startX + xVals[i] / Math.max(1, n - 1) * chartWidth;
-                double y = chartBottom - yBase[i] / Math.max(1, yMax) * chartHeight;
+                double y = chartBottom - yBase[i] / yMax * chartHeight;
                 if (i > 0) pts.append(" ");
                 pts.append((int)x).append(",").append((int)y);
             }
             // Top edge right-to-left
             for (int i = n - 1; i >= 0; i--) {
                 double x = startX + xVals[i] / Math.max(1, n - 1) * chartWidth;
-                double y = chartBottom - yTop[i] / Math.max(1, yMax) * chartHeight;
+                double y = chartBottom - yTop[i] / yMax * chartHeight;
                 pts.append(" ").append((int)x).append(",").append((int)y);
             }
             svg.polygon(pts.toString()).fill(colorPalette[t % colorPalette.length])

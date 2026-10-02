@@ -28,7 +28,8 @@ public class SvgHistogramRenderer extends AbstractSvgChartRenderer {
             }
         }
         if (binsOverride != null && binsOverride > 0) bins = Math.min(binsOverride, 500);
-        double min = Double.MAX_VALUE, max = Double.MIN_VALUE;
+        if (yData == null || yData.length() == 0) return;
+        double min = Double.MAX_VALUE, max = Double.NEGATIVE_INFINITY;
         for (int i = 0; i < yData.length(); i++) {
             double v = yData.get(i);
             if (v < min) min = v;
@@ -65,15 +66,17 @@ public class SvgHistogramRenderer extends AbstractSvgChartRenderer {
         double barWidth = chartWidth / bins * 0.95;
 
         // ── 坐标轴（X 与 JavaFX 直方图一致：数据 min..max；Y 为频数）────────
-        drawAxes(config, min, max, 0, maxCount * 1.05, config.xlabel, config.ylabel);
+        double yTop = maxCount * 1.05;
+        drawAxes(config, min, max, 0, yTop, config.xlabel, config.ylabel);
 
         // ── 颜色 ───────────────────────────────────────────
         String primary = colorPalette != null && colorPalette.length > 0 ? colorPalette[0] : "#5470c6";
 
-        // Bars
+        // Bars：柱高必须与 Y 轴同一比例（曾用 0.9 系数，读数系统性偏低 ~5.5%）
         svg.g().fill(primary).stroke(textColor).strokeWidth(0.8).open();
+        double yScale = yTop > 0 ? chartHeight / yTop : 0;
         for (int i = 0; i < bins; i++) {
-            double barHeight = (counts[i] / maxCount) * chartHeight * 0.9;
+            double barHeight = counts[i] * yScale;
             double x = cLeft + i * (chartWidth / bins);
             double y = cBottom - barHeight;
             svg.rect(x, y, barWidth, barHeight).done();
@@ -100,7 +103,10 @@ public class SvgHistogramRenderer extends AbstractSvgChartRenderer {
         double std = calculateStd(data);
         double iqr = calculateIQR(data);
         double bandwidth = 0.9 * Math.min(std, iqr / 1.34) * Math.pow(data.length(), -0.2);
-        if (bandwidth <= 0 || Double.isNaN(bandwidth)) bandwidth = (max - min) / 20;
+        if (!(bandwidth > 0) || Double.isNaN(bandwidth)) {
+            double span = max - min;
+            bandwidth = span > 0 ? span / 20 : Math.max(1e-8, Math.abs(max) * 1e-6 + 1e-8);
+        }
 
         double[] kdeValues = new double[numPoints];
         double maxKde = 0;

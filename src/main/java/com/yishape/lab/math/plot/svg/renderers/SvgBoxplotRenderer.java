@@ -15,6 +15,7 @@ public class SvgBoxplotRenderer extends AbstractSvgChartRenderer {
                                     ChartConfig config, ThemeManager themeManager) {
         if (series.y == null) return;
         IVector<Double> yData = series.y;
+        if (yData.length() == 0) return; // 空数据曾在此 sorted[0] AIOOBE
         if (series.labels != null && series.labels.size() == yData.length()) {
             java.util.LinkedHashMap<String, java.util.List<Double>> groups = new java.util.LinkedHashMap<>();
             for (int i = 0; i < yData.length(); i++) {
@@ -129,15 +130,23 @@ public class SvgBoxplotRenderer extends AbstractSvgChartRenderer {
         double globalMin = Double.MAX_VALUE;
         double globalMax = -Double.MAX_VALUE;
         java.util.List<double[]> groupSorted = new java.util.ArrayList<>();
+        java.util.List<String> keptNames = new java.util.ArrayList<>();
         for (String name : names) {
             java.util.List<Double> vals = groups.get(name);
+            if (vals == null || vals.isEmpty()) continue; // 空组跳过，避免 sorted[0] AIOOBE
             double[] sorted = new double[vals.size()];
             for (int i = 0; i < vals.size(); i++) sorted[i] = vals.get(i);
             java.util.Arrays.sort(sorted);
             groupSorted.add(sorted);
+            keptNames.add(name);
             globalMin = Math.min(globalMin, sorted[0]);
             globalMax = Math.max(globalMax, sorted[sorted.length - 1]);
         }
+        if (groupSorted.isEmpty()) return;
+        names = keptNames;
+        g = names.size();
+        slot = chartWidth / g;
+        boxWidth = Math.min(60, slot * 0.55);
         double pad = (globalMax - globalMin) * 0.12;
         if (pad <= 0) pad = 1;
         double displayMin = globalMin - pad;

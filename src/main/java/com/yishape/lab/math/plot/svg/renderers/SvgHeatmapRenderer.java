@@ -42,7 +42,7 @@ public class SvgHeatmapRenderer extends AbstractSvgChartRenderer {
         int cols = matrix.getColNum();
 
         double minValue = Double.MAX_VALUE;
-        double maxValue = Double.MIN_VALUE;
+        double maxValue = Double.NEGATIVE_INFINITY;
         for (int i = 0; i < rows; i++) {
             for (int j = 0; j < cols; j++) {
                 double v = matrix.get(i, j);

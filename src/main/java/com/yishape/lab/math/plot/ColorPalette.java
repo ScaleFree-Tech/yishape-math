@@ -161,18 +161,22 @@ public class ColorPalette implements Serializable {
      * @return 颜色数组，如果调色板不存在则返回默认调色板
      */
     public static String[] getPalette(String paletteName) {
-        return PALETTE_MAP.getOrDefault(paletteName.toLowerCase(), ECHARTS_COLORS);
+        // 返回克隆：调用方改写数组不得污染 PALETTE_MAP 中的全局调色板
+        String[] palette = PALETTE_MAP.getOrDefault(
+                paletteName == null ? "default" : paletteName.toLowerCase(), ECHARTS_COLORS);
+        return palette.clone();
     }
-    
+
     /**
      * 获取调色板中指定索引的颜色
      * @param paletteName 调色板名称
-     * @param index 颜色索引
+     * @param index 颜色索引（支持负数，floorMod 循环）
      * @return 颜色值，索引超出范围时循环使用
      */
     public static String getColor(String paletteName, int index) {
-        String[] palette = getPalette(paletteName);
-        return palette[index % palette.length];
+        String[] palette = PALETTE_MAP.getOrDefault(
+                paletteName == null ? "default" : paletteName.toLowerCase(), ECHARTS_COLORS);
+        return palette[Math.floorMod(index, palette.length)];
     }
     
     /**
@@ -547,25 +551,36 @@ public class ColorPalette implements Serializable {
         }
         
         String[] expanded = new String[targetCount];
-        
+
         // 复制基础颜色
         for (int i = 0; i < basePalette.length; i++) {
             expanded[i] = basePalette[i];
         }
-        
+
+        // 单色基础调色板：无渐变可言，直接重复（曾在此 i%(len-1) 触发 %0 ArithmeticException）
+        if (basePalette.length == 1) {
+            for (int i = basePalette.length; i < targetCount; i++) {
+                expanded[i] = basePalette[0];
+            }
+            return expanded;
+        }
+
         // 使用渐变填充剩余位置
         int remaining = targetCount - basePalette.length;
         int gradientSteps = remaining + 1;
-        
+
         for (int i = 0; i < remaining; i++) {
             int baseIndex = i % (basePalette.length - 1);
             String startColor = basePalette[baseIndex];
             String endColor = basePalette[baseIndex + 1];
-            
+
             String[] gradient = generateAdvancedGradient(startColor, endColor, gradientSteps, "linear");
-            expanded[basePalette.length + i] = gradient[1 + (i % (gradientSteps - 2))];
+            // gradientSteps==2 时 gradient 长度可能为 2，index 1 + (i%0) 曾崩溃——守卫后取末色
+            int gi = gradientSteps > 2 ? 1 + (i % (gradientSteps - 2)) : gradient.length - 1;
+            if (gi < 0 || gi >= gradient.length) gi = gradient.length - 1;
+            expanded[basePalette.length + i] = gradient[gi];
         }
-        
+
         return expanded;
     }
     

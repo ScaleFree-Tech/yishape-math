@@ -13,23 +13,41 @@ import com.yishape.lab.util.Messages;
  */
 public class SvgPieRenderer extends AbstractSvgChartRenderer {
 
+    private static final com.yishape.lab.util.YishapeLogger log =
+            com.yishape.lab.util.YishapeLogger.getLogger(SvgPieRenderer.class);
+
     @Override
     protected void renderSvgContent(StringBuilder sb, SeriesData series,
                                    ChartConfig config, ThemeManager themeManager) {
         if (series.y == null) return;
 
         int n = series.y.length();
+        if (n == 0) return;
         double total = 0;
-        for (int i = 0; i < n; i++) total += series.y.get(i);
-        if (total <= 0) total = 1;
+        boolean hasNegative = false;
+        for (int i = 0; i < n; i++) {
+            double v = series.y.get(i);
+            if (v < 0) hasNegative = true;
+            total += v;
+        }
+        if (hasNegative || !(total > 0)) {
+            // 负值扇区角为负（弧反扫）；total<=0 曾伪造 total=1 静默出图
+            log.warn("Pie data contains negative values or non-positive total={}; "
+                    + "rendering with abs-normalized shares", total);
+            total = 0;
+            for (int i = 0; i < n; i++) total += Math.abs(series.y.get(i));
+            if (!(total > 0)) total = 1;
+        }
 
         double cx = config.width / 2.0;
         double cy = config.height / 2.0 + 20;
         double radius = Math.min(config.width - 200, config.height - 150) / 2.0;
+        radius = Math.max(10.0, radius); // 小画布负半径 → 非法 SVG arc
 
         double startAngle = 0;
         for (int i = 0; i < n; i++) {
             double value = series.y.get(i);
+            if (hasNegative) value = Math.abs(value);
             double angle = (value / total) * 360;
             double midAngle = Math.toRadians(startAngle + angle / 2);
 
@@ -44,7 +62,8 @@ public class SvgPieRenderer extends AbstractSvgChartRenderer {
             if (angle >= 360) {
                 svg.circle(cx, cy, radius).fill(color).done();
             } else {
-                String d = String.format("M %.1f %.1f L %.1f %.1f A %.1f %.1f 0 %d 1 %.1f %.1f Z",
+                String d = String.format(java.util.Locale.US,
+                    "M %.1f %.1f L %.1f %.1f A %.1f %.1f 0 %d 1 %.1f %.1f Z",
                     cx, cy, x1, y1, radius, radius, large, x2, y2);
                 svg.path(d).fill(color).stroke("white").strokeWidth(2).done();
             }
@@ -54,7 +73,7 @@ public class SvgPieRenderer extends AbstractSvgChartRenderer {
                 double labelR = radius + 30;
                 double lx = cx + Math.cos(midAngle) * labelR;
                 double ly = cy + Math.sin(midAngle) * labelR;
-                svg.text(lx, ly, String.format("%.1f%%", (value / total) * 100))
+                svg.text(lx, ly, String.format(java.util.Locale.US, "%.1f%%", (value / total) * 100))
                    .textAnchor("middle").cssClass("tick-label").fill(textColor).done();
             }
 

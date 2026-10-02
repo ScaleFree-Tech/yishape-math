@@ -19,6 +19,9 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class PlotFactory {
 
+    private static final com.yishape.lab.util.YishapeLogger log =
+            com.yishape.lab.util.YishapeLogger.getLogger(PlotFactory.class);
+
     private static final String CLZ_JAVA_FX = "com.yishape.lab.math.plot.javafx.JavaFxPlot";
     private static final String CLZ_ECHARTS = "com.yishape.lab.math.plot.echarts.EchartsPlot";
 
@@ -63,7 +66,9 @@ public final class PlotFactory {
                 PROVIDERS.putIfAbsent(p.supportedProvider(), p);
             }
         } catch (Exception e) {
-            // SPI 加载失败不阻塞，回退到反射机制
+            // SPI 发现失败不阻塞（回退反射），但必须留下诊断线索——静默吞异常违反项目规则
+            log.warn("SPI plot provider discovery failed for {}, falling back to reflection: {}",
+                    IPlotProvider.class.getName(), e.getMessage(), e);
         }
     }
 

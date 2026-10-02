@@ -59,14 +59,19 @@ public class ODEDiffVector extends RereDiffVector {
         IDoubleVector y0d = toDouble(z0r.getValue());
         IDoubleVector y;
         List<IDoubleVector> trajectory = new ArrayList<>();
+        List<Double> ckptTimes = null; // F-HIGH-2: per-checkpoint times (adaptive only)
 
         if (config.isAdaptive()) {
             // Dopri5 adaptive integration
             RereDopri5Integrator.Dopri5Result result =
                 RereDopri5Integrator.integrateForward(dynamics, y0d, t0, t1, config);
             y = result.y();
+            // F-HIGH-2: record per-checkpoint times — adaptive trajectories are
+            // non-uniform and the adjoint re-integration needs each interval's dt.
+            ckptTimes = new ArrayList<>();
             for (RereDopri5Integrator.Checkpoint cp : result.checkpoints()) {
                 trajectory.add(cp.y().copy());
+                ckptTimes.add(cp.t());
             }
         } else {
             // RK4 fixed-step integration (original path)
@@ -85,7 +90,7 @@ public class ODEDiffVector extends RereDiffVector {
         // Wrap the adjoint backward for the tensor graph
         Consumer<IFloatVector> vecBackwardFn;
         if (config.isAdaptive()) {
-            vecBackwardFn = buildAdjointBackwardAdaptive(dynamics, z0r, trajectory, t0, t1, config);
+            vecBackwardFn = buildAdjointBackwardAdaptive(dynamics, z0r, trajectory, ckptTimes, t0, t1, config);
         } else {
             vecBackwardFn = buildAdjointBackward(dynamics, z0r, trajectory, t0, t1, dt);
         }
@@ -187,18 +192,28 @@ public class ODEDiffVector extends RereDiffVector {
      */
     private static Consumer<IFloatVector> buildAdjointBackwardAdaptive(
             Function<IDiffVector, IDiffVector> dynamics, RereDiffVector z0r,
-            List<IDoubleVector> trajectory, double t0, double t1,
+            List<IDoubleVector> trajectory, List<Double> times, double t0, double t1,
             OdeintConfig config) {
         return (gradOut) -> {
             IDoubleVector a = toDouble(gradOut);
             int n = trajectory.size();
-            double dt = (t1 - t0) / Math.max(n - 1, 1);
+            // F-HIGH-2: use EACH interval's true dt from checkpoint times.
+            // The old code assumed uniform spacing dt=(t1-t0)/(n-1) — wrong for
+            // every adaptive solve (the case checkpointing exists for), biasing
+            // all Dopri5 adjoint gradients.
             int subSteps = config.checkpointInterval() > 0 ? config.checkpointInterval() : 4;
-            double h = dt / subSteps;
 
             // Walk backward through checkpoints
             for (int i = n - 2; i >= 0; i--) {
                 IDoubleVector zi = trajectory.get(i);
+                double dtI;
+                if (times != null && times.size() == n) {
+                    dtI = times.get(i + 1) - times.get(i);
+                } else {
+                    dtI = (t1 - t0) / Math.max(n - 1, 1); // fallback: uniform
+                }
+                if (dtI == 0) continue;
+                double h = dtI / subSteps;
 
                 // Re-integrate forward from checkpoint zi to zi+1 with sub-steps
                 List<IDoubleVector> dense = new ArrayList<>();

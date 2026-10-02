@@ -121,7 +121,15 @@ public final class MixedMode {
             float[] d = tdv.getTangent().getData();
             return d;
         }
-        return result.getValue().getData();
+        // F-CRIT-5: fn escaped TangentDiffVector tracking — an op inside fn is not
+        // overridden for forward-mode (e.g. TangentDiffVector.pow(double)). The old
+        // code silently returned the PRIMAL VALUE as if it were the JVP (x² instead
+        // of 2x·v). Fail loudly instead.
+        throw new IllegalStateException(
+            "MixedMode.jvp: fn escaped forward-mode tracking — result type "
+            + result.getClass().getName() + " is not a TangentDiffVector. An op inside fn "
+            + "is not overridden for forward-mode (e.g. pow(double)); the primal value would "
+            + "silently masquerade as the JVP. Wrap the op in a tangent-aware form or use reverse mode.");
     }
 
     /**

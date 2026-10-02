@@ -14,7 +14,7 @@ public class RereOnlineRMSprop implements IOnlineOptimizer {
 
     private static final YishapeLogger log = YishapeLogger.getLogger(RereOnlineRMSprop.class);
 
-    private float learningRate = 0.001f;
+    private double learningRate = 0.001;
     private float alpha = 0.99f;          // 梯度平方的衰减率
     private float epsilon = 1e-8f;
     private float weightDecay = 0.0f;
@@ -32,12 +32,12 @@ public class RereOnlineRMSprop implements IOnlineOptimizer {
 
     public RereOnlineRMSprop() {}
 
-    public RereOnlineRMSprop(float learningRate) {
-        setLearningRate((float)learningRate);
+    public RereOnlineRMSprop(double learningRate) {
+        setLearningRate(learningRate);
     }
 
-    public RereOnlineRMSprop(float learningRate, float alpha) {
-        setLearningRate((float)learningRate);
+    public RereOnlineRMSprop(double learningRate, float alpha) {
+        setLearningRate(learningRate);
         setAlpha(alpha);
     }
 
@@ -101,7 +101,7 @@ public class RereOnlineRMSprop implements IOnlineOptimizer {
         float oneMinusAlpha = 1.0f - alp;
         float eps = epsilon;
         float wd = weightDecay;
-        float lr = learningRate;
+        float lr = (float) learningRate;
         float mom = momentum;
 
         for (int i = 0; i < n; i++) {
@@ -164,11 +164,11 @@ public class RereOnlineRMSprop implements IOnlineOptimizer {
     }
 
     @Override
-    public float getCurrentLearningRate() { return (float)learningRate; }
+    public double getCurrentLearningRate() { return learningRate; }
 
     @Override
-    public void setLearningRate(float learningRate) {
-        if (learningRate <= 0.0 || Float.isNaN(learningRate) || Float.isInfinite(learningRate)) {
+    public void setLearningRate(double learningRate) {
+        if (learningRate <= 0.0 || Double.isNaN(learningRate) || Double.isInfinite(learningRate)) {
             throw new IllegalArgumentException("学习率必须大于0");
         }
         this.learningRate = learningRate;

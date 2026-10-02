@@ -292,7 +292,9 @@ public final class CtcLossJava {
                     }
                 }
                 float yVal = y[gradOff + k];
-                grad[gradOff + k] = -sumAb * invZ / Math.max(yVal, (float) CTC_EPS);
+                // CTC-1: (float)1e-300 underflows to 0 — the guard was dead.
+                // CTC_EPS_F=1e-30 is the float-scale clamp (forward path already used it).
+                grad[gradOff + k] = -sumAb * invZ / Math.max(yVal, CTC_EPS_F);
             }
         }
 

@@ -112,15 +112,17 @@ public class SvgBarRenderer extends AbstractSvgChartRenderer {
     private void renderSimpleBars(SeriesData s, ChartConfig config,
                                   double chartWidth, double chartHeight,
                                   double cLeft, double cBottom, double yMax) {
+        if (s.y == null) return;
         int n = s.y.length();
         double barWidth = chartWidth / n * 0.8;
         for (int i = 0; i < n; i++) {
             double val = s.y.get(i);
-            double barHeight = (val / yMax) * chartHeight;
+            double barHeight = yMax != 0 ? (val / yMax) * chartHeight : 0;
             double x = cLeft + i * (chartWidth / n) + (chartWidth / n - barWidth) / 2;
             double y = cBottom - barHeight;
             String color = colorPalette[i % colorPalette.length];
             svg.rect(x, y, barWidth, barHeight).fill(color).stroke(axisColor).strokeWidth(0.8).done();
+            drawCategoryLabel(s.labels, i, cLeft + i * (chartWidth / n) + (chartWidth / n) / 2, cBottom);
         }
     }
 
@@ -133,14 +135,19 @@ public class SvgBarRenderer extends AbstractSvgChartRenderer {
         double barWidth = groupWidth / groups * 0.85;
         for (int gi = 0; gi < groups; gi++) {
             SeriesData s = data.get(gi);
-            for (int i = 0; i < n; i++) {
+            for (int i = 0; i < n && i < s.y.length(); i++) {
                 double val = s.y.get(i);
-                double barHeight = (val / yMax) * chartHeight;
+                double barHeight = yMax != 0 ? (val / yMax) * chartHeight : 0;
                 double x = cLeft + i * groupWidth + gi * barWidth + (groupWidth - groups * barWidth) / 2;
                 double y = cBottom - barHeight;
                 String color = colorPalette[gi % colorPalette.length];
                 svg.rect(x, y, barWidth, barHeight).fill(color).stroke(axisColor).strokeWidth(0.7).done();
             }
+        }
+        // 类别标签取第一组的 labels（组间共用 X 类别）
+        SeriesData first = data.get(0);
+        for (int i = 0; i < n; i++) {
+            drawCategoryLabel(first.labels, i, cLeft + i * groupWidth + groupWidth / 2, cBottom);
         }
     }
 
@@ -151,16 +158,26 @@ public class SvgBarRenderer extends AbstractSvgChartRenderer {
         double barWidth = chartWidth / n * 0.85;
         for (int i = 0; i < n; i++) {
             double stackTop = cBottom;
-            for (SeriesData s : data) {
+            for (int si = 0; si < data.size(); si++) { // 索引循环替代 indexOf（O(n²) 且依赖 equals）
+                SeriesData s = data.get(si);
+                if (i >= s.y.length()) continue;
                 double val = s.y.get(i);
-                double barHeight = (val / yMax) * chartHeight;
+                double barHeight = yMax != 0 ? (val / yMax) * chartHeight : 0;
                 double y = stackTop - barHeight;
-                String color = colorPalette[data.indexOf(s) % colorPalette.length];
+                String color = colorPalette[si % colorPalette.length];
                 svg.rect(cLeft + i * barWidth + barWidth * 0.075, y, barWidth * 0.85, barHeight)
                    .fill(color).stroke(axisColor).strokeWidth(0.7).done();
                 stackTop = y;
             }
+            drawCategoryLabel(data.get(0).labels, i, cLeft + i * barWidth + barWidth / 2, cBottom);
         }
+    }
+
+    /** 垂直柱图类别标签（曾完全不绘制 → 用户无法分辨柱子含义） */
+    private void drawCategoryLabel(List<String> labels, int i, double cx, double cBottom) {
+        if (labels == null || i >= labels.size() || labels.get(i) == null) return;
+        svg.text(cx, cBottom + 16, labels.get(i))
+           .textAnchor("middle").cssClass("tick-label").done();
     }
 
     /** 横向柱图：数值在 X 方向，刻度与网格画在底部 X 轴（不再把数值刻度画在左侧 Y 轴）。 */

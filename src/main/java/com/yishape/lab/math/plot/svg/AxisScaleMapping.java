@@ -9,6 +9,8 @@ import com.yishape.lab.math.plot.PlotAxisScale;
 public final class AxisScaleMapping {
 
     private static final double LOG_EPS = 1e-300;
+    private static final com.yishape.lab.util.YishapeLogger log =
+            com.yishape.lab.util.YishapeLogger.getLogger(AxisScaleMapping.class);
 
     private AxisScaleMapping() {
     }
@@ -25,6 +27,11 @@ public final class AxisScaleMapping {
             max = 1;
         }
         if (scale == PlotAxisScale.LOG) {
+            if (min <= 0 || max <= 0) {
+                // 非正数据映射到 1e-300 会静默堆在轴边缘——必须留下诊断线索
+                log.warn("Log axis requested with non-positive range [{}, {}]; "
+                        + "non-positive values collapse to the axis edge", min, max);
+            }
             double lo = sanitizePositive(min);
             double hi = sanitizePositive(max);
             if (hi <= lo) {
@@ -43,16 +50,25 @@ public final class AxisScaleMapping {
     }
 
     public static double tickValue(double min, double max, int index, int tickCount, PlotAxisScale scale) {
-        if (tickCount <= 0) {
+        // 兼容包装：经 nice-ticks 数组取第 index 个（旧实现为线性/几何插值，标签不友好）
+        double[] ts = ticks(min, max, Math.max(2, tickCount + 1), scale);
+        if (ts.length == 0) {
             return min;
         }
-        double t = index / (double) tickCount;
+        int i = Math.max(0, Math.min(index, ts.length - 1));
+        return ts[i];
+    }
+
+    /**
+     * 生成轴刻度值（线性 1-2-5 / 对数十进制），与数据映射使用同一 scale。
+     * 2026-10-02：此前 tick 与数据映射分属两套坐标（log 数据 + 线性刻度），
+     * 刻度标签与图形错位；现统一从本方法取刻度。
+     */
+    public static double[] ticks(double min, double max, int targetCount, PlotAxisScale scale) {
         if (scale == PlotAxisScale.LOG) {
-            double lo = Math.log10(sanitizePositive(min));
-            double hi = Math.log10(sanitizePositive(max));
-            return Math.pow(10, lo + t * (hi - lo));
+            return NiceTicks.log(min, max, targetCount);
         }
-        return min + t * (max - min);
+        return NiceTicks.linear(min, max, targetCount);
     }
 
     public static double toScreenX(ChartConfig config, double value, double min, double max, PlotAxisScale scale) {

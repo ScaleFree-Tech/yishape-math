@@ -56,8 +56,10 @@ public class RereDopri5Integrator implements IRungeKuttaIntegrator {
     /** Result of Dopri5 forward integration. */
     public record Dopri5Result(IDoubleVector y, List<Checkpoint> checkpoints) {}
 
-    /** Checkpoint: state at a saved time point. */
-    public record Checkpoint(IDoubleVector y) {}
+    /** Checkpoint: state at a saved time point. F-HIGH-2: carries the actual
+     *  integration time — adaptive trajectories are non-uniform, and the adjoint
+     *  re-integration needs per-interval dt, not a global average. */
+    public record Checkpoint(IDoubleVector y, double t) {}
 
     // ==================== IRungeKuttaIntegrator (standard ODE interface) ====================
 
@@ -104,7 +106,7 @@ public class RereDopri5Integrator implements IRungeKuttaIntegrator {
         if (h > maxDt) h = maxDt;
 
         // Save initial checkpoint
-        checkpoints.add(new Checkpoint(y.copy()));
+        checkpoints.add(new Checkpoint(y.copy(), t));
         int checkpointCounter = 1;
 
         while (t < t1 && steps < config.maxSteps()) {
@@ -128,7 +130,7 @@ public class RereDopri5Integrator implements IRungeKuttaIntegrator {
 
             // Save checkpoint every checkpointInterval steps
             if (checkpointCounter++ >= config.checkpointInterval()) {
-                checkpoints.add(new Checkpoint(y.copy()));
+                checkpoints.add(new Checkpoint(y.copy(), t));
                 checkpointCounter = 0;
             }
 
@@ -136,8 +138,8 @@ public class RereDopri5Integrator implements IRungeKuttaIntegrator {
             h = Math.min(Math.max(result.newH, minDt), maxDt);
         }
 
-        // Ensure final checkpoint
-        checkpoints.add(new Checkpoint(y.copy()));
+        // Ensure final checkpoint (t may be < t1 if maxSteps exhausted early)
+        checkpoints.add(new Checkpoint(y.copy(), t));
 
         return new Dopri5Result(y, checkpoints);
     }
