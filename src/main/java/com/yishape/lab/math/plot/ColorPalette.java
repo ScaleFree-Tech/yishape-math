@@ -294,26 +294,106 @@ public class ColorPalette implements Serializable {
     }
     
     /**
-     * 检查颜色组合是否色盲友好
+     * 检查颜色组合是否色盲友好（protanopia + deuteranopia 全对可分辨）。
+     * 2026-10-02：改用 Viénot/Machado 矩阵模拟后 ΔE，替换曾误用的伪 deltaE/20。
      * @param colors 颜色数组
      * @return 是否色盲友好
      */
     public static boolean isColorBlindFriendly(String[] colors) {
         if (colors == null || colors.length < 2) {
-            return true; // 单色或空数组认为是友好的
+            return true;
         }
-        
-        // 计算所有颜色对之间的对比度
         for (int i = 0; i < colors.length; i++) {
             for (int j = i + 1; j < colors.length; j++) {
-                double contrast = calculateColorContrast(colors[i], colors[j]);
-                if (contrast < 3.0) { // WCAG AA 标准的最小对比度
+                if (!isColorBlindFriendly(colors[i], colors[j], "protanopia")
+                        || !isColorBlindFriendly(colors[i], colors[j], "deuteranopia")) {
                     return false;
                 }
             }
         }
-        
         return true;
+    }
+
+    /**
+     * 单对颜色在指定色盲类型下是否可分辨（模拟后 ΔE*ab ≥ 15）。
+     * @param cvdType protanopia / deuteranopia / tritanopia
+     */
+    public static boolean isColorBlindFriendly(String color1, String color2, String cvdType) {
+        int[] rgb1 = parseColorToRGB(color1);
+        int[] rgb2 = parseColorToRGB(color2);
+        if (rgb1 == null || rgb2 == null) {
+            return true;
+        }
+        double[] lab1 = labFromSimulated(rgb1, cvdType);
+        double[] lab2 = labFromSimulated(rgb2, cvdType);
+        double dL = lab1[0] - lab2[0];
+        double da = lab1[1] - lab2[1];
+        double db = lab1[2] - lab2[2];
+        double deltaE = Math.sqrt(dL * dL + da * da + db * db);
+        return deltaE >= 15.0;
+    }
+
+    /** Machado et al. severity-1 线性 RGB 模拟矩阵（行主序 3×3）。 */
+    private static final double[][] CVD_PROTANOPIA = {
+            {0.152286, 1.052583, -0.204868},
+            {0.114503, 0.786281, 0.099216},
+            {-0.003882, -0.048116, 1.051998}
+    };
+    private static final double[][] CVD_DEUTERANOPIA = {
+            {0.367322, 0.860646, -0.227968},
+            {0.280085, 0.672501, 0.047413},
+            {-0.011820, 0.042940, 0.968881}
+    };
+    private static final double[][] CVD_TRITANOPIA = {
+            {1.255528, -0.076749, -0.178779},
+            {-0.078411, 0.930809, 0.147602},
+            {0.004733, 0.691367, 0.303900}
+    };
+
+    private static double srgbToLinear(double c) {
+        return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    }
+
+    private static double linearToSrgb(double c) {
+        if (c <= 0.0031308) {
+            return 12.92 * c;
+        }
+        return 1.055 * Math.pow(c, 1.0 / 2.4) - 0.055;
+    }
+
+    /** 模拟色盲后的 sRGB 0..1 三元组。 */
+    private static double[] simulateCvd01(int[] rgb, String cvdType) {
+        double r = srgbToLinear(rgb[0] / 255.0);
+        double g = srgbToLinear(rgb[1] / 255.0);
+        double b = srgbToLinear(rgb[2] / 255.0);
+        String t = cvdType == null ? "protanopia" : cvdType.toLowerCase();
+        double[][] m = switch (t) {
+            case "deuteranopia" -> CVD_DEUTERANOPIA;
+            case "tritanopia" -> CVD_TRITANOPIA;
+            default -> CVD_PROTANOPIA;
+        };
+        double r2 = m[0][0] * r + m[0][1] * g + m[0][2] * b;
+        double g2 = m[1][0] * r + m[1][1] * g + m[1][2] * b;
+        double b2 = m[2][0] * r + m[2][1] * g + m[2][2] * b;
+        r2 = Math.max(0, Math.min(1, r2));
+        g2 = Math.max(0, Math.min(1, g2));
+        b2 = Math.max(0, Math.min(1, b2));
+        return new double[]{linearToSrgb(r2), linearToSrgb(g2), linearToSrgb(b2)};
+    }
+
+    /** 模拟色盲后转 Lab（sRGB→XYZ D65→Lab）。 */
+    private static double[] labFromSimulated(int[] rgb, String cvdType) {
+        double[] s = simulateCvd01(rgb, cvdType);
+        double r = srgbToLinear(s[0]);
+        double g = srgbToLinear(s[1]);
+        double b = srgbToLinear(s[2]);
+        double x = (0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047;
+        double y = (0.2126729 * r + 0.7151522 * g + 0.0721750 * b);
+        double z = (0.0193339 * r + 0.1191920 * g + 0.9503041 * b) / 1.08883;
+        double fx = x > 0.008856 ? Math.cbrt(x) : 7.787 * x + 16.0 / 116.0;
+        double fy = y > 0.008856 ? Math.cbrt(y) : 7.787 * y + 16.0 / 116.0;
+        double fz = z > 0.008856 ? Math.cbrt(z) : 7.787 * z + 16.0 / 116.0;
+        return new double[]{116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)};
     }
     
     /**

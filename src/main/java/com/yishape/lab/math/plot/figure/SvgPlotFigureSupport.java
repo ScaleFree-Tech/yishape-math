@@ -84,12 +84,43 @@ public final class SvgPlotFigureSupport {
 
     public static void exportPdf(SvgPlot plot, File file) {
         try {
+            // 优先 Batik PDFTranscoder 真矢量路径；失败回退栅格嵌入
+            if (tryVectorPdf(plot, file)) {
+                return;
+            }
             BufferedImage buf = rasterizePlot(plot);
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             ImageIO.write(buf, "png", baos);
             writePngBytesToPdf(file.toPath(), buf.getWidth(), buf.getHeight(), baos.toByteArray());
         } catch (Exception ex) {
             throw new PlotException(Messages.get("plot.export.pdf_save_failed", ex.getMessage()), ex);
+        }
+    }
+
+    /** 尝试 SVG→PDF 矢量转码；不可用或失败返回 false。 */
+    private static boolean tryVectorPdf(SvgPlot plot, File file) {
+        try {
+            Class<?> tcClass = Class.forName("org.apache.batik.transcoder.pdf.PDFTranscoder");
+            Object tc = tcClass.getDeclaredConstructor().newInstance();
+            Class<?> inClass = Class.forName("org.apache.batik.transcoder.TranscoderInput");
+            Class<?> outClass = Class.forName("org.apache.batik.transcoder.TranscoderOutput");
+            java.io.OutputStream os = new java.io.FileOutputStream(file);
+            try {
+                Object input = inClass.getConstructor(java.io.Reader.class)
+                        .newInstance(new java.io.StringReader(plot.toSvgString()));
+                Object output = outClass.getConstructor(java.io.OutputStream.class).newInstance(os);
+                tcClass.getMethod("transcode", inClass, outClass).invoke(tc, input, output);
+                return file.length() > 100;
+            } finally {
+                os.close();
+            }
+        } catch (Throwable t) {
+            // 回退栅格路径（warn 由上层异常策略覆盖；矢量失败不致命）
+            if (file.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                file.delete();
+            }
+            return false;
         }
     }
 
