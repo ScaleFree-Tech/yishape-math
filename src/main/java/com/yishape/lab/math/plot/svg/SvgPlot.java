@@ -1512,6 +1512,7 @@ public class SvgPlot implements IPlot {
     private static void putKdeMarginals(SeriesData holder, double[] xArr, double[] yArr) {
         IVector<Double> xv = Linalg.vector(xArr);
         IVector<Double> yv = Linalg.vector(yArr);
+        // bandwidth=0 → PlotKde.scottBandwidth（与 kdeplot/violin 同一 Silverman 规则）
         IVector<Double>[] xPair = PlotKde.toVectors(PlotKde.evaluate(xv, 0, 128));
         IVector<Double>[] yPair = PlotKde.toVectors(PlotKde.evaluate(yv, 0, 128));
         holder.extraData.put("kdeXGrid", ((com.yishape.lab.math.linalg.IDoubleVector) xPair[0]).getData());

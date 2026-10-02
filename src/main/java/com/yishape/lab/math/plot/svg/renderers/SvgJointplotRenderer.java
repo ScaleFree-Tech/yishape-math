@@ -55,12 +55,28 @@ public class SvgJointplotRenderer extends AbstractSvgChartRenderer {
 
         double pad = 5;
         String regStroke = colorPalette[0];
+        boolean dense = xData.length > 2000;
 
-        // Draw scatter points
-        for (int i = 0; i < xData.length; i++) {
-            double px = scatterX + pad + (xData[i] - xMinP) / xRangeP * (scatterW - 2 * pad);
-            double py = scatterY + pad + (yMaxP - yData[i]) / yRangeP * (scatterH - 2 * pad);
-            svg.circle(px, py, 3).fill(colorPalette[0]).opacity(0.5).done();
+        // Draw scatter points（大数据按 maxScatterPoints 像素桶降采样，防 DOM 爆炸）
+        int limit = config.maxScatterPoints;
+        int nPts = xData.length;
+        double pointR = dense ? 2 : 3;
+        if (limit > 0 && nPts > limit) {
+            java.util.HashSet<Long> seen = new java.util.HashSet<>();
+            for (int i = 0; i < nPts; i++) {
+                double px = scatterX + pad + (xData[i] - xMinP) / xRangeP * (scatterW - 2 * pad);
+                double py = scatterY + pad + (yMaxP - yData[i]) / yRangeP * (scatterH - 2 * pad);
+                long key = ((long) Math.round(px) << 21) ^ (Math.round(py) & 0x1FFFFFL);
+                if (seen.add(key)) {
+                    svg.circle(px, py, pointR).fill(colorPalette[0]).opacity(0.5).done();
+                }
+            }
+        } else {
+            for (int i = 0; i < nPts; i++) {
+                double px = scatterX + pad + (xData[i] - xMinP) / xRangeP * (scatterW - 2 * pad);
+                double py = scatterY + pad + (yMaxP - yData[i]) / yRangeP * (scatterH - 2 * pad);
+                svg.circle(px, py, pointR).fill(colorPalette[0]).opacity(0.5).done();
+            }
         }
 
         // kind=reg：OLS 拟合线 + t 置信带

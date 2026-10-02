@@ -208,38 +208,111 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
         return new double[]{min - margin, max + margin};
     }
 
+    /** 已单调时返回 null（按索引序）；否则返回排序索引。调用方必须处理 null。 */
     private List<Integer> sortedByX(SeriesData s) {
         double[] xd = s.xData();
+        boolean sorted = true;
+        for (int i = 1; i < xd.length; i++) {
+            if (xd[i] < xd[i - 1]) {
+                sorted = false;
+                break;
+            }
+        }
+        if (sorted) {
+            return null;
+        }
         List<Integer> ord = new ArrayList<>();
         for (int i = 0; i < xd.length; i++) ord.add(i);
         ord.sort(Comparator.<Integer>comparingDouble(i -> xd[i]).thenComparingInt(i -> i));
         return ord;
     }
 
-    /** 坐标输出必须 Locale.US：逗号小数 locale 下 SVG path 会被解析成坏坐标 */
+    /** ord==null 时返回 0..n-1 恒等序。 */
+    private static List<Integer> orIdentity(List<Integer> ord, int n) {
+        if (ord != null) {
+            return ord;
+        }
+        List<Integer> id = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) id.add(i);
+        return id;
+    }
+
+    /**
+     * 坐标输出 "%.1f"（Locale 无关，不走 String.format）。
+     * line10k 热路径：每点一次 format 是主要开销之一。
+     */
+    private static void appendNum(StringBuilder d, double v) {
+        if (Double.isNaN(v)) {
+            d.append("NaN");
+            return;
+        }
+        if (Double.isInfinite(v)) {
+            d.append(v > 0 ? "Infinity" : "-Infinity");
+            return;
+        }
+        if (v < 0) {
+            d.append('-');
+            v = -v;
+        }
+        long r = Math.round(v * 10.0);
+        d.append(r / 10).append('.').append(r % 10);
+    }
+
+    /** 坐标输出必须点号小数（兼容旧调用点）。 */
     private static String fmt(double v) {
-        return String.format(java.util.Locale.US, "%.1f", v);
+        StringBuilder sb = new StringBuilder(16);
+        appendNum(sb, v);
+        return sb.toString();
     }
 
     private void drawLine(SeriesData s, ChartConfig config,
                           double xMin, double xMax, double yMin, double yMax,
                           PlotAxisScale yScale, String color) {
         List<Integer> ord = sortedByX(s);
-        if (ord.isEmpty()) return;
         double[] xd = s.xData();
         double[] yd = s.yData();
-        StringBuilder d = new StringBuilder();
+        if (xd == null || yd == null || xd.length == 0) return;
+        int n = Math.min(xd.length, yd.length);
+        StringBuilder d = new StringBuilder(n * 24);
         boolean moved = false;
-        for (int k = 0; k < ord.size(); k++) {
-            int i = ord.get(k);
-            if (yScale == PlotAxisScale.LOG && yd[i] <= 0) {
-                continue; // T8：log 轴跳过非正点
+
+        // 线性轴快路径：提升仿射变换，避免每点调用 dataToX/dataToY
+        boolean fast = config.xAxisScale == PlotAxisScale.LINEAR && yScale == PlotAxisScale.LINEAR;
+        double left = config.paddingLeft;
+        double width = config.width - config.paddingLeft - config.paddingRight;
+        double bottom = config.height - config.paddingBottom;
+        double height = config.height - config.paddingTop - config.paddingBottom;
+        double invX = (xMax > xMin) ? width / (xMax - xMin) : 0;
+        double invY = (yMax > yMin) ? height / (yMax - yMin) : 0;
+
+        if (ord == null) {
+            for (int i = 0; i < n; i++) {
+                if (yScale == PlotAxisScale.LOG && yd[i] <= 0) continue;
+                double px = fast ? left + (xd[i] - xMin) * invX
+                        : dataToX(config, xd[i], xMin, xMax);
+                double py = fast ? bottom - (yd[i] - yMin) * invY
+                        : dataToY(config, yd[i], yMin, yMax, yScale);
+                d.append(moved ? "L" : "M");
+                appendNum(d, px);
+                d.append(' ');
+                appendNum(d, py);
+                moved = true;
             }
-            double px = dataToX(config, xd[i], xMin, xMax);
-            double py = dataToY(config, yd[i], yMin, yMax, yScale);
-            d.append(moved ? "L" : "M")
-             .append(fmt(px)).append(' ').append(fmt(py));
-            moved = true;
+        } else {
+            for (int k = 0; k < ord.size(); k++) {
+                int i = ord.get(k);
+                if (i >= n) break;
+                if (yScale == PlotAxisScale.LOG && yd[i] <= 0) continue;
+                double px = fast ? left + (xd[i] - xMin) * invX
+                        : dataToX(config, xd[i], xMin, xMax);
+                double py = fast ? bottom - (yd[i] - yMin) * invY
+                        : dataToY(config, yd[i], yMin, yMax, yScale);
+                d.append(moved ? "L" : "M");
+                appendNum(d, px);
+                d.append(' ');
+                appendNum(d, py);
+                moved = true;
+            }
         }
         if (!moved) return;
         svg.path(d.toString()).stroke(color).strokeWidth(2)
@@ -302,7 +375,7 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
     private void drawArea(SeriesData s, ChartConfig config,
                            double xMin, double xMax, double yMin, double yMax,
                            PlotAxisScale yScale, String color) {
-        List<Integer> ord = sortedByX(s);
+        List<Integer> ord = orIdentity(sortedByX(s), s.x != null ? s.x.length() : 0);
         if (ord.isEmpty()) return;
         double baselineY = dataToY(config, Math.max(0, yMin), yMin, yMax);
         StringBuilder path = new StringBuilder();
@@ -323,7 +396,7 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
     private void drawStep(SeriesData s, ChartConfig config,
                            double xMin, double xMax, double yMin, double yMax,
                            PlotAxisScale yScale, String color) {
-        List<Integer> ord = sortedByX(s);
+        List<Integer> ord = orIdentity(sortedByX(s), s.x != null ? s.x.length() : 0);
         if (ord.isEmpty()) return;
         StringBuilder whole = new StringBuilder();
         for (int k = 0; k < ord.size(); k++) {
@@ -395,7 +468,7 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
                              PlotAxisScale yScale, String color) {
         IVector<Double> lo = ciLow(s), hi = ciHigh(s);
         if (lo == null || hi == null || s.x == null) return;
-        List<Integer> ord = sortedByX(s);
+        List<Integer> ord = orIdentity(sortedByX(s), s.x.length());
         if (ord.isEmpty()) return;
         StringBuilder path = new StringBuilder();
         for (int k = 0; k < ord.size(); k++) {
