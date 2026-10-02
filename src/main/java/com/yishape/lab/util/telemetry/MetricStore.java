@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.nio.file.Files;
 
 /**
  * Multi-series metric store for one training/optimization run.
@@ -56,6 +57,28 @@ public final class MetricStore {
 
     public synchronized boolean isEmpty() {
         return series.isEmpty();
+    }
+
+    /**
+     * Export all series as JSON Lines: one metric event per line.
+     * Format: {@code {"run":"id","series":"train/loss","epoch":0,"step":0,"value":0.5,"ts":...}}
+     */
+    public synchronized void exportJsonl(java.nio.file.Path file, String runId) throws java.io.IOException {
+        try (var w = Files.newBufferedWriter(file, java.nio.charset.StandardCharsets.UTF_8)) {
+            for (MetricSeries s : series.values()) {
+                for (MetricEvent e : s.snapshot()) {
+                    w.write(String.format(java.util.Locale.ROOT,
+                            "{\"run\":%s,\"series\":%s,\"epoch\":%d,\"step\":%d,\"value\":%.8g,\"ts\":%d}",
+                            jsonStr(runId), jsonStr(e.name()), e.epoch(), e.step(), e.value(), e.timestampMs()));
+                    w.write('\n');
+                }
+            }
+        }
+    }
+
+    private static String jsonStr(String s) {
+        if (s == null) return "null";
+        return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
 
     @Override

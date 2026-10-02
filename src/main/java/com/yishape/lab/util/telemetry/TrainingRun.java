@@ -81,6 +81,17 @@ public final class TrainingRun implements IRichReport {
         return TrainingReportRenderer.toReport(this);
     }
 
+    /** Write TensorBoard event files under {@code logdir}. Returns events file path. */
+    public java.nio.file.Path saveTensorBoard(java.nio.file.Path logdir) throws java.io.IOException {
+        return com.yishape.lab.util.telemetry.export.TensorBoardExporter.export(this, logdir);
+    }
+
+    /** Export metric history as JSON Lines. */
+    public java.nio.file.Path saveJsonl(java.nio.file.Path file) throws java.io.IOException {
+        history.exportJsonl(file, runId);
+        return file;
+    }
+
     @Override
     public String toString() {
         return toReport();
