@@ -92,6 +92,8 @@ public class SvgPlot implements IPlot {
     private List<String> pendingFacetColumnNames;
     private double[] pendingPairplotColMin;
     private double[] pendingPairplotColMax;
+    /** pairplot hue：写入 subplots 持有者 extraData，供散点格着色。 */
+    private List<String> pendingFacetHolderHue;
 
     private final Map<String, AbstractSvgChartRenderer> renderers = Map.ofEntries(
         Map.entry("line", new SvgCartesianRenderer()),
@@ -158,6 +160,7 @@ public class SvgPlot implements IPlot {
         pendingFacetColumnNames = null;
         pendingPairplotColMin = null;
         pendingPairplotColMax = null;
+        pendingFacetHolderHue = null;
     }
 
     /** 单序列：子图模式写入当前格，否则替换 {@link #seriesList} */
@@ -225,11 +228,15 @@ public class SvgPlot implements IPlot {
                 holder.extraData.put("pairplotColMin", pendingPairplotColMin);
                 holder.extraData.put("pairplotColMax", pendingPairplotColMax);
             }
+            if (pendingFacetHolderHue != null) {
+                holder.extraData.put("pairplotHue", pendingFacetHolderHue);
+            }
         }
         pendingFacetLayout = null;
         pendingFacetColumnNames = null;
         pendingPairplotColMin = null;
         pendingPairplotColMax = null;
+        pendingFacetHolderHue = null;
         seriesList.clear();
         seriesList.add(holder);
         facetMode = false;
@@ -1371,6 +1378,17 @@ public class SvgPlot implements IPlot {
     }
 
     @Override public IPlot pairplot(IMatrix data, List<String> columnNames, PairplotDiagonal diagonal) {
+        return pairplotInternal(data, columnNames, diagonal, null);
+    }
+
+    /** hue 分组 pairplot：散点格按组着色，对角 KDE 按 hue 分色。 */
+    @Override public IPlot pairplot(IMatrix data, List<String> columnNames,
+                                    PairplotDiagonal diagonal, List<String> hue) {
+        return pairplotInternal(data, columnNames, diagonal, hue);
+    }
+
+    private IPlot pairplotInternal(IMatrix data, List<String> columnNames,
+                                   PairplotDiagonal diagonal, List<String> hue) {
         abandonFacet();
         if (data == null || data.getColNum() < 1 || data.getRowNum() < 1) {
             throw new PlotException(Messages.get("plot.pairplot.empty_matrix"));
@@ -1387,6 +1405,17 @@ public class SvgPlot implements IPlot {
         facetCols = p;
         facetCells = new SeriesData[p * p];
         PairplotDiagonal d = diagonal != null ? diagonal : PairplotDiagonal.KDE;
+        int hueGroups = 0;
+        java.util.LinkedHashMap<String, java.util.List<Integer>> hueBuckets = null;
+        if (hue != null && !hue.isEmpty()) {
+            hueBuckets = new java.util.LinkedHashMap<>();
+            int hn = Math.min(data.getRowNum(), hue.size());
+            for (int r = 0; r < hn; r++) {
+                String key = hue.get(r) != null ? hue.get(r) : ("G" + r);
+                hueBuckets.computeIfAbsent(key, k -> new java.util.ArrayList<>()).add(r);
+            }
+            hueGroups = hueBuckets.size();
+        }
 
         // 每列只抽取一次（曾 O(p²·n)：每个格子重复 matrixColumnForPairplot）
         @SuppressWarnings("unchecked")
@@ -1420,7 +1449,37 @@ public class SvgPlot implements IPlot {
                         IVector<Double>[] xy = kdeForPairplotCell(col, 128, 0.0);
                         PlotStyle st = PlotStyle.defaultStyle();
                         st.setColor(palette[i % palette.length]);
-                        facetCells[idx] = new SeriesData(names.get(i), xy[0], xy[1], st, "line");
+                        SeriesData cell = new SeriesData(names.get(i), xy[0], xy[1], st, "line");
+                        // 对角 KDE 按 hue 分色：每组一条密度曲线
+                        if (hueBuckets != null && hueGroups > 1) {
+                            java.util.List<double[]> curves = new java.util.ArrayList<>();
+                            java.util.List<String> curveColors = new java.util.ArrayList<>();
+                            int gi = 0;
+                            for (java.util.Map.Entry<String, java.util.List<Integer>> e : hueBuckets.entrySet()) {
+                                java.util.List<Integer> rows = e.getValue();
+                                double[] sub = new double[rows.size()];
+                                for (int k = 0; k < rows.size(); k++) {
+                                    int r = rows.get(k);
+                                    sub[k] = colArr[i][r];
+                                }
+                                if (sub.length >= 2) {
+                                    IVector<Double>[] gxy = kdeForPairplotCell(Linalg.vector(sub), 128, 0.0);
+                                    double[] xs = SeriesData.toDoubleArray(gxy[0]);
+                                    double[] ys = SeriesData.toDoubleArray(gxy[1]);
+                                    double[] flat = new double[xs.length * 2];
+                                    for (int k = 0; k < xs.length; k++) {
+                                        flat[k * 2] = xs[k];
+                                        flat[k * 2 + 1] = ys[k];
+                                    }
+                                    curves.add(flat);
+                                    curveColors.add(palette[gi % palette.length]);
+                                }
+                                gi++;
+                            }
+                            cell.extraData.put("hueCurves", curves);
+                            cell.extraData.put("hueCurveColors", curveColors);
+                        }
+                        facetCells[idx] = cell;
                     } else {
                         PlotStyle st = PlotStyle.defaultStyle();
                         SeriesData s = new SeriesData(names.get(i), null, col, st, "histogram");
@@ -1438,19 +1497,14 @@ public class SvgPlot implements IPlot {
         }
         pendingFacetLayout = "pairplot";
         pendingFacetColumnNames = names;
+        if (hue != null && !hue.isEmpty()) {
+            pendingFacetHolderHue = new ArrayList<>(hue);
+        } else {
+            pendingFacetHolderHue = null;
+        }
         finalizeFacetSubplotsIfNeeded();
         currentChartType = ChartType.PAIRPLOT;
         chartConfig.showLegend = false;
-        return this;
-    }
-
-    /** hue 分组 pairplot：存 hue 列供散点格按组着色。 */
-    @Override public IPlot pairplot(IMatrix data, List<String> columnNames,
-                                    PairplotDiagonal diagonal, List<String> hue) {
-        pairplot(data, columnNames, diagonal);
-        if (hue != null && !hue.isEmpty() && !seriesList.isEmpty()) {
-            seriesList.get(0).extraData.put("pairplotHue", new ArrayList<>(hue));
-        }
         return this;
     }
 
@@ -1495,16 +1549,59 @@ public class SvgPlot implements IPlot {
         return this;
     }
 
-    /** kind="reg"：jointplot 叠加 OLS 拟合线。 */
+    /** kind="reg"：jointplot 叠加 OLS 拟合线 + t 置信带。 */
     @Override public IPlot jointplot(IVector x, IVector y, JointplotMarginal marginal, String kind) {
         jointplot(x, y, marginal);
         if ("reg".equalsIgnoreCase(kind) && !seriesList.isEmpty() && x != null && y != null
                 && x.length() >= 2 && x.length() == y.length()) {
-            double[] coef = PlotStats.ols(
-                    Linalg.vector(SeriesData.toDoubleArray(x)),
-                    Linalg.vector(SeriesData.toDoubleArray(y)));
-            seriesList.get(0).extraData.put("regSlope", coef[0]);
-            seriesList.get(0).extraData.put("regIntercept", coef[1]);
+            double[] xd = SeriesData.toDoubleArray(x);
+            double[] yd = SeriesData.toDoubleArray(y);
+            double[] coef = PlotStats.ols(Linalg.vector(xd), Linalg.vector(yd));
+            double slope = coef[0];
+            double icept = coef[1];
+            seriesList.get(0).extraData.put("regSlope", slope);
+            seriesList.get(0).extraData.put("regIntercept", icept);
+            // t 置信带（df=n-2），网格 16 点
+            int n = xd.length;
+            if (n >= 3) {
+                double xm = 0;
+                for (double v : xd) xm += v;
+                xm /= n;
+                double sxx = 0;
+                double sse = 0;
+                for (int i = 0; i < n; i++) {
+                    double dx = xd[i] - xm;
+                    sxx += dx * dx;
+                    double r = yd[i] - (slope * xd[i] + icept);
+                    sse += r * r;
+                }
+                int df = n - 2;
+                double mse = sse / df;
+                double tc = PlotStats.studentTCrit975(df);
+                double xMin = Double.POSITIVE_INFINITY, xMax = Double.NEGATIVE_INFINITY;
+                for (double v : xd) {
+                    xMin = Math.min(xMin, v);
+                    xMax = Math.max(xMax, v);
+                }
+                if (!(xMax > xMin)) {
+                    xMax = xMin + 1;
+                }
+                int gp = 16;
+                double[] bx = new double[gp];
+                double[] lo = new double[gp];
+                double[] hi = new double[gp];
+                for (int i = 0; i < gp; i++) {
+                    double xi = xMin + (xMax - xMin) * i / (gp - 1.0);
+                    double se = Math.sqrt(mse * (1.0 / n + (xi - xm) * (xi - xm) / (sxx + 1e-15)));
+                    double yhat = slope * xi + icept;
+                    bx[i] = xi;
+                    lo[i] = yhat - tc * se;
+                    hi[i] = yhat + tc * se;
+                }
+                seriesList.get(0).extraData.put("regBandX", bx);
+                seriesList.get(0).extraData.put("regBandLo", lo);
+                seriesList.get(0).extraData.put("regBandHi", hi);
+            }
         }
         return this;
     }

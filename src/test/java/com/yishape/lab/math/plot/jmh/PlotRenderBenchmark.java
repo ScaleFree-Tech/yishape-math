@@ -45,8 +45,31 @@ public class PlotRenderBenchmark {
                 .toSvgString();
     }
 
-    public static void main(String[] args) throws Exception {
-        org.openjdk.jmh.Main.main(args != null && args.length > 0
-                ? args : new String[]{"PlotRenderBenchmark", "-f", "1", "-wi", "3", "-i", "5"});
+    /**
+     * 简易微基准（不依赖 JMH annotation processor 的 BenchmarkList）：
+     * 预热后取平均耗时，写入 stdout 供填基线表。
+     */
+    public static void main(String[] args) {
+        PlotRenderBenchmark b = new PlotRenderBenchmark();
+        b.setup();
+        int warmup = 5;
+        int iters = 20;
+        // warmup
+        for (int i = 0; i < warmup; i++) {
+            b.line10k();
+            b.scatter10kDownsampled();
+        }
+        long t0 = System.nanoTime();
+        for (int i = 0; i < iters; i++) {
+            b.line10k();
+        }
+        double lineMs = (System.nanoTime() - t0) / 1e6 / iters;
+        t0 = System.nanoTime();
+        for (int i = 0; i < iters; i++) {
+            b.scatter10kDownsampled();
+        }
+        double scatterMs = (System.nanoTime() - t0) / 1e6 / iters;
+        System.out.printf("line10k=%.3f ms/op%n", lineMs);
+        System.out.printf("scatter10kDownsampled=%.3f ms/op%n", scatterMs);
     }
 }

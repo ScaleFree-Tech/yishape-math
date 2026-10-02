@@ -63,11 +63,32 @@ public class SvgJointplotRenderer extends AbstractSvgChartRenderer {
             svg.circle(px, py, 3).fill(colorPalette[0]).opacity(0.5).done();
         }
 
-        // kind=reg：OLS 拟合线
+        // kind=reg：OLS 拟合线 + t 置信带
         if (series.extraData != null && series.extraData.get("regSlope") instanceof Number) {
             double slope = ((Number) series.extraData.get("regSlope")).doubleValue();
             double icept = series.extraData.get("regIntercept") instanceof Number
                     ? ((Number) series.extraData.get("regIntercept")).doubleValue() : 0.0;
+            // 置信带多边形
+            if (series.extraData.get("regBandX") instanceof double[]
+                    && series.extraData.get("regBandLo") instanceof double[]
+                    && series.extraData.get("regBandHi") instanceof double[]) {
+                double[] bx = (double[]) series.extraData.get("regBandX");
+                double[] blo = (double[]) series.extraData.get("regBandLo");
+                double[] bhi = (double[]) series.extraData.get("regBandHi");
+                StringBuilder band = new StringBuilder();
+                for (int i = 0; i < bx.length; i++) {
+                    double px = scatterX + pad + (bx[i] - xMinP) / xRangeP * (scatterW - 2 * pad);
+                    double py = scatterY + pad + (yMaxP - bhi[i]) / yRangeP * (scatterH - 2 * pad);
+                    band.append(i == 0 ? "M" : "L").append(px).append(',').append(py);
+                }
+                for (int i = bx.length - 1; i >= 0; i--) {
+                    double px = scatterX + pad + (bx[i] - xMinP) / xRangeP * (scatterW - 2 * pad);
+                    double py = scatterY + pad + (yMaxP - blo[i]) / yRangeP * (scatterH - 2 * pad);
+                    band.append('L').append(px).append(',').append(py);
+                }
+                band.append('Z');
+                svg.path(band.toString()).fill(regStroke).opacity(0.2).done();
+            }
             double x0 = xMinP;
             double x1 = xMaxP;
             double y0 = slope * x0 + icept;

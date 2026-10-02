@@ -46,6 +46,13 @@ public class SvgSubplotsRenderer extends AbstractSvgChartRenderer {
                 syn.extraData.put(kdeKey, series.extraData.get(kdeKey));
             }
         }
+        // reg 拟合线/置信带必须转发，否则子图委托渲染时丢失
+        for (String regKey : new String[] { "regSlope", "regIntercept",
+                "regBandX", "regBandLo", "regBandHi" }) {
+            if (series.extraData.containsKey(regKey)) {
+                syn.extraData.put(regKey, series.extraData.get(regKey));
+            }
+        }
         SvgJointplotRenderer jr = new SvgJointplotRenderer();
         jr.svg = this.svg;
         jr.applyTheme(themeManager);
@@ -274,6 +281,24 @@ public class SvgSubplotsRenderer extends AbstractSvgChartRenderer {
         }
         drawPairplotAxisFrame(plotLeft, plotRight, plotTop, plotBottom,
             row, col, rows, cols, xMin, xMax, yMin, yMax, y, h);
+        // 对角 KDE 按 hue 分色的附加曲线
+        if (sub.extraData != null && sub.extraData.get("hueCurves") instanceof java.util.List<?> curves
+                && sub.extraData.get("hueCurveColors") instanceof java.util.List<?> colors) {
+            for (int c = 0; c < curves.size(); c++) {
+                Object oc = curves.get(c);
+                Object ocol = c < colors.size() ? colors.get(c) : color;
+                if (!(oc instanceof double[] flat)) continue;
+                StringBuilder hp = new StringBuilder();
+                int pts = flat.length / 2;
+                for (int i = 0; i < pts; i++) {
+                    double px = plotLeft + pad + (flat[i * 2] - xMin) / xRange * iw;
+                    double py = plotBottom - pad - (flat[i * 2 + 1] - yMin) / yRange * ih;
+                    hp.append(i == 0 ? "M" : "L").append(px).append(',').append(py);
+                }
+                svg.path(hp.toString()).fill("none")
+                   .stroke(String.valueOf(ocol)).strokeWidth(1.25).opacity(0.9).done();
+            }
+        }
         svg.path(path.toString()).fill("none").stroke(color).strokeWidth(1.5).done();
     }
 
