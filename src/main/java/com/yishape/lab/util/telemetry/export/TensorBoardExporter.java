@@ -22,6 +22,11 @@ import java.util.Locale;
  * standard event-file plugin. No external protobuf dependency: fields are
  * hand-encoded per the wire format.</p>
  *
+ * <p><b>Scope:</b> scalars ({@code train/loss}, {@code val/*}, {@code lr}, …).
+ * Histograms/images/hparams are not emitted; use plot HTML export for richer
+ * visuals. Framing is cross-checked in tests by an independent decoder
+ * ({@code TensorBoardEventDecoder}).</p>
+ *
  * <p>Usage:
  * <pre>{@code
  * Path dir = TensorBoardExporter.export(run, Path.of("runs/logdir"));
@@ -184,10 +189,15 @@ public final class TensorBoardExporter {
         return v.length;
     }
 
+    /** CRC32C (Castagnoli) with TensorBoard mask — raw int form for tests. */
+    public static int crc32cMaskedInt(byte[] data) {
+        int crc = crc32c(data);
+        return ((crc >>> 15) | (crc << 17)) + 0xa282ead8;
+    }
+
     /** CRC32C (Castagnoli) with TensorBoard mask. */
     static byte[] crc32cMasked(byte[] data) {
-        int crc = crc32c(data);
-        int masked = ((crc >>> 15) | (crc << 17)) + 0xa282ead8;
+        int masked = crc32cMaskedInt(data);
         return new byte[]{
                 (byte) masked, (byte) (masked >>> 8),
                 (byte) (masked >>> 16), (byte) (masked >>> 24)

@@ -1,6 +1,7 @@
 package com.yishape.lab.util.telemetry;
 
 import com.yishape.lab.util.telemetry.export.TensorBoardExporter;
+import com.yishape.lab.util.telemetry.export.TensorBoardEventDecoder;
 import com.yishape.lab.util.telemetry.report.TrainingRunComparison;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -36,12 +37,46 @@ class TrainingUxExtrasTest {
                 events.toString());
         byte[] bytes = Files.readAllBytes(events);
         assertTrue(bytes.length > 32, "event file should contain records, len=" + bytes.length);
-        // TFRecord: first 8 bytes length should be small positive (event message)
         long len = 0;
         for (int i = 7; i >= 0; i--) {
             len = (len << 8) | (bytes[i] & 0xFF);
         }
         assertTrue(len > 0 && len < 10_000, "first record length=" + len);
+    }
+
+    @Test
+    void tensorBoardEventsDecodeIndependently(@TempDir Path tmp) throws Exception {
+        // LOOP10 fix: cross-validate protobuf framing with an independent decoder
+        var run = sampleRun("tb-deep", 1.0);
+        Path events = run.saveTensorBoard(tmp);
+        var decoded = TensorBoardEventDecoder.decodeScalars(events);
+        assertFalse(decoded.isEmpty(), "decoder found no scalar events");
+
+        boolean sawLoss = false, sawAcc = false, sawLr = false;
+        for (var d : decoded) {
+            if ("train/loss".equals(d.tag())) {
+                sawLoss = true;
+                // first epoch loss should be ~baseLoss 1.0
+                if (d.step() == 0) {
+                    assertEquals(1.0f, d.value(), 1e-5f);
+                }
+            } else if ("val/accuracy".equals(d.tag())) {
+                sawAcc = true;
+            } else if ("lr".equals(d.tag())) {
+                sawLr = true;
+            }
+        }
+        assertTrue(sawLoss, "decoded tags missing train/loss: " + decoded);
+        assertTrue(sawAcc, "decoded tags missing val/accuracy");
+        assertTrue(sawLr, "decoded tags missing lr");
+
+        // CRC framing on first full record in file
+        byte[] all = Files.readAllBytes(events);
+        long recLen = 0;
+        for (int i = 7; i >= 0; i--) recLen = (recLen << 8) | (all[i] & 0xFF);
+        byte[] first = new byte[(int) (16 + recLen)];
+        System.arraycopy(all, 0, first, 0, first.length);
+        assertTrue(TensorBoardEventDecoder.tfRecordCrcOk(first), "TFRecord CRC mismatch");
     }
 
     @Test

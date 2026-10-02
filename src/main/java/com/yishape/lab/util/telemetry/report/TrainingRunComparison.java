@@ -185,23 +185,36 @@ public final class TrainingRunComparison {
         return htmlFile;
     }
 
+    /** Distinct line styles so multi-run overlays are visually separable (legend via subtitle). */
+    private static final String[] LINE_STYLES = {"b-", "r--", "g-.", "m:", "c-", "y--", "k-."};
+
     private IPlot overlay(String seriesName, String title, String x, String y) {
         List<double[][]> series = new ArrayList<>();
         List<String> labels = new ArrayList<>();
+        List<String> styles = new ArrayList<>();
         for (TrainingRun r : runs) {
             MetricSeries s = r.history().find(seriesName).orElse(null);
             if (s != null && s.size() > 0) {
                 series.add(s.downsampled(2000));
                 labels.add(r.runId());
+                styles.add(LINE_STYLES[labels.size() - 1 < LINE_STYLES.length
+                        ? labels.size() - 1 : LINE_STYLES.length - 1]);
             }
         }
         if (series.isEmpty()) return null;
         IPlot p = Plots.of(760, 380);
         for (int i = 0; i < series.size(); i++) {
             double[][] d = series.get(i);
-            p.line(Linalg.vector(d[0]), Linalg.vector(d[1]));
+            // styleString: color+dash so each run is distinguishable; ids listed in subtitle
+            p.line(Linalg.vector(d[0]), Linalg.vector(d[1]), styles.get(i));
         }
-        p.title(title, String.join(" / ", labels));
+        // Subtitle acts as legend text: runId → line style
+        StringBuilder sub = new StringBuilder();
+        for (int i = 0; i < labels.size(); i++) {
+            if (i > 0) sub.append("  ");
+            sub.append(styles.get(i)).append("=").append(labels.get(i));
+        }
+        p.title(title, sub.toString());
         p.xlabel(x);
         p.ylabel(y);
         return p;
