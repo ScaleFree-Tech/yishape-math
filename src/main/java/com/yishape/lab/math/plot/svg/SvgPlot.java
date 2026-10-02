@@ -1596,7 +1596,8 @@ public class SvgPlot implements IPlot {
         return SvgPlotHtmlExport.toHtml(this);
     }
     @Override public String toJson() {
-        throw new UnsupportedOperationException(Messages.get("plot.unsupported_by_backend", "toJson"));
+        finalizeFacetSubplotsIfNeeded();
+        return com.yishape.lab.math.plot.ChartSpec.from(this).toJson();
     }
 
     // ──────────────────────────────────────────────────────

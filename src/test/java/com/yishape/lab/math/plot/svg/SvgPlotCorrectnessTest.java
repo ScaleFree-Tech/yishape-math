@@ -107,11 +107,10 @@ class SvgPlotCorrectnessTest {
 
     // ── P-C6: 不支持的 API 抛异常而非静默 ──
     @Test
-    @DisplayName("setXticks/setPalette/toJson 在 SVG 后端抛 UnsupportedOperationException")
+    @DisplayName("setXticks/setPalette 在 SVG 后端抛 UnsupportedOperationException")
     void unsupportedApisThrow() {
         var plot = new SvgPlot(400, 300);
         assertThrows(UnsupportedOperationException.class, () -> plot.setPalette("dark"));
-        assertThrows(UnsupportedOperationException.class, () -> plot.toJson());
         assertThrows(UnsupportedOperationException.class,
                 () -> plot.setXticks(new com.yishape.lab.math.plot.AxisTicks()));
     }
