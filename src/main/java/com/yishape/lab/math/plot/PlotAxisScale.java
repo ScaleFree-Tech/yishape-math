@@ -14,5 +14,7 @@ package com.yishape.lab.math.plot;
 public enum PlotAxisScale {
     LINEAR,
     /** Base-10 log scale; values must be strictly positive for rendering. */
-    LOG
+    LOG,
+    /** Epoch-millis time axis; ticks align to whole hours/days. */
+    TIME
 }

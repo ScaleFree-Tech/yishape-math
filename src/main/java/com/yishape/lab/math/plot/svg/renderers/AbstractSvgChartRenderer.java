@@ -282,7 +282,7 @@ public abstract class AbstractSvgChartRenderer {
         // X axis tick labels
         for (double val : xTickVals) {
             double x = AxisScaleMapping.toScreenX(config, val, xMin, xMax, config.xAxisScale);
-            svg.text(x, cBottom + 16, formatTickLabel(val))
+            svg.text(x, cBottom + 16, formatTickLabel(val, config))
                .textAnchor("middle").cssClass("tick-label").done();
             svg.line(x, cBottom, x, cBottom + 4).stroke(axisColor).strokeWidth(0.8).done();
         }
@@ -508,7 +508,7 @@ public abstract class AbstractSvgChartRenderer {
         for (int i = 0; i <= xTicks; i++) {
             double x = cLeft + i * cWidth / xTicks;
             double val = xMin + i * (xMax - xMin) / xTicks;
-            svg.text(x, cBottom + 16, formatTickLabel(val))
+            svg.text(x, cBottom + 16, formatTickLabel(val, config))
                .textAnchor("middle").cssClass("tick-label").done();
             svg.line(x, cBottom, x, cBottom + 4).stroke(axisColor).strokeWidth(0.8).done();
         }
@@ -577,6 +577,14 @@ public abstract class AbstractSvgChartRenderer {
         }
         String s = String.format(Locale.US, "%.2f", v);
         return s.replaceAll("0+$", "").replaceAll("\\.$", "");
+    }
+
+    /** Overload that formats as date-time when config.xAxisScale == TIME. */
+    protected String formatTickLabel(double v, ChartConfig config) {
+        if (config != null && config.xAxisScale == PlotAxisScale.TIME) {
+            return com.yishape.lab.math.plot.svg.TimeAxisMapping.format(v);
+        }
+        return formatTickLabel(v);
     }
 
     // ==================== 主题 ====================

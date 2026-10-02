@@ -26,6 +26,9 @@ public final class AxisScaleMapping {
         if (Double.isNaN(max) || Double.isInfinite(max)) {
             max = 1;
         }
+        if (scale == PlotAxisScale.TIME) {
+            return TimeAxisMapping.padRange(min, max);
+        }
         if (scale == PlotAxisScale.LOG) {
             if (min <= 0 || max <= 0) {
                 // 非正数据映射到 1e-300 会静默堆在轴边缘——必须留下诊断线索
@@ -65,6 +68,9 @@ public final class AxisScaleMapping {
      * 刻度标签与图形错位；现统一从本方法取刻度。
      */
     public static double[] ticks(double min, double max, int targetCount, PlotAxisScale scale) {
+        if (scale == PlotAxisScale.TIME) {
+            return TimeAxisMapping.ticks(min, max, targetCount);
+        }
         if (scale == PlotAxisScale.LOG) {
             return NiceTicks.log(min, max, targetCount);
         }
@@ -76,6 +82,10 @@ public final class AxisScaleMapping {
         double width = config.width - config.paddingLeft - config.paddingRight;
         if (width <= 0) {
             return left;
+        }
+        if (scale == PlotAxisScale.TIME) {
+            return TimeAxisMapping.mapX(config.width, config.paddingLeft, config.paddingRight,
+                    value, min, max);
         }
         if (scale == PlotAxisScale.LOG) {
             double lo = Math.log10(sanitizePositive(min));
