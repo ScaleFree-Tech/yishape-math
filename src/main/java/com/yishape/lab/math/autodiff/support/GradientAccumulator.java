@@ -88,7 +88,16 @@ public class GradientAccumulator {
             // Scale accumulated gradients by 1/N to compute the mean
             float scale = 1.0f / currentStep;  // use actual steps, not target (fix: doStep=true with partial accumulation)
             for (IDiffTensor p : params) {
-                if (!(p instanceof RereDiffTensor rp)) continue;
+                if (!(p instanceof RereDiffTensor rp)) {
+                    // Non-RereDiffTensor parameters are silently skipped —
+                    // their gradient remains as SUM instead of MEAN.
+                    // Log warning to avoid silent training degradation.
+                    if (p.requiresGrad()) {
+                        System.err.println("[GradientAccumulator] WARNING: skipping non-RereDiffTensor param " +
+                            p.getClass().getSimpleName() + " — gradient not scaled to mean");
+                    }
+                    continue;
+                }
                 float[] g = rp.gradData();
                 if (g != null && g.length > 0) {
                     // In-place: g[i] *= scale using binaryOperate for acceleration

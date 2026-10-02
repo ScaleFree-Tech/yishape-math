@@ -75,7 +75,15 @@ public static IDiffTensor mmul(RereDiffTensor tensor, IFloatTensor other) {
     // other may be RereFloatTensor (via toDouble conversion) in vmap paths;
     // bNeedsGrad is only true when other instanceof IDiffTensor, so inputs[1] is
     // never accessed in backward when other is non-diff.
-    inputs.add(other instanceof RereDiffTensor rdt ? rdt : tensor);
+    // CRITICAL FIX: if other is a non-Rere IDiffTensor (e.g. BatchedDiffTensor),
+    // convert to RereDiffTensor so gradient goes to the correct operand, not A.
+    if (other instanceof RereDiffTensor rdt) {
+        inputs.add(rdt);
+    } else if (other instanceof IDiffTensor odt) {
+        inputs.add(new RereDiffTensor(odt.toFloatArray(), odt.shape()));
+    } else {
+        inputs.add(tensor);
+    }
 
     int fM = M, fK = K, fN = N;
     Consumer<RereDiffTensor> bw = self -> {
@@ -144,7 +152,14 @@ public static IDiffTensor bmm(RereDiffTensor tensor, IFloatTensor other) {
     // other may be RereFloatTensor (via toDouble conversion) when called from vmap;
     // bNeedsGrad is only true when other instanceof IDiffTensor, so inputs[1] is
     // never accessed in backward when other is non-diff.
-    inputs.add(other instanceof RereDiffTensor rdt ? rdt : tensor);
+    // CRITICAL FIX: if other is a non-Rere IDiffTensor, convert to RereDiffTensor.
+    if (other instanceof RereDiffTensor rdt) {
+        inputs.add(rdt);
+    } else if (other instanceof IDiffTensor odt) {
+        inputs.add(new RereDiffTensor(odt.toFloatArray(), odt.shape()));
+    } else {
+        inputs.add(tensor);
+    }
 
     int fB = B, fM = M, fK = K, fN = N;
     Consumer<RereDiffTensor> bw = self -> {

@@ -325,8 +325,11 @@ public static IDiffTensor batchNorm(RereDiffTensor tensor, IDiffTensor gamma, ID
             float[] centered = vc.binaryOperate(col, mean, BinaryOperation.SUBTRACT);
             float[] sq = vc.binaryOperate(centered, centered, BinaryOperation.MULTIPLY);
             float var = vc.reduceOperate(sq, ReduceOperation.SUM) / batch;
+            // Unbiased variance for running_var update (÷(N-1)), matching PyTorch convention.
+            // Forward normalization still uses biased (÷N) — this only affects eval mode.
+            float unbiasedVar = (batch > 1) ? vc.reduceOperate(sq, ReduceOperation.SUM) / (batch - 1) : var;
             runningMean[j] = (1.0f - momentum) * runningMean[j] + momentum * mean;
-            runningVar[j] = (1.0f - momentum) * runningVar[j] + momentum * var;
+            runningVar[j] = (1.0f - momentum) * runningVar[j] + momentum * unbiasedVar;
         }
     }
     return out;

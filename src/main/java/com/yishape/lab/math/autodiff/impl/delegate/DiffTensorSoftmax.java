@@ -286,7 +286,9 @@ public static IDiffTensor softmaxCrossEntropySparse(RereDiffTensor tensor, int[]
 
     float[] logits = tensor.value.toFloatArray();
 
-    // Forward: softmax → -log(softmax[target]) → mean
+    // Forward: fused log_softmax → -log_softmax[target] → mean
+    // Numerically stable: log_softmax = (x - max) - log(sum(exp(x - max)))
+    // Avoids: exp → divide → log roundtrip which loses precision when softmax[t] is small
     float[] softmax = new float[logits.length];
     float totalLoss = 0;
     for (int o = 0; o < outerSize; o++) {
@@ -303,6 +305,7 @@ public static IDiffTensor softmaxCrossEntropySparse(RereDiffTensor tensor, int[]
                 softmax[base + c * innerSize] = ex;
                 sumExp += ex;
             }
+            float logSumExp = (float) Math.log(sumExp);
             float invSum = 1.0f / sumExp;
             int t = labels[o * innerSize + in];
             if (t < 0 || t >= classSize) {
@@ -312,8 +315,10 @@ public static IDiffTensor softmaxCrossEntropySparse(RereDiffTensor tensor, int[]
             for (int c = 0; c < classSize; c++) {
                 softmax[base + c * innerSize] *= invSum;
             }
-            float pt = softmax[base + t * innerSize];
-            totalLoss += -(float) Math.log(Math.max(pt, 1e-30f));
+            // Fused log_softmax: (x[t] - max) - logSumExp
+            // More stable than log(softmax[t]) when softmax[t] → 0
+            float logSoftmaxT = (logits[base + t * innerSize] - mx) - logSumExp;
+            totalLoss += -logSoftmaxT;
         }
     }
     float meanLoss = totalLoss / totalSamples;

@@ -1201,7 +1201,13 @@ public class AD {
                     loss.backward();
                 }
                 IFloatVector g = var.getGradient();
-                return base.step(g == null ? IDoubleVector.zeros(params.length()) : toDoubleVector(g));
+                // CRITICAL FIX: keep as IFloatVector — IOnlineOptimizer.step() casts to IFloatVector.
+                // Converting to IDoubleVector via toDoubleVector() causes ClassCastException.
+                if (g == null) {
+                    System.err.println("[AD.autogradOptimizer] WARNING: gradient is null — " +
+                        "backward/GPU produced no gradient, optimizer stepping with zero gradient");
+                }
+                return base.step(g == null ? IFloatVector.zeros(params.length()) : g);
             }
 
             @Override public IVector getCurrentParams() { return base.getCurrentParams(); }
@@ -1228,7 +1234,8 @@ public class AD {
                     loss.backward();
                 }
                 IFloatVector g = var.getGradient();
-                optimizer.step(g == null ? IDoubleVector.zeros(params.length()) : toDoubleVector(g),
+                // CRITICAL FIX: keep as IFloatVector — IOnlineOptimizer.step() casts to IFloatVector.
+                optimizer.step(g == null ? IFloatVector.zeros(params.length()) : g,
                         (float) loss.getValue().get(0));
             }
         }

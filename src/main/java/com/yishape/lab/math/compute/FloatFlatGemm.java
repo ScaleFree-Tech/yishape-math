@@ -10,6 +10,10 @@ import com.yishape.lab.util.YishapeLogger;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.Future;
 
 /**
  * 单精度 Flat GEMM 调度：SIMD → scalar fallback.
@@ -47,8 +51,10 @@ public final class FloatFlatGemm {
                 Method m1 = cls.getMethod("flatMmul", float[].class, int.class, int.class, float[].class, int.class);
                 mmul = lookup.unreflect(m1);
 
-                Method m2 = cls.getMethod("flatMmulBatched", float[].class, float[].class, int.class, int.class, int.class, int.class);
-                batched = lookup.unreflect(m2);
+                try {
+                    Method m2 = cls.getMethod("flatMmulBatched", float[].class, float[].class, int.class, int.class, int.class, int.class);
+                    batched = lookup.unreflect(m2);
+                } catch (NoSuchMethodException e) { batched = null; }
 
                 Method m3 = cls.getMethod("flatTranspose", float[].class, int.class, int.class);
                 transpose = lookup.unreflect(m3);
@@ -56,6 +62,7 @@ public final class FloatFlatGemm {
                 Method m4 = cls.getMethod("fusedDaxpyInPlace", float.class, float[].class, float.class, float[].class);
                 daxpy = lookup.unreflect(m4);
             } catch (Throwable t) {
+                System.err.println("[FloatFlatGemm] SIMD init failed: " + t);
                 mmul = null;
                 batched = null;
                 transpose = null;
@@ -340,14 +347,70 @@ public final class FloatFlatGemm {
         return dst;
     }
 
+    /** 并行标量 GEMM 复杂度阈值 */
+    private static final long SCALAR_GEMM_PARALLEL_THRESHOLD = 50_000L;
+    /** 并行标量 GEMM 最小行数 */
+    private static final int SCALAR_GEMM_PARALLEL_MIN_ROWS = 4;
+
     /**
      * Scalar flat GEMM — no SIMD dependency.
      * i-k-j loop with zero-skip optimization.
+     * Multi-threaded for large matrices (m*k*n >= 50K and m >= 4).
      */
     private static void flatMmulScalar(float[] a, int aOff, int m, int k,
                                        float[] b, int bOff, int n,
                                        float[] c, int cOff) {
-        for (int i = 0; i < m; i++) {
+        long complexity = (long) m * k * n;
+        if (complexity >= SCALAR_GEMM_PARALLEL_THRESHOLD && m >= SCALAR_GEMM_PARALLEL_MIN_ROWS) {
+            ForkJoinPool pool = com.yishape.lab.math.linalg.RereDoubleMatrix.getThreadPool();
+            if (pool != null && !pool.isShutdown() && pool.getParallelism() > 1) {
+                flatMmulScalarParallel(a, aOff, m, k, b, bOff, n, c, cOff, pool);
+                return;
+            }
+        }
+        flatMmulScalarRange(a, aOff, m, k, b, bOff, n, c, cOff, 0, m);
+    }
+
+    /**
+     * Parallel scalar GEMM: split M dimension across threads.
+     */
+    private static void flatMmulScalarParallel(float[] a, int aOff, int m, int k,
+                                                float[] b, int bOff, int n,
+                                                float[] c, int cOff, ForkJoinPool pool) {
+        int nThreads = Math.min(pool.getParallelism(), m);
+        if (nThreads <= 1) {
+            flatMmulScalarRange(a, aOff, m, k, b, bOff, n, c, cOff, 0, m);
+            return;
+        }
+        int rowsPerTask = (m + nThreads - 1) / nThreads;
+        List<Future<?>> futures = new ArrayList<>(nThreads);
+        for (int t = 0; t < nThreads; t++) {
+            final int rowStart = t * rowsPerTask;
+            final int rowEnd = Math.min(rowStart + rowsPerTask, m);
+            if (rowStart >= rowEnd) break;
+            futures.add(pool.submit(() -> {
+                flatMmulScalarRange(a, aOff, m, k, b, bOff, n, c, cOff, rowStart, rowEnd);
+            }));
+        }
+        for (Future<?> f : futures) {
+            try { f.get(); } catch (Exception e) {
+                // CRITICAL: zero out c before fallback to avoid double-counting
+                // rows that were already successfully computed by parallel tasks.
+                java.util.Arrays.fill(c, cOff, cOff + m * n, 0.0f);
+                flatMmulScalarRange(a, aOff, m, k, b, bOff, n, c, cOff, 0, m);
+                return;
+            }
+        }
+    }
+
+    /**
+     * Scalar GEMM for row range [rowStart, rowEnd).
+     */
+    private static void flatMmulScalarRange(float[] a, int aOff, int m, int k,
+                                             float[] b, int bOff, int n,
+                                             float[] c, int cOff,
+                                             int rowStart, int rowEnd) {
+        for (int i = rowStart; i < rowEnd; i++) {
             int cRow = cOff + i * n;
             int aRow = aOff + i * k;
             for (int kk = 0; kk < k; kk++) {

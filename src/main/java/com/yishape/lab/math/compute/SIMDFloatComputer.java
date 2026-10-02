@@ -65,6 +65,7 @@ import java.util.Arrays;
 import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
 import jdk.incubator.vector.FloatVector;
@@ -99,6 +100,11 @@ public class SIMDFloatComputer implements IFloatVectorComputer,Serializable {
     /** 系统属性开关 */
     private static final boolean USE_STRASSEN = !"false".equals(
         System.getProperty("yishape.strassen.enabled", "true"));
+
+    /** 并行 GEMM 复杂度阈值：m*k*n 超过此值时使用多线程 */
+    private static final long GEMM_PARALLEL_THRESHOLD = 50_000L;
+    /** 并行 GEMM 最小行数：m 超过此值时才分区（避免小矩阵调度开销） */
+    private static final int GEMM_PARALLEL_MIN_ROWS = 4;
 
     /** ThreadLocal pool of scratch float[half][half] buffers for Strassen recursion. */
     private static final ThreadLocal<Deque<float[][]>> STRASSEN_POOL =
@@ -319,14 +325,78 @@ public class SIMDFloatComputer implements IFloatVectorComputer,Serializable {
 
         final int length = x1.length;
         final float[] result = new float[length];
-        
+
         // 对于小数据集，使用简单的向量化
         if (length < VECTOR_LENGTH * 2) {
             return binaryOperateSmall(x1, x2, operation, result, length);
         }
-        
+
+        // 并行路径：大数组使用多线程 + SIMD
+        if (length >= PARALLEL_THRESHOLD) {
+            ForkJoinPool pool = RereDoubleMatrix.getThreadPool();
+            if (pool != null && !pool.isShutdown() && pool.getParallelism() > 1) {
+                binaryOperateParallel(x1, x2, operation, result, length, pool);
+                return result;
+            }
+        }
+
         // 对于大数据集，使用优化的块处理
         return binaryOperateOptimized(x1, x2, operation, result, length);
+    }
+
+    /** 并行二元运算阈值：数组长度超过此值时使用多线程 */
+    private static final int PARALLEL_THRESHOLD = 500_000;
+
+    /**
+     * Parallel binary operation: split array across threads, each chunk uses SIMD.
+     */
+    private void binaryOperateParallel(float[] x1, float[] x2, BinaryOperation operation,
+                                        float[] result, int length, ForkJoinPool pool) {
+        int nThreads = pool.getParallelism();
+        int chunk = (length + nThreads - 1) / nThreads;
+        // Align chunk to VECTOR_LENGTH to avoid SIMD boundary issues
+        chunk = ((chunk + VECTOR_LENGTH - 1) / VECTOR_LENGTH) * VECTOR_LENGTH;
+        List<Future<?>> futures = new ArrayList<>(nThreads);
+        for (int t = 0; t < nThreads; t++) {
+            final int start = t * chunk;
+            final int end = Math.min(start + chunk, length);
+            if (start >= end) break;
+            futures.add(pool.submit(() -> {
+                binaryOperateOptimizedRange(x1, x2, operation, result, start, end);
+            }));
+        }
+        for (Future<?> f : futures) {
+            try { f.get(); } catch (Exception e) {
+                // Fall back to single-threaded
+                binaryOperateOptimized(x1, x2, operation, result, length);
+                return;
+            }
+        }
+    }
+
+    /**
+     * SIMD binary operation for range [start, end).
+     */
+    private void binaryOperateOptimizedRange(float[] x1, float[] x2, BinaryOperation operation,
+                                              float[] result, int start, int end) {
+        final int unrollFactor = calculateUnrollFactor(end - start);
+        final int blockSize = unrollFactor * VECTOR_LENGTH;
+        int i = start;
+        int upperBound = start + ((end - start) / blockSize) * blockSize;
+
+        for (; i < upperBound; i += blockSize) {
+            performUnrolledBinaryOperation(x1, x2, result, operation, i, unrollFactor);
+        }
+
+        int vectorBound = start + PREFERRED_SPECIES.loopBound(end - start);
+        for (; i < vectorBound; i += VECTOR_LENGTH) {
+            FloatVector a = FloatVector.fromArray(PREFERRED_SPECIES, x1, i);
+            FloatVector b = FloatVector.fromArray(PREFERRED_SPECIES, x2, i);
+            FloatVector c = performBinaryOperation(a, b, operation);
+            c.intoArray(result, i);
+        }
+
+        performScalarRemainder(x1, x2, result, operation, i, end);
     }
     
     /**
@@ -2106,13 +2176,39 @@ public class SIMDFloatComputer implements IFloatVectorComputer,Serializable {
      * Flat row-major GEMM: C[m×n] = A[m×k] @ B[k×n].
      * Called via reflection by {@code FloatFlatGemm.flatMmul} as the SIMD path.
      * Uses blocked i-k-j loops with SIMD FMA — zero JNI overhead vs HPC.
+     *
+     * <p>Multi-threaded: when complexity >= {@link #GEMM_PARALLEL_THRESHOLD} and
+     * m >= {@link #GEMM_PARALLEL_MIN_ROWS}, the M dimension is split across
+     * threads from the shared {@link RereDoubleMatrix#getThreadPool()} ForkJoinPool.
+     * Each thread processes disjoint rows of C — no synchronization needed.</p>
      */
-    public float[] flatMmul(float[] a, int m, int k, float[] b, int n) {
+    public static float[] flatMmul(float[] a, int m, int k, float[] b, int n) {
         float[] c = new float[m * n];
+        long complexity = (long) m * k * n;
+
+        // Try parallel path for medium+ matrices
+        if (complexity >= GEMM_PARALLEL_THRESHOLD && m >= GEMM_PARALLEL_MIN_ROWS) {
+            ForkJoinPool pool = RereDoubleMatrix.getThreadPool();
+            if (pool != null && !pool.isShutdown() && pool.getParallelism() > 1) {
+                flatMmulParallel(a, m, k, b, n, c, pool);
+                return c;
+            }
+        }
+
+        // Single-threaded paths (tiny/small matrices)
+        flatMmulSingleThreaded(a, m, k, b, n, c);
+        return c;
+    }
+
+    /**
+     * Single-threaded flat GEMM — used for small matrices or when no thread pool available.
+     */
+    private static void flatMmulSingleThreaded(float[] a, int m, int k, float[] b, int n, float[] c) {
         long complexity = (long) m * k * n;
         final int vl = VECTOR_LENGTH;
 
-        if (complexity < 32_000) {
+        if (complexity < 1_000) {
+            // Tiny matrices: simple scalar
             for (int i = 0; i < m; i++) {
                 int cRow = i * n, aRow = i * k;
                 for (int kk = 0; kk < k; kk++) {
@@ -2122,8 +2218,8 @@ public class SIMDFloatComputer implements IFloatVectorComputer,Serializable {
                     for (int j = 0; j < n; j++) c[cRow + j] += aik * b[bRow + j];
                 }
             }
-        } else if (complexity < 8_000_000 || m < 64) {
-            // 4-way unrolled i-k-j (good for tall-skinny transformer GEMMs)
+        } else if (complexity < 50_000) {
+            // Small matrices: 4-way unrolled scalar
             for (int i = 0; i < m; i++) {
                 int cRow = i * n, aRow = i * k;
                 for (int kk = 0; kk < k; kk++) {
@@ -2141,50 +2237,102 @@ public class SIMDFloatComputer implements IFloatVectorComputer,Serializable {
                 }
             }
         } else {
-            // Blocked SIMD FMA for large matrices — register-blocked micro-kernel.
-            // Key optimization: keep C vectors in local variables across the K loop,
-            // reducing memory loads/stores from O(K) to O(1) per output element.
-            int blockSize = calculateMatrixBlockSize(m, k, n);
-            for (int ii = 0; ii < m; ii += blockSize) {
-                for (int kk = 0; kk < k; kk += blockSize) {
-                    for (int jj = 0; jj < n; jj += blockSize) {
-                        int iEnd = Math.min(ii + blockSize, m);
-                        int jEnd = Math.min(jj + blockSize, n);
-                        int kEnd = Math.min(kk + blockSize, k);
-                        for (int i = ii; i < iEnd; i++) {
-                            int aRow = i * k, cRow = i * n;
-                            // Register-blocked micro-kernel: process VL*2 columns at once
-                            // Keep C vectors in locals across K iterations
-                            int j = jj;
-                            for (; j + vl * 2 <= jEnd; j += vl * 2) {
-                                FloatVector c0 = FloatVector.fromArray(PREFERRED_SPECIES, c, cRow + j);
-                                FloatVector c1 = FloatVector.fromArray(PREFERRED_SPECIES, c, cRow + j + vl);
-                                for (int k2 = kk; k2 < kEnd; k2++) {
-                                    float aik = a[aRow + k2];
-                                    if (aik == 0f) continue;
-                                    FloatVector aikVec = FloatVector.broadcast(PREFERRED_SPECIES, aik);
-                                    int bRow = k2 * n;
-                                    c0 = aikVec.fma(FloatVector.fromArray(PREFERRED_SPECIES, b, bRow + j), c0);
-                                    c1 = aikVec.fma(FloatVector.fromArray(PREFERRED_SPECIES, b, bRow + j + vl), c1);
-                                }
-                                c0.intoArray(c, cRow + j);
-                                c1.intoArray(c, cRow + j + vl);
+            // Medium+ matrices: Blocked SIMD FMA — register-blocked micro-kernel.
+            flatMmulBlockedSimd(a, 0, m, k, b, n, c, vl);
+        }
+    }
+
+    /**
+     * Multi-threaded flat GEMM: split M dimension across threads.
+     * Each thread processes [rowStart, rowEnd) rows with SIMD FMA micro-kernel.
+     * C rows are disjoint — no synchronization needed.
+     */
+    private static void flatMmulParallel(float[] a, int m, int k, float[] b, int n,
+                                          float[] c, ForkJoinPool pool) {
+        int nThreads = Math.min(pool.getParallelism(), m); // no more threads than rows
+        if (nThreads <= 1) {
+            flatMmulSingleThreaded(a, m, k, b, n, c);
+            return;
+        }
+        int rowsPerTask = (m + nThreads - 1) / nThreads;
+        final int vl = VECTOR_LENGTH;
+        List<Future<?>> futures = new ArrayList<>(nThreads);
+
+        for (int t = 0; t < nThreads; t++) {
+            final int rowStart = t * rowsPerTask;
+            final int rowEnd = Math.min(rowStart + rowsPerTask, m);
+            if (rowStart >= rowEnd) break;
+            futures.add(pool.submit(() -> {
+                flatMmulBlockedSimd(a, rowStart, rowEnd, k, b, n, c, vl);
+            }));
+        }
+        for (Future<?> f : futures) {
+            try { f.get(); } catch (Exception e) {
+                // CRITICAL: zero out c before fallback to avoid double-counting
+                // rows that were already successfully computed by parallel tasks.
+                log.warn("Parallel flatMmul failed, falling back: {}", e.getMessage());
+                java.util.Arrays.fill(c, 0, m * n, 0.0f);
+                flatMmulSingleThreaded(a, m, k, b, n, c);
+                return;
+            }
+        }
+    }
+
+    /**
+     * Blocked SIMD FMA micro-kernel for row range [rowStart, rowEnd).
+     * Used by both single-threaded and parallel paths.
+     */
+    private static void flatMmulBlockedSimd(float[] a, int rowStart, int rowEnd, int k,
+                                             float[] b, int n, float[] c, int vl) {
+        int blockSize = calculateMatrixBlockSize(rowEnd - rowStart, k, n);
+        for (int ii = rowStart; ii < rowEnd; ii += blockSize) {
+            for (int kk = 0; kk < k; kk += blockSize) {
+                for (int jj = 0; jj < n; jj += blockSize) {
+                    int iEnd = Math.min(ii + blockSize, rowEnd);
+                    int jEnd = Math.min(jj + blockSize, n);
+                    int kEnd = Math.min(kk + blockSize, k);
+                    for (int i = ii; i < iEnd; i++) {
+                        int aRow = i * k, cRow = i * n;
+                        int j = jj;
+                        // Double-VL path (2 vectors at once)
+                        for (; j + vl * 2 <= jEnd; j += vl * 2) {
+                            FloatVector c0 = FloatVector.fromArray(PREFERRED_SPECIES, c, cRow + j);
+                            FloatVector c1 = FloatVector.fromArray(PREFERRED_SPECIES, c, cRow + j + vl);
+                            for (int k2 = kk; k2 < kEnd; k2++) {
+                                float aik = a[aRow + k2];
+                                if (aik == 0f) continue;
+                                FloatVector aikVec = FloatVector.broadcast(PREFERRED_SPECIES, aik);
+                                int bRow = k2 * n;
+                                c0 = aikVec.fma(FloatVector.fromArray(PREFERRED_SPECIES, b, bRow + j), c0);
+                                c1 = aikVec.fma(FloatVector.fromArray(PREFERRED_SPECIES, b, bRow + j + vl), c1);
                             }
-                            // Scalar tail for remaining columns
-                            for (; j < jEnd; j++) {
-                                float sum = c[cRow + j];
-                                for (int k2 = kk; k2 < kEnd; k2++) {
-                                    float aik = a[aRow + k2];
-                                    if (aik != 0f) sum += aik * b[k2 * n + j];
-                                }
-                                c[cRow + j] = sum;
+                            c0.intoArray(c, cRow + j);
+                            c1.intoArray(c, cRow + j + vl);
+                        }
+                        // Single-VL path
+                        for (; j + vl <= jEnd; j += vl) {
+                            FloatVector c0 = FloatVector.fromArray(PREFERRED_SPECIES, c, cRow + j);
+                            for (int k2 = kk; k2 < kEnd; k2++) {
+                                float aik = a[aRow + k2];
+                                if (aik == 0f) continue;
+                                FloatVector aikVec = FloatVector.broadcast(PREFERRED_SPECIES, aik);
+                                c0 = aikVec.fma(FloatVector.fromArray(PREFERRED_SPECIES, b, k2 * n + j), c0);
                             }
+                            c0.intoArray(c, cRow + j);
+                        }
+                        // Scalar tail
+                        for (; j < jEnd; j++) {
+                            float sum = c[cRow + j];
+                            for (int k2 = kk; k2 < kEnd; k2++) {
+                                float aik = a[aRow + k2];
+                                if (aik != 0f) sum += aik * b[k2 * n + j];
+                            }
+                            c[cRow + j] = sum;
                         }
                     }
                 }
             }
         }
-        return c;
     }
 
     // ===================== Matrix multiplication implementations =====================
