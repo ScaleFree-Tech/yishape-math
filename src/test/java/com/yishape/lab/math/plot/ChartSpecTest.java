@@ -26,4 +26,15 @@ class ChartSpecTest {
         assertEquals("scatter", spec.series().get(0).type());
         assertArrayEquals(new double[]{1, 2}, spec.series().get(0).x(), 1e-12);
     }
+
+    @Test
+    void toJsonIncludesScalarAndArrayExtra() {
+        SvgPlot plot = new SvgPlot(200, 200);
+        plot.scatter(Linalg.vector(new double[]{1, 2}), Linalg.vector(new double[]{3, 4}),
+                Linalg.vector(new double[]{10, 20})); // bubble sizes → extra
+        String json = plot.toJson();
+        assertTrue(json.contains("\"sizes\"") || json.contains("[10.0,20.0]") || json.contains("[10,20]"),
+                "bubble sizes 应进入 JSON extra: " + json);
+        assertFalse(json.contains("\"matrixData\""), "嵌套对象不应进入 JSON");
+    }
 }

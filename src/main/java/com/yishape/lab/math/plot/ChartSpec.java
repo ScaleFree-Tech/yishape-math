@@ -76,11 +76,10 @@ public final class ChartSpec {
                 cfg.xAxisScale, cfg.yAxisScale, ss);
     }
 
-    /** Compact JSON (no third-party dependency). */
     /**
      * 紧凑 JSON（无第三方依赖）。
-     * <p>仅序列化核心规格字段（尺寸/标题/轴/主题/序列 name,type,x,y,color）；
-     * {@link SeriesSpec#extra()} 仅供直接访问，不进入 JSON（避免膨胀；如需完整往返请用 from()）。</p>
+     * 序列化核心字段 + {@link SeriesSpec#extra()} 中的标量/数组（bubble sizes、yerr 等），
+     * 保证规格可复现。嵌套 Map/List 不进入 JSON（避免无限深度）。
      */
     public String toJson() {
         StringBuilder sb = new StringBuilder(256);
@@ -101,13 +100,54 @@ public final class ChartSpec {
             sb.append('{');
             kv(sb, "name", s.name(), true);
             kv(sb, "type", s.type(), false);
-            arr(sb, "x", s.x());
-            arr(sb, "y", s.y());
+            kvArr(sb, "x", s.x());
+            kvArr(sb, "y", s.y());
             kv(sb, "color", s.color(), false);
+            extraJson(sb, s.extra());
             sb.append('}');
         }
         sb.append("]}");
         return sb.toString();
+    }
+
+    private static void extraJson(StringBuilder sb, Map<String, Object> extra) {
+        if (extra == null || extra.isEmpty()) {
+            return;
+        }
+        boolean first = true;
+        for (Map.Entry<String, Object> e : extra.entrySet()) {
+            Object v = e.getValue();
+            if (!(v instanceof Number || v instanceof Boolean || v instanceof String
+                    || v instanceof double[] || v instanceof int[] || v instanceof float[])) {
+                continue;
+            }
+            if (!first) {
+                sb.append(',');
+            }
+            first = false;
+            sb.append('"').append(escape(e.getKey())).append("\":");
+            if (v instanceof double[] da) {
+                writeDoubleArrayBody(sb, da);
+            } else if (v instanceof int[] ia) {
+                sb.append('[');
+                for (int i = 0; i < ia.length; i++) {
+                    if (i > 0) sb.append(',');
+                    sb.append(ia[i]);
+                }
+                sb.append(']');
+            } else if (v instanceof float[] fa) {
+                sb.append('[');
+                for (int i = 0; i < fa.length; i++) {
+                    if (i > 0) sb.append(',');
+                    sb.append(fa[i]);
+                }
+                sb.append(']');
+            } else if (v instanceof Number || v instanceof Boolean) {
+                sb.append(v);
+            } else {
+                sb.append('"').append(escape(String.valueOf(v))).append('"');
+            }
+        }
     }
 
     private static void kv(StringBuilder sb, String k, Object v, boolean first) {
@@ -118,8 +158,14 @@ public final class ChartSpec {
         else sb.append('"').append(escape(String.valueOf(v))).append('"');
     }
 
-    private static void arr(StringBuilder sb, String k, double[] a) {
-        sb.append(",\"").append(k).append("\":[");
+    /** 写 ,"key":[...]（含前导逗号与键名）。 */
+    private static void kvArr(StringBuilder sb, String k, double[] a) {
+        sb.append(",\"").append(k).append("\":");
+        writeDoubleArrayBody(sb, a);
+    }
+
+    private static void writeDoubleArrayBody(StringBuilder sb, double[] a) {
+        sb.append('[');
         if (a != null) {
             for (int i = 0; i < a.length; i++) {
                 if (i > 0) sb.append(',');

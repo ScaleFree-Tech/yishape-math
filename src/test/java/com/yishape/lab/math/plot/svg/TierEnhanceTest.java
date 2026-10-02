@@ -41,6 +41,21 @@ class TierEnhanceTest {
         assertTrue(foundHueCurves, "对角 KDE 格子应含 hueCurves");
         String svg = plot.toSvgString();
         assertFalse(svg.contains("NaN"));
+        // 对角 KDE 应输出多条不同 stroke 色的 path（hue 分色进入渲染结果）
+        int coloredPaths = 0;
+        java.util.Set<String> strokes = new java.util.HashSet<>();
+        int idx = 0;
+        while ((idx = svg.indexOf("stroke=\"#", idx)) >= 0) {
+            int end = svg.indexOf('"', idx + 8);
+            if (end > idx) {
+                strokes.add(svg.substring(idx + 8, Math.min(end, idx + 15)));
+                idx = end;
+            } else {
+                break;
+            }
+        }
+        coloredPaths = strokes.size();
+        assertTrue(coloredPaths >= 2, "对角 hue 分色应出现 ≥2 种 stroke 色, got " + strokes);
     }
 
     @Test

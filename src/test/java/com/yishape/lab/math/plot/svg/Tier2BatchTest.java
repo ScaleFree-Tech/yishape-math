@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class Tier2BatchTest {
 
     @Test
-    @DisplayName("T5: facetGrid sharex 生成图且无 NaN")
+    @DisplayName("T5: facetGrid sharex 标志生效且两格子都有数据")
     void facetGridShareX() {
         SvgPlot plot = new SvgPlot(600, 400);
         plot.facetGrid(1, 2, true, false);
@@ -27,6 +27,14 @@ class Tier2BatchTest {
         assertTrue(svg.contains("<path"));
         assertFalse(svg.contains("NaN"));
         assertTrue(plot.getChartConfig().facetShareX);
+        assertFalse(plot.getChartConfig().facetShareY);
+        var holder = plot.mutableSeriesListForFigureUi().get(0);
+        @SuppressWarnings("unchecked")
+        var cells = (List<com.yishape.lab.math.plot.SeriesData>) holder.extraData.get("subplotSeries");
+        assertNotNull(cells);
+        assertEquals(2, cells.size(), "1×2 facet 应有 2 个格子");
+        assertNotNull(cells.get(0).yData());
+        assertNotNull(cells.get(1).yData());
     }
 
     @Test
