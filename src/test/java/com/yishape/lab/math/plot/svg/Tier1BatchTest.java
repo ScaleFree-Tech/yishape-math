@@ -48,6 +48,7 @@ class Tier1BatchTest {
         assertTrue(html.contains("default-src 'none'"));
         assertFalse(html.contains("addEventListener"));
         assertFalse(html.contains("<script"));
+        assertTrue(html.contains("<svg"), "应内联 SVG");
     }
 
     @Test
@@ -60,5 +61,6 @@ class Tier1BatchTest {
         assertTrue(html.contains("data-x="));
         assertTrue(html.contains("addEventListener"));
         assertTrue(html.contains("script-src 'unsafe-inline'"));
+        assertTrue(html.contains("yishape-tip") || html.contains("tooltip") || html.contains("tip"));
     }
 }

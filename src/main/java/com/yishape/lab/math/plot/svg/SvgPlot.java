@@ -1450,40 +1450,19 @@ public class SvgPlot implements IPlot {
                         PlotStyle st = PlotStyle.defaultStyle();
                         st.setColor(palette[i % palette.length]);
                         SeriesData cell = new SeriesData(names.get(i), xy[0], xy[1], st, "line");
-                        // 对角 KDE 按 hue 分色：每组一条密度曲线
+                        // hue 时对角改为 seaborn 式分组直方图（共享 bins），而非多条 KDE 曲线
                         if (hueBuckets != null && hueGroups > 1) {
-                            java.util.List<double[]> curves = new java.util.ArrayList<>();
-                            java.util.List<String> curveColors = new java.util.ArrayList<>();
-                            int gi = 0;
-                            for (java.util.Map.Entry<String, java.util.List<Integer>> e : hueBuckets.entrySet()) {
-                                java.util.List<Integer> rows = e.getValue();
-                                double[] sub = new double[rows.size()];
-                                for (int k = 0; k < rows.size(); k++) {
-                                    int r = rows.get(k);
-                                    sub[k] = colArr[i][r];
-                                }
-                                if (sub.length >= 2) {
-                                    IVector<Double>[] gxy = kdeForPairplotCell(Linalg.vector(sub), 128, 0.0);
-                                    double[] xs = SeriesData.toDoubleArray(gxy[0]);
-                                    double[] ys = SeriesData.toDoubleArray(gxy[1]);
-                                    double[] flat = new double[xs.length * 2];
-                                    for (int k = 0; k < xs.length; k++) {
-                                        flat[k * 2] = xs[k];
-                                        flat[k * 2 + 1] = ys[k];
-                                    }
-                                    curves.add(flat);
-                                    curveColors.add(palette[gi % palette.length]);
-                                }
-                                gi++;
-                            }
-                            cell.extraData.put("hueCurves", curves);
-                            cell.extraData.put("hueCurveColors", curveColors);
+                            addHueHistograms(cell, colArr[i], hueBuckets, palette);
+                            // 主曲线仍保留全量 KDE 作底，分组直方图叠加其上
                         }
                         facetCells[idx] = cell;
                     } else {
                         PlotStyle st = PlotStyle.defaultStyle();
                         SeriesData s = new SeriesData(names.get(i), null, col, st, "histogram");
                         s.extraData.put("fittingLine", false);
+                        if (hueBuckets != null && hueGroups > 1) {
+                            addHueHistograms(s, colArr[i], hueBuckets, palette);
+                        }
                         facetCells[idx] = s;
                     }
                 } else {
@@ -1508,6 +1487,46 @@ public class SvgPlot implements IPlot {
         return this;
     }
 
+
+    /**
+     * seaborn 式对角分组直方图：全列共享 bins，每 hue 一组 counts。
+     * extraData：hueHistBins（int nBins）、hueHistMin/Max、hueHistCounts（List&lt;double[]&gt;）、hueHistColors。
+     */
+    private static void addHueHistograms(SeriesData cell, double[] col,
+                                         java.util.LinkedHashMap<String, java.util.List<Integer>> hueBuckets,
+                                         String[] palette) {
+        double mn = Double.POSITIVE_INFINITY, mx = Double.NEGATIVE_INFINITY;
+        for (double v : col) {
+            if (v < mn) mn = v;
+            if (v > mx) mx = v;
+        }
+        if (!(mx > mn)) {
+            mx = mn + 1;
+        }
+        int nBins = Math.min(12, Math.max(4, (int) Math.sqrt(col.length)));
+        double binW = (mx - mn) / nBins;
+        java.util.List<double[]> countsList = new java.util.ArrayList<>();
+        java.util.List<String> colors = new java.util.ArrayList<>();
+        int gi = 0;
+        for (java.util.Map.Entry<String, java.util.List<Integer>> e : hueBuckets.entrySet()) {
+            double[] counts = new double[nBins];
+            for (int r : e.getValue()) {
+                if (r < 0 || r >= col.length) continue;
+                int b = (int) ((col[r] - mn) / binW);
+                if (b >= nBins) b = nBins - 1;
+                if (b < 0) b = 0;
+                counts[b]++;
+            }
+            countsList.add(counts);
+            colors.add(palette[gi % palette.length]);
+            gi++;
+        }
+        cell.extraData.put("hueHistBins", nBins);
+        cell.extraData.put("hueHistMin", mn);
+        cell.extraData.put("hueHistMax", mx);
+        cell.extraData.put("hueHistCounts", countsList);
+        cell.extraData.put("hueHistColors", colors);
+    }
 
     private static void putKdeMarginals(SeriesData holder, double[] xArr, double[] yArr) {
         IVector<Double> xv = Linalg.vector(xArr);

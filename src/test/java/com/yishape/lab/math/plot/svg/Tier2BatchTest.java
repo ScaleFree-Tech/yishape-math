@@ -38,16 +38,18 @@ class Tier2BatchTest {
     }
 
     @Test
-    @DisplayName("T6: pairplot hue 生成图且无 NaN")
+    @DisplayName("T6: pairplot hue 写入 holder 且渲染无 NaN")
     void pairplotWithHue() {
         IMatrix<Double> m = Linalg.matrix(new double[][]{
                 {1, 2}, {2, 3}, {10, 11}, {11, 12}
         });
         SvgPlot plot = new SvgPlot(600, 600);
         plot.pairplot(m, List.of("a", "b"), PairplotDiagonal.HIST, List.of("g1", "g1", "g2", "g2"));
+        var holder = plot.mutableSeriesListForFigureUi().get(0);
+        assertNotNull(holder.extraData.get("pairplotHue"), "holder 应含 pairplotHue");
         String svg = plot.toSvgString();
         assertFalse(svg.contains("NaN"));
-        assertTrue(svg.contains("<circle") || svg.contains("<rect") || svg.contains("<path"));
+        assertTrue(svg.contains("<rect") || svg.contains("<circle") || svg.contains("<path"));
     }
 
     @Test

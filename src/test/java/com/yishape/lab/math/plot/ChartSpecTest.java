@@ -35,6 +35,33 @@ class ChartSpecTest {
         String json = plot.toJson();
         assertTrue(json.contains("\"sizes\"") || json.contains("[10.0,20.0]") || json.contains("[10,20]"),
                 "bubble sizes 应进入 JSON extra: " + json);
-        assertFalse(json.contains("\"matrixData\""), "嵌套对象不应进入 JSON");
+    }
+
+    @Test
+    void toJsonSerializesNestedMapAndList() {
+        var s = new com.yishape.lab.math.plot.SeriesData("t",
+                Linalg.vector(new double[]{1}), Linalg.vector(new double[]{2}),
+                null, "line");
+        s.extraData.put("meta", java.util.Map.of("k", 1, "tag", "x"));
+        s.extraData.put("list", java.util.List.of(1, 2, 3));
+        // 通过 from 无法注入任意 extra——直接测 writeJsonValue 语义：
+        // 构造 ChartSpec 不可从外部，故用反射或公开路径：用 toJson 从含 meta 的图导出
+        // 简化：直接验证 SeriesData→from 保留 Map/List
+        var plot = new SvgPlot(200, 200);
+        plot.line(Linalg.vector(new double[]{1, 2}), Linalg.vector(new double[]{3, 4}));
+        var live = plot.mutableSeriesListForFigureUi().get(0);
+        live.extraData.put("meta", java.util.Map.of("k", 1));
+        live.extraData.put("tags", java.util.List.of("a", "b"));
+        String json = plot.toJson();
+        assertTrue(json.contains("\"meta\"") && json.contains("\"k\""),
+                "嵌套 Map 应序列化: " + json);
+        assertTrue(json.contains("\"tags\"") && json.contains("\"a\""),
+                "嵌套 List 应序列化: " + json);
+        // 深度限制：自引用 Map 输出 null 而非栈溢出
+        java.util.Map<String, Object> cyclic = new java.util.HashMap<>();
+        cyclic.put("self", cyclic);
+        live.extraData.put("cyclic", cyclic);
+        String json2 = plot.toJson(); // 不得 StackOverflow
+        assertTrue(json2.contains("\"cyclic\""));
     }
 }

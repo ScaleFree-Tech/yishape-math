@@ -281,25 +281,54 @@ public class SvgSubplotsRenderer extends AbstractSvgChartRenderer {
         }
         drawPairplotAxisFrame(plotLeft, plotRight, plotTop, plotBottom,
             row, col, rows, cols, xMin, xMax, yMin, yMax, y, h);
-        // 对角 KDE 按 hue 分色的附加曲线
-        if (sub.extraData != null && sub.extraData.get("hueCurves") instanceof java.util.List<?> curves
-                && sub.extraData.get("hueCurveColors") instanceof java.util.List<?> colors) {
-            for (int c = 0; c < curves.size(); c++) {
-                Object oc = curves.get(c);
-                Object ocol = c < colors.size() ? colors.get(c) : color;
-                if (!(oc instanceof double[] flat)) continue;
-                StringBuilder hp = new StringBuilder();
-                int pts = flat.length / 2;
-                for (int i = 0; i < pts; i++) {
-                    double px = plotLeft + pad + (flat[i * 2] - xMin) / xRange * iw;
-                    double py = plotBottom - pad - (flat[i * 2 + 1] - yMin) / yRange * ih;
-                    hp.append(i == 0 ? "M" : "L").append(px).append(',').append(py);
-                }
-                svg.path(hp.toString()).fill("none")
-                   .stroke(String.valueOf(ocol)).strokeWidth(1.25).opacity(0.9).done();
+        // seaborn 式对角分组直方图（hueHist*）叠加在主曲线之上
+        drawHueHistogramsOverlay(sub, plotLeft, plotRight, plotTop, plotBottom, pad, iw, ih,
+                xMin, xMax, yMin, yMax);
+        svg.path(path.toString()).fill("none").stroke(color).strokeWidth(1.5).done();
+    }
+
+    /** 对角 hue 分组直方图：半透明柱按组叠画，共享 bins。 */
+    private void drawHueHistogramsOverlay(SeriesData sub,
+                                          double plotLeft, double plotRight,
+                                          double plotTop, double plotBottom,
+                                          double pad, double iw, double ih,
+                                          double xMin, double xMax,
+                                          double yMin, double yMax) {
+        if (sub.extraData == null || !(sub.extraData.get("hueHistCounts") instanceof java.util.List<?> countsList)
+                || !(sub.extraData.get("hueHistColors") instanceof java.util.List<?> colors)
+                || !(sub.extraData.get("hueHistBins") instanceof Integer)) {
+            return;
+        }
+        int nBins = (Integer) sub.extraData.get("hueHistBins");
+        double hMin = sub.extraData.get("hueHistMin") instanceof Number
+                ? ((Number) sub.extraData.get("hueHistMin")).doubleValue() : xMin;
+        double hMax = sub.extraData.get("hueHistMax") instanceof Number
+                ? ((Number) sub.extraData.get("hueHistMax")).doubleValue() : xMax;
+        if (nBins <= 0 || !(hMax > hMin)) {
+            return;
+        }
+        double maxCount = 0;
+        for (Object oc : countsList) {
+            if (oc instanceof double[] cs) {
+                for (double c : cs) maxCount = Math.max(maxCount, c);
             }
         }
-        svg.path(path.toString()).fill("none").stroke(color).strokeWidth(1.5).done();
+        if (maxCount <= 0) {
+            maxCount = 1;
+        }
+        double binW = (hMax - hMin) / nBins;
+        double barW = Math.max(1.0, iw / nBins * 0.7);
+        for (int g = 0; g < countsList.size(); g++) {
+            if (!(countsList.get(g) instanceof double[] cs)) continue;
+            String c = g < colors.size() ? String.valueOf(colors.get(g)) : colorPalette[0];
+            for (int b = 0; b < nBins && b < cs.length; b++) {
+                double xv = hMin + (b + 0.5) * binW;
+                double px = plotLeft + pad + (xv - xMin) / Math.max(1e-9, xMax - xMin) * iw;
+                double bh = (cs[b] / maxCount) * ih * 0.85;
+                svg.rect(px - barW / 2, plotBottom - pad - bh, barW, bh)
+                   .fill(c).opacity(0.35).done();
+            }
+        }
     }
 
     private void drawMiniScatter(StringBuilder sb, SeriesData sub,

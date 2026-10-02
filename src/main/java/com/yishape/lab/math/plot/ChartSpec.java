@@ -63,14 +63,16 @@ public final class ChartSpec {
             if (s.extraData != null) {
                 for (var e : s.extraData.entrySet()) {
                     Object v = e.getValue();
-                    if (v instanceof double[] || v instanceof int[] || v instanceof float[]
-                            || v instanceof String || v instanceof Number
-                            || v instanceof Boolean) {
-                        extra.put(e.getKey(), v);
-                    } else if (v instanceof IVector) {
-                        // bubble sizes 等以 IVector 存 extra——物化为 double[] 进 spec
+                    if (v instanceof IVector) {
                         extra.put(e.getKey(), SeriesData.toDoubleArray((IVector<?>) v));
+                    } else if (v instanceof double[] || v instanceof int[] || v instanceof float[]
+                            || v instanceof String || v instanceof Number
+                            || v instanceof Boolean
+                            || v instanceof Map || v instanceof Iterable
+                            || (v != null && v.getClass().isArray())) {
+                        extra.put(e.getKey(), v);
                     }
+                    // 其他类型（如自定义对象）跳过，由 toJson 的 String.valueOf 兜底
                 }
             }
             ss.add(new SeriesSpec(s.name, s.type, x, y, color,
@@ -83,8 +85,8 @@ public final class ChartSpec {
 
     /**
      * 紧凑 JSON（无第三方依赖）。
-     * 序列化核心字段 + {@link SeriesSpec#extra()} 中的标量/数组（bubble sizes、yerr 等），
-     * 保证规格可复现。嵌套 Map/List 不进入 JSON（避免无限深度）。
+     * 序列化核心字段 + {@link SeriesSpec#extra()} 全部可表达值（含嵌套 Map/List），
+     * 嵌套深度上限 {@link #MAX_JSON_DEPTH}，防环/防膨胀。
      */
     public String toJson() {
         StringBuilder sb = new StringBuilder(256);
@@ -108,59 +110,117 @@ public final class ChartSpec {
             kvArr(sb, "x", s.x());
             kvArr(sb, "y", s.y());
             kv(sb, "color", s.color(), false);
-            extraJson(sb, s.extra());
+            extraJson(sb, s.extra(), 0);
             sb.append('}');
         }
         sb.append("]}");
         return sb.toString();
     }
 
-    private static void extraJson(StringBuilder sb, Map<String, Object> extra) {
+    /** 嵌套 JSON 深度上限（extra 内 Map/List 递归层数）。 */
+    static final int MAX_JSON_DEPTH = 4;
+
+    private static void extraJson(StringBuilder sb, Map<String, Object> extra, int depth) {
         if (extra == null || extra.isEmpty()) {
             return;
         }
         boolean first = true;
         for (Map.Entry<String, Object> e : extra.entrySet()) {
-            Object v = e.getValue();
-            if (!(v instanceof Number || v instanceof Boolean || v instanceof String
-                    || v instanceof double[] || v instanceof int[] || v instanceof float[])) {
-                continue;
-            }
             if (!first) {
                 sb.append(',');
             }
             first = false;
             sb.append('"').append(escape(e.getKey())).append("\":");
-            if (v instanceof double[] da) {
-                writeDoubleArrayBody(sb, da);
-            } else if (v instanceof int[] ia) {
-                sb.append('[');
-                for (int i = 0; i < ia.length; i++) {
-                    if (i > 0) sb.append(',');
-                    sb.append(ia[i]);
-                }
-                sb.append(']');
-            } else if (v instanceof float[] fa) {
-                sb.append('[');
-                for (int i = 0; i < fa.length; i++) {
-                    if (i > 0) sb.append(',');
-                    sb.append(fa[i]);
-                }
-                sb.append(']');
-            } else if (v instanceof Number || v instanceof Boolean) {
-                sb.append(v);
-            } else {
-                sb.append('"').append(escape(String.valueOf(v))).append('"');
-            }
+            writeJsonValue(sb, e.getValue(), depth + 1);
         }
+    }
+
+    /** 递归写出 JSON 值：标量/数组/Map/List；超深输出 null。 */
+    @SuppressWarnings("unchecked")
+    private static void writeJsonValue(StringBuilder sb, Object v, int depth) {
+        if (v == null) {
+            sb.append("null");
+            return;
+        }
+        if (depth > MAX_JSON_DEPTH) {
+            sb.append("null"); // 防环/防无限膨胀
+            return;
+        }
+        if (v instanceof Double d) {
+            if (Double.isFinite(d)) sb.append(d);
+            else sb.append("null");
+            return;
+        }
+        if (v instanceof Number || v instanceof Boolean) {
+            sb.append(v);
+            return;
+        }
+        if (v instanceof String s) {
+            sb.append('"').append(escape(s)).append('"');
+            return;
+        }
+        if (v instanceof double[] da) {
+            writeDoubleArrayBody(sb, da);
+            return;
+        }
+        if (v instanceof int[] ia) {
+            sb.append('[');
+            for (int i = 0; i < ia.length; i++) {
+                if (i > 0) sb.append(',');
+                sb.append(ia[i]);
+            }
+            sb.append(']');
+            return;
+        }
+        if (v instanceof float[] fa) {
+            sb.append('[');
+            for (int i = 0; i < fa.length; i++) {
+                if (i > 0) sb.append(',');
+                sb.append(fa[i]);
+            }
+            sb.append(']');
+            return;
+        }
+        if (v instanceof Map<?, ?> map) {
+            sb.append('{');
+            boolean first = true;
+            for (Map.Entry<?, ?> e : map.entrySet()) {
+                if (!first) sb.append(',');
+                first = false;
+                sb.append('"').append(escape(String.valueOf(e.getKey()))).append("\":");
+                writeJsonValue(sb, e.getValue(), depth + 1);
+            }
+            sb.append('}');
+            return;
+        }
+        if (v instanceof Iterable<?> it) {
+            sb.append('[');
+            boolean first = true;
+            for (Object o : it) {
+                if (!first) sb.append(',');
+                first = false;
+                writeJsonValue(sb, o, depth + 1);
+            }
+            sb.append(']');
+            return;
+        }
+        if (v.getClass().isArray()) {
+            int len = java.lang.reflect.Array.getLength(v);
+            sb.append('[');
+            for (int i = 0; i < len; i++) {
+                if (i > 0) sb.append(',');
+                writeJsonValue(sb, java.lang.reflect.Array.get(v, i), depth + 1);
+            }
+            sb.append(']');
+            return;
+        }
+        sb.append('"').append(escape(String.valueOf(v))).append('"');
     }
 
     private static void kv(StringBuilder sb, String k, Object v, boolean first) {
         if (!first) sb.append(',');
         sb.append('"').append(k).append("\":");
-        if (v == null) sb.append("null");
-        else if (v instanceof Number || v instanceof Boolean) sb.append(v);
-        else sb.append('"').append(escape(String.valueOf(v))).append('"');
+        writeJsonValue(sb, v, 0);
     }
 
     /** 写 ,"key":[...]（含前导逗号与键名）。 */

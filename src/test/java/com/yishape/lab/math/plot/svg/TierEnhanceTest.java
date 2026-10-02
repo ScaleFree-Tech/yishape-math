@@ -16,46 +16,44 @@ import static org.junit.jupiter.api.Assertions.*;
 class TierEnhanceTest {
 
     @Test
-    @DisplayName("pairplot 对角 KDE 含 hue 分色曲线")
-    void pairplotDiagonalKdeHueCurves() {
+    @DisplayName("pairplot 对角含 seaborn 式 hue 分组直方图（hueHistCounts）")
+    void pairplotDiagonalHueHistograms() {
         IMatrix<Double> m = Linalg.matrix(new double[][]{
                 {1, 10}, {2, 11}, {3, 12},
                 {8, 20}, {9, 21}, {10, 22}
         });
         SvgPlot plot = new SvgPlot(600, 600);
-        plot.pairplot(m, List.of("a", "b"), PairplotDiagonal.KDE,
+        plot.pairplot(m, List.of("a", "b"), PairplotDiagonal.HIST,
                 List.of("g1", "g1", "g1", "g2", "g2", "g2"));
         var holder = plot.mutableSeriesListForFigureUi().get(0);
         @SuppressWarnings("unchecked")
         List<com.yishape.lab.math.plot.SeriesData> cells =
                 (List<com.yishape.lab.math.plot.SeriesData>) holder.extraData.get("subplotSeries");
         assertNotNull(cells);
-        boolean foundHueCurves = false;
+        boolean foundHueHists = false;
         for (var cell : cells) {
-            if (cell.extraData != null && cell.extraData.get("hueCurves") instanceof List<?> lc
-                    && !lc.isEmpty()) {
-                foundHueCurves = true;
+            if (cell != null && cell.extraData != null
+                    && cell.extraData.get("hueHistCounts") instanceof List<?> lc && lc.size() >= 2) {
+                foundHueHists = true;
                 break;
             }
         }
-        assertTrue(foundHueCurves, "对角 KDE 格子应含 hueCurves");
+        assertTrue(foundHueHists, "对角应含 hueHistCounts（≥2 组）");
         String svg = plot.toSvgString();
         assertFalse(svg.contains("NaN"));
-        // 对角 KDE 应输出多条不同 stroke 色的 path（hue 分色进入渲染结果）
-        int coloredPaths = 0;
-        java.util.Set<String> strokes = new java.util.HashSet<>();
+        // 分组直方图半透明柱应出现 ≥2 种 fill 色
+        java.util.Set<String> fills = new java.util.HashSet<>();
         int idx = 0;
-        while ((idx = svg.indexOf("stroke=\"#", idx)) >= 0) {
-            int end = svg.indexOf('"', idx + 8);
+        while ((idx = svg.indexOf("fill=\"#", idx)) >= 0) {
+            int end = svg.indexOf('"', idx + 6);
             if (end > idx) {
-                strokes.add(svg.substring(idx + 8, Math.min(end, idx + 15)));
+                fills.add(svg.substring(idx + 6, Math.min(end, idx + 13)));
                 idx = end;
             } else {
                 break;
             }
         }
-        coloredPaths = strokes.size();
-        assertTrue(coloredPaths >= 2, "对角 hue 分色应出现 ≥2 种 stroke 色, got " + strokes);
+        assertTrue(fills.size() >= 2, "hue 分组直方图应出现 ≥2 种 fill 色, got " + fills);
     }
 
     @Test
