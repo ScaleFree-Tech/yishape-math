@@ -173,17 +173,18 @@ public abstract class AbstractSvgChartRenderer {
         String type = seriesList.get(0).type;
         if ("pie".equals(type) || "themeRiver".equals(type)) return;
         int n = seriesList.size();
-        double itemH = 25;
-        double legendNameW = 100;
+        double itemH = 20;
+        // LOOP9：短名（g1/g2）曾被 min 100 撑大图例框，叠住柱体
+        double legendNameW = 36;
         for (SeriesData s : seriesList) {
             if (s.name != null) {
-                legendNameW = Math.max(legendNameW, Math.min(300, s.name.length() * 7.5));
+                legendNameW = Math.max(legendNameW, Math.min(240, s.name.length() * 7.0 + 4));
             }
         }
-        double lw = legendNameW + 32;  // swatch + gap + text
-        double lh = n * itemH + 20;
-        double boxW = lw + 16;
-        double boxH = lh + 16;
+        double lw = legendNameW + 26;  // swatch + gap + text
+        double lh = n * itemH + 12;
+        double boxW = lw + 12;
+        double boxH = lh + 10;
 
         // Resolve position
         String pos = config.legendPosition != null ? config.legendPosition : LegendPositions.TOP_RIGHT;
