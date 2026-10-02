@@ -1344,6 +1344,14 @@ public class SvgPlot implements IPlot {
         return this;
     }
 
+    /** 通用 facet_grid：rows×cols 格子，可选共享 X/Y 轴范围。 */
+    public SvgPlot facetGrid(int rows, int cols, boolean shareX, boolean shareY) {
+        subplots(rows, cols);
+        chartConfig.facetShareX = shareX;
+        chartConfig.facetShareY = shareY;
+        return this;
+    }
+
     @Override public IPlot subplot(int row, int col) {
         if (!facetMode || facetCells == null) {
             throw new PlotException(Messages.get("plot.subplots.call_first"));
@@ -1436,6 +1444,16 @@ public class SvgPlot implements IPlot {
         return this;
     }
 
+    /** hue 分组 pairplot：存 hue 列供散点格按组着色。 */
+    @Override public IPlot pairplot(IMatrix data, List<String> columnNames,
+                                    PairplotDiagonal diagonal, List<String> hue) {
+        pairplot(data, columnNames, diagonal);
+        if (hue != null && !hue.isEmpty() && !seriesList.isEmpty()) {
+            seriesList.get(0).extraData.put("pairplotHue", new ArrayList<>(hue));
+        }
+        return this;
+    }
+
 
     private static void putKdeMarginals(SeriesData holder, double[] xArr, double[] yArr) {
         IVector<Double> xv = Linalg.vector(xArr);
@@ -1474,6 +1492,54 @@ public class SvgPlot implements IPlot {
         seriesList.add(holder);
         currentChartType = ChartType.JOINTPLOT;
         chartConfig.showLegend = false;
+        return this;
+    }
+
+    /** kind="reg"：jointplot 叠加 OLS 拟合线。 */
+    @Override public IPlot jointplot(IVector x, IVector y, JointplotMarginal marginal, String kind) {
+        jointplot(x, y, marginal);
+        if ("reg".equalsIgnoreCase(kind) && !seriesList.isEmpty() && x != null && y != null
+                && x.length() >= 2 && x.length() == y.length()) {
+            double[] coef = PlotStats.ols(
+                    Linalg.vector(SeriesData.toDoubleArray(x)),
+                    Linalg.vector(SeriesData.toDoubleArray(y)));
+            seriesList.get(0).extraData.put("regSlope", coef[0]);
+            seriesList.get(0).extraData.put("regIntercept", coef[1]);
+        }
+        return this;
+    }
+
+    /** 非对称误差棒：yerrLo 下侧额外半宽。 */
+    @Override public IPlot errorbar(IVector x, IVector y, IVector yerr, IVector yerrLo) {
+        errorbar(x, y, yerr);
+        if (yerrLo != null && !seriesList.isEmpty()) {
+            seriesList.get(seriesList.size() - 1).extraData.put("yerrLo", yerrLo);
+        }
+        return this;
+    }
+
+    /** ECDF：有序样本 + y=i/n 阶梯。 */
+    @Override public IPlot ecdfplot(IVector data) {
+        abandonFacet();
+        if (data == null || data.length() == 0) {
+            return this;
+        }
+        int n = data.length();
+        double[] sorted = new double[n];
+        for (int i = 0; i < n; i++) {
+            sorted[i] = (data.get(i));
+        }
+        java.util.Arrays.sort(sorted);
+        IVector<Double> xs = Linalg.vector(sorted);
+        double[] ysArr = new double[n];
+        for (int i = 0; i < n; i++) {
+            ysArr[i] = (i + 1) / (double) n;
+        }
+        SeriesData s = new SeriesData("ECDF", xs, Linalg.vector(ysArr), new PlotStyle(), "step");
+        seriesList.clear();
+        seriesList.add(s);
+        currentChartType = ChartType.STEP;
+        title(Messages.get("plot.default_title.ecdf"));
         return this;
     }
 

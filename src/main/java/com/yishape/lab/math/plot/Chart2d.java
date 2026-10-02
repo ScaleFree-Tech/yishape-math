@@ -104,7 +104,19 @@ public interface Chart2d {
         return pairplot(data, null, PairplotDiagonal.HIST);
     }
     IPlot pairplot(IMatrix data, List<String> columnNames, PairplotDiagonal diagonal);
+    /** hue 分组 pairplot：散点格按组着色。 */
+    default IPlot pairplot(IMatrix data, List<String> columnNames, PairplotDiagonal diagonal, List<String> hue) {
+        return pairplot(data, columnNames, diagonal);
+    }
     IPlot jointplot(IVector x, IVector y, JointplotMarginal marginal);
+    /** kind="reg" 时叠加 OLS 拟合线。 */
+    default IPlot jointplot(IVector x, IVector y, JointplotMarginal marginal, String kind) {
+        return jointplot(x, y, marginal);
+    }
+    /** 非对称误差棒：yerrLo 为下侧额外半宽（可 null）。 */
+    IPlot errorbar(IVector x, IVector y, IVector yerr, IVector yerrLo);
+    /** 经验累积分布函数（ECDF）阶梯图。 */
+    IPlot ecdfplot(IVector data);
 
     // ========== 金融 / 结构 ==========
     IPlot candlestick(IMatrix data);

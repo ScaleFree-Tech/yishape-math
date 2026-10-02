@@ -77,6 +77,13 @@ public class ChartConfig {
      */
     public boolean interactiveHtml = false;
 
+    /** facet_grid：所有格子共享 X 范围。 */
+    public boolean facetShareX = false;
+    /** facet_grid：所有格子共享 Y 范围。 */
+    public boolean facetShareY = false;
+    /** 渲染期统计：log 轴丢弃的非正 Y 点数（0=无丢弃）。 */
+    public transient int logDroppedY = 0;
+
     public ChartConfig(int width, int height) {
         this.width = width;
         this.height = height;

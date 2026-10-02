@@ -77,6 +77,11 @@ public final class ChartSpec {
     }
 
     /** Compact JSON (no third-party dependency). */
+    /**
+     * 紧凑 JSON（无第三方依赖）。
+     * <p>仅序列化核心规格字段（尺寸/标题/轴/主题/序列 name,type,x,y,color）；
+     * {@link SeriesSpec#extra()} 仅供直接访问，不进入 JSON（避免膨胀；如需完整往返请用 from()）。</p>
+     */
     public String toJson() {
         StringBuilder sb = new StringBuilder(256);
         sb.append('{');

@@ -54,12 +54,30 @@ public class SvgJointplotRenderer extends AbstractSvgChartRenderer {
         if (yRangeP == 0) yRangeP = 1;
 
         double pad = 5;
+        String regStroke = colorPalette[0];
 
         // Draw scatter points
         for (int i = 0; i < xData.length; i++) {
             double px = scatterX + pad + (xData[i] - xMinP) / xRangeP * (scatterW - 2 * pad);
             double py = scatterY + pad + (yMaxP - yData[i]) / yRangeP * (scatterH - 2 * pad);
             svg.circle(px, py, 3).fill(colorPalette[0]).opacity(0.5).done();
+        }
+
+        // kind=reg：OLS 拟合线
+        if (series.extraData != null && series.extraData.get("regSlope") instanceof Number) {
+            double slope = ((Number) series.extraData.get("regSlope")).doubleValue();
+            double icept = series.extraData.get("regIntercept") instanceof Number
+                    ? ((Number) series.extraData.get("regIntercept")).doubleValue() : 0.0;
+            double x0 = xMinP;
+            double x1 = xMaxP;
+            double y0 = slope * x0 + icept;
+            double y1 = slope * x1 + icept;
+            double px0 = scatterX + pad + (x0 - xMinP) / xRangeP * (scatterW - 2 * pad);
+            double py0 = scatterY + pad + (yMaxP - y0) / yRangeP * (scatterH - 2 * pad);
+            double px1 = scatterX + pad + (x1 - xMinP) / xRangeP * (scatterW - 2 * pad);
+            double py1 = scatterY + pad + (yMaxP - y1) / yRangeP * (scatterH - 2 * pad);
+            svg.line(px0, py0, px1, py1).stroke(regStroke).strokeWidth(2)
+               .strokeDasharray("6,3").done();
         }
 
         drawInnerBox(scatterX, scatterY, scatterX + scatterW, scatterY + scatterH,

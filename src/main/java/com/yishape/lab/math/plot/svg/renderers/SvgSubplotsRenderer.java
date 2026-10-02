@@ -134,8 +134,12 @@ public class SvgSubplotsRenderer extends AbstractSvgChartRenderer {
                 drawMiniLine(sb, sub, x, y, innerW, innerH, color,
                     row, col, rows, cols, colXMin, colXMax, rowYMin, rowYMax);
             } else if ("scatter".equals(t)) {
+                @SuppressWarnings("unchecked")
+                List<String> hueList = series.extraData != null
+                        && series.extraData.get("pairplotHue") instanceof List
+                        ? (List<String>) series.extraData.get("pairplotHue") : null;
                 drawMiniScatter(sb, sub, x, y, innerW, innerH, color,
-                    row, col, rows, cols, colXMin, colXMax, rowYMin, rowYMax);
+                    row, col, rows, cols, colXMin, colXMax, rowYMin, rowYMax, hueList);
             } else {
                 drawEmptyFacetCell(x, y, innerW, innerH, row, col, rows, cols,
                     colXMin, colXMax, rowYMin, rowYMax);
@@ -276,7 +280,8 @@ public class SvgSubplotsRenderer extends AbstractSvgChartRenderer {
     private void drawMiniScatter(StringBuilder sb, SeriesData sub,
                                  double x, double y, double w, double h, String color,
                                  int row, int col, int rows, int cols,
-                                 double xMin, double xMax, double yMin, double yMax) {
+                                 double xMin, double xMax, double yMin, double yMax,
+                                 List<String> hueList) {
         if (sub.x == null || sub.y == null) {
             drawEmptyFacetCell(x, y, w, h, row, col, rows, cols, xMin, xMax, yMin, yMax);
             return;
@@ -306,7 +311,11 @@ public class SvgSubplotsRenderer extends AbstractSvgChartRenderer {
         for (int i = 0; i < n; i++) {
             double px = plotLeft + pad + (sub.x.get(i) - xMin) / xRange * iw;
             double py = plotBottom - pad - (sub.y.get(i) - yMin) / yRange * ih;
-            svg.circle(px, py, 2).fill(color).opacity(0.55).done();
+            String c = color;
+            if (hueList != null && i < hueList.size() && hueList.get(i) != null) {
+                c = colorPalette[Math.floorMod(hueList.get(i).hashCode(), colorPalette.length)];
+            }
+            svg.circle(px, py, 2).fill(c).opacity(0.55).done();
         }
     }
 
@@ -339,7 +348,30 @@ public class SvgSubplotsRenderer extends AbstractSvgChartRenderer {
         double cellW = (totalW - gap * (cols - 1)) / cols;
         double cellH = (totalH - gap * (rows - 1)) / rows;
 
+        // facet_grid：sharex/sharey 时先扫全局范围
+        double shareXMin = Double.MAX_VALUE, shareXMax = -Double.MAX_VALUE;
+        double shareYMin = Double.MAX_VALUE, shareYMax = -Double.MAX_VALUE;
         int count = Math.min(subplotSeries.size(), rows * cols);
+        if (config.facetShareX || config.facetShareY) {
+            for (int idx = 0; idx < count; idx++) {
+                SeriesData sub = subplotSeries.get(idx);
+                if (sub == null || sub.x == null || sub.y == null) continue;
+                double[] xd = sub.xData();
+                double[] yd = sub.yData();
+                int n = Math.min(xd.length, yd.length);
+                for (int i = 0; i < n; i++) {
+                    if (config.facetShareX) {
+                        shareXMin = Math.min(shareXMin, xd[i]);
+                        shareXMax = Math.max(shareXMax, xd[i]);
+                    }
+                    if (config.facetShareY) {
+                        shareYMin = Math.min(shareYMin, yd[i]);
+                        shareYMax = Math.max(shareYMax, yd[i]);
+                    }
+                }
+            }
+        }
+
         for (int idx = 0; idx < count; idx++) {
             SeriesData sub = subplotSeries.get(idx);
             int row = idx / cols;
@@ -363,13 +395,23 @@ public class SvgSubplotsRenderer extends AbstractSvgChartRenderer {
             int n = Math.min(xs.length(), ys.length());
             double xMin = Double.MAX_VALUE, xMax = -Double.MAX_VALUE;
             double yMin = Double.MAX_VALUE, yMax = -Double.MAX_VALUE;
+            double[] xd = sub.xData();
+            double[] yd = sub.yData();
             for (int i = 0; i < n; i++) {
-                double xv = xs.get(i);
-                double yv = ys.get(i);
+                double xv = xd[i];
+                double yv = yd[i];
                 xMin = Math.min(xMin, xv);
                 xMax = Math.max(xMax, xv);
                 yMin = Math.min(yMin, yv);
                 yMax = Math.max(yMax, yv);
+            }
+            if (config.facetShareX && shareXMax > shareXMin) {
+                xMin = shareXMin;
+                xMax = shareXMax;
+            }
+            if (config.facetShareY && shareYMax > shareYMin) {
+                yMin = shareYMin;
+                yMax = shareYMax;
             }
             double xRange = xMax - xMin;
             double yRange = yMax - yMin;

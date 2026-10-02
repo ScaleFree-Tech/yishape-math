@@ -48,6 +48,7 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
                                   ChartConfig config, ThemeManager themeManager) {
         if (dataList.isEmpty()) return;
         String[] palette = themeManager.getColorPalette();
+        config.logDroppedY = 0;
 
         double[] xRange = rangeX(dataList, config);
         double[] yRange = rangeY(dataList, 0, config);
@@ -86,6 +87,13 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
             } else {
                 drawLine(s, config, xRange[0], xRange[1], yMin, yMax, yScale, color);
             }
+        }
+        // T8：log 轴丢弃标注
+        if (config.logDroppedY > 0 && config.yAxisScale == com.yishape.lab.math.plot.PlotAxisScale.LOG) {
+            double tx = config.paddingLeft + 8;
+            double ty = config.paddingTop + 14;
+            svg.text(tx, ty, com.yishape.lab.util.Messages.get("plot.log.dropped", config.logDroppedY))
+               .cssClass("tick-label").fill("#b45309").done();
         }
     }
 
@@ -146,11 +154,19 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
     @SuppressWarnings("unchecked")
     private double[] rangeY(List<SeriesData> data, int yAxisIndex, ChartConfig config) {
         double min = Double.POSITIVE_INFINITY, max = Double.NEGATIVE_INFINITY;
+        PlotAxisScale scale = yAxisIndex == 1 ? PlotAxisScale.LINEAR : config.yAxisScale;
         for (SeriesData s : data) {
             if (s.yAxisIndex != yAxisIndex) continue;
             double[] yd = s.yData();
             if (yd != null) {
-                for (double v : yd) { min = Math.min(min, v); max = Math.max(max, v); }
+                for (double v : yd) {
+                    if (scale == PlotAxisScale.LOG && v <= 0) {
+                        config.logDroppedY++;
+                        continue;
+                    }
+                    min = Math.min(min, v);
+                    max = Math.max(max, v);
+                }
             }
             // 误差棒：Y 轴须包含 y±err，否则端帽会画出绘图区
             if (isErrorBarType(s.type) && yd != null) {
@@ -159,6 +175,7 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
                     for (int i = 0; i < yd.length && i < err.length(); i++) {
                         double yi = yd[i];
                         double e = err.get(i);
+                        if (scale == PlotAxisScale.LOG && (yi - e <= 0 || yi + e <= 0)) continue;
                         min = Math.min(min, yi - e);
                         max = Math.max(max, yi + e);
                     }
@@ -168,11 +185,18 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
             if ("ci_band".equals(s.type) && s.extraData != null) {
                 IVector<Double> lo = ciLow(s);
                 IVector<Double> hi = ciHigh(s);
-                if (lo != null) for (int i = 0; i < lo.length(); i++) { min = Math.min(min, lo.get(i)); }
-                if (hi != null) for (int i = 0; i < hi.length(); i++) { max = Math.max(max, hi.get(i)); }
+                if (lo != null) for (int i = 0; i < lo.length(); i++) {
+                    double v = lo.get(i);
+                    if (scale == PlotAxisScale.LOG && v <= 0) continue;
+                    min = Math.min(min, v);
+                }
+                if (hi != null) for (int i = 0; i < hi.length(); i++) {
+                    double v = hi.get(i);
+                    if (scale == PlotAxisScale.LOG && v <= 0) continue;
+                    max = Math.max(max, v);
+                }
             }
         }
-        PlotAxisScale scale = yAxisIndex == 1 ? PlotAxisScale.LINEAR : config.yAxisScale;
         return AxisScaleMapping.padRange(min, max, scale);
     }
 
@@ -205,13 +229,19 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
         double[] xd = s.xData();
         double[] yd = s.yData();
         StringBuilder d = new StringBuilder();
+        boolean moved = false;
         for (int k = 0; k < ord.size(); k++) {
             int i = ord.get(k);
+            if (yScale == PlotAxisScale.LOG && yd[i] <= 0) {
+                continue; // T8：log 轴跳过非正点
+            }
             double px = dataToX(config, xd[i], xMin, xMax);
             double py = dataToY(config, yd[i], yMin, yMax, yScale);
-            d.append(k == 0 ? "M" : "L")
+            d.append(moved ? "L" : "M")
              .append(fmt(px)).append(' ').append(fmt(py));
+            moved = true;
         }
+        if (!moved) return;
         svg.path(d.toString()).stroke(color).strokeWidth(2)
            .fill("none").strokeLinecap("round").strokeLinejoin("round").done();
     }
@@ -229,6 +259,7 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
             // 像素桶降采样：每像素至多一点，防 10 万点 → 10 万 <circle> 的 DOM 爆炸
             java.util.HashSet<Long> seen = new java.util.HashSet<>();
             for (int i = 0; i < n; i++) {
+                if (yScale == PlotAxisScale.LOG && yd[i] <= 0) continue;
                 double px = dataToX(config, xd[i], xMin, xMax);
                 double py = dataToY(config, yd[i], yMin, yMax, yScale);
                 long key = ((long) Math.round(px) << 21) ^ (Math.round(py) & 0x1FFFFFL);
@@ -238,6 +269,7 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
             }
         } else {
             for (int i = 0; i < n; i++) {
+                if (yScale == PlotAxisScale.LOG && yd[i] <= 0) continue;
                 double px = dataToX(config, xd[i], xMin, xMax);
                 double py = dataToY(config, yd[i], yMin, yMax, yScale);
                 svg.circle(px, py, 4).done();
@@ -320,12 +352,17 @@ public class SvgCartesianRenderer extends AbstractSvgChartRenderer {
                                 PlotAxisScale yScale, String color) {
         IVector<Double> err = errorVector(s);
         if (err == null || s.x == null || s.y == null) return;
+        @SuppressWarnings("unchecked")
+        IVector<Double> errLo = s.extraData != null && s.extraData.get("yerrLo") instanceof IVector
+                ? (IVector<Double>) s.extraData.get("yerrLo") : null;
         double cap = 5;
         svg.g().stroke(color).strokeWidth(1.25).open(); // 组提升到循环外
         for (int i = 0; i < s.x.length() && i < err.length() && i < s.y.length(); i++) {
             double px = dataToX(config, s.x.get(i), xMin, xMax);
-            double pyTop = dataToY(config, s.y.get(i) + err.get(i), yMin, yMax, yScale);
-            double pyBot = dataToY(config, s.y.get(i) - err.get(i), yMin, yMax, yScale);
+            double up = err.get(i);
+            double down = (errLo != null && i < errLo.length()) ? err.get(i) + errLo.get(i) : err.get(i);
+            double pyTop = dataToY(config, s.y.get(i) + up, yMin, yMax, yScale);
+            double pyBot = dataToY(config, s.y.get(i) - down, yMin, yMax, yScale);
             svg.line(px, pyTop, px, pyBot).done();
             svg.line(px - cap, pyTop, px + cap, pyTop).done();
             svg.line(px - cap, pyBot, px + cap, pyBot).done();
