@@ -132,6 +132,11 @@ public final class TrainingRunComparison {
         return out;
     }
 
+    /** Convenience: same as {@link #toHtml(Path)} with a string path. */
+    public Path toHtml(String dirOrFile) throws IOException {
+        return toHtml(Path.of(dirOrFile));
+    }
+
     public Path toHtml(Path dirOrFile) throws IOException {
         Path htmlFile;
         if (dirOrFile != null && dirOrFile.toString().toLowerCase(Locale.ROOT).endsWith(".html")) {

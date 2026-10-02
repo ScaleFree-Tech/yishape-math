@@ -73,6 +73,8 @@ class TrainingUxExtrasTest {
 
         Path html = cmp.toHtml(tmp.resolve("cmp"));
         assertTrue(Files.exists(html));
+        Path htmlStr = cmp.toHtml(tmp.resolve("cmp-str").toString());
+        assertTrue(Files.exists(htmlStr));
         String text = Files.readString(html);
         assertTrue(text.contains("exp-a"));
         assertTrue(text.contains("Training Run Comparison"));
