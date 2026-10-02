@@ -32,7 +32,8 @@ public class SvgFunnelRenderer extends AbstractSvgChartRenderer {
             double x1n = i + 1 < n ? cx - (series.y.get(i + 1) / maxValue) * maxWidth / 2 : x1;
             double x2n = i + 1 < n ? cx + (series.y.get(i + 1) / maxValue) * maxWidth / 2 : x2;
 
-            String color = colorPalette[i % colorPalette.length];
+            String color = (i == 0) ? resolveSeriesColor(series, 0)
+                    : colorPalette[i % colorPalette.length];
             String pts = String.format(java.util.Locale.US, "%.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f",
                 x1, y, x2, y, x2n, y + sectionH, x1n, y + sectionH);
             svg.polygon(pts).fill(color).opacity(0.85).stroke("white").strokeWidth(1).done();

@@ -116,7 +116,7 @@ public class SvgPolarRenderer extends AbstractSvgChartRenderer {
                .fontSize(8).fill(textColor).dy(".3em").done();
         }
 
-        String color = colorPalette[0];
+        String color = resolveSeriesColor(series, 0);
         if ("bar".equals(polarType)) {
             for (int i = 0; i < n; i++) {
                 double a0 = wedgeStart(ang, i);

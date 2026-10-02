@@ -99,11 +99,15 @@ public final class SvgPlotFigureSupport {
             Files.createDirectories(parent);
         }
         try (PDDocument doc = new PDDocument()) {
-            PDPage page = new PDPage(new PDRectangle((float) w, (float) h));
+            // LOOP5：页面尺寸按 96dpi 逻辑英寸（PDF 点 = 像素×72/96）。
+            // 曾直接 PDRectangle(w,h)——像素数当点数，800×600 图变成 ~11×8 英寸（72dpi 印刷发虚）。
+            float pageW = (float) (w * 72.0 / 96.0);
+            float pageH = (float) (h * 72.0 / 96.0);
+            PDPage page = new PDPage(new PDRectangle(pageW, pageH));
             doc.addPage(page);
             PDImageXObject img = PDImageXObject.createFromByteArray(doc, png, "chart");
             try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
-                cs.drawImage(img, 0, 0, w, h);
+                cs.drawImage(img, 0, 0, pageW, pageH);
             }
             doc.save(path.toFile());
         }

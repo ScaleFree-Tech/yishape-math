@@ -40,7 +40,7 @@ public class SvgGaugeRenderer extends AbstractSvgChartRenderer {
         double endY = cy - Math.sin(Math.toRadians(endAngle)) * r;
         String valArc = String.format(java.util.Locale.US, "M %.1f %.1f A %.1f %.1f 0 0 1 %.1f %.1f",
             cx - r, cy, r, r, endX, endY);
-        svg.path(valArc).fill("none").stroke(colorPalette[0]).strokeWidth(20).strokeLinecap("round").done();
+        svg.path(valArc).fill("none").stroke(resolveSeriesColor(series, 0)).strokeWidth(20).strokeLinecap("round").done();
 
         // Tick labels
         for (int i = 0; i <= 10; i++) {
@@ -57,7 +57,7 @@ public class SvgGaugeRenderer extends AbstractSvgChartRenderer {
         double nx = cx + Math.cos(needleAngle) * r * 0.8;
         double ny = cy - Math.sin(needleAngle) * r * 0.8;
         svg.line(cx, cy, nx, ny).stroke("#ef4444").strokeWidth(3).strokeLinecap("round").done();
-        svg.circle(cx, cy, 8).fill(colorPalette[0]).done();
+        svg.circle(cx, cy, 8).fill(resolveSeriesColor(series, 0)).done();
 
         // Value display
         svg.text(cx, cy + 20, String.format(java.util.Locale.US, "%.1f", value))

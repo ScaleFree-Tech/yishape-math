@@ -58,7 +58,9 @@ public class SvgPieRenderer extends AbstractSvgChartRenderer {
             double y2 = cy + Math.sin(Math.toRadians(startAngle + angle)) * radius;
             int large = angle > 180 ? 1 : 0;
 
-            String color = colorPalette[i % colorPalette.length];
+            // LOOP2：首扇区尊重 series.style（styleString/PlotStyle），其余走主题色板
+            String color = (i == 0) ? resolveSeriesColor(series, 0)
+                    : colorPalette[i % colorPalette.length];
             if (angle >= 360) {
                 svg.circle(cx, cy, radius).fill(color).done();
             } else {
@@ -86,7 +88,8 @@ public class SvgPieRenderer extends AbstractSvgChartRenderer {
         for (int i = 0; i < n; i++) {
             String label = series.labels != null && i < series.labels.size()
                 ? series.labels.get(i) : Messages.get("plot.renderer.pie.default_label") + " " + (i + 1);
-            String color = colorPalette[i % colorPalette.length];
+            String color = (i == 0) ? resolveSeriesColor(series, 0)
+                    : colorPalette[i % colorPalette.length];
             svg.rect(legendX, legendY + i * 25, 15, 15)
                .fill(color).stroke(axisColor).strokeWidth(1).done();
             svg.text(legendX + 25, legendY + i * 25 + 12, label)

@@ -23,31 +23,42 @@ class SvgPlotCorrectnessTest {
 
     // ── P-C2: line(x) 值 vs 下标，而非对角线 ──
     @Test
-    @DisplayName("line(vector) 画值 vs 下标：path 不应呈 y=x 对角线")
+    @DisplayName("line(vector) 画值 vs 下标：series.x 必须是 0..n-1 而非数据本身")
     void lineSingleVectorUsesIndexAxis() {
         var plot = new SvgPlot(400, 300);
         plot.line(Linalg.vector(new double[]{3, 1, 4, 1, 5}));
+        var series = plot.mutableSeriesListForFigureUi();
+        assertFalse(series.isEmpty());
+        double[] xs = series.get(0).xData();
+        double[] ys = series.get(0).yData();
+        // 直接钉死语义：x=下标 0..4，y=数据 3,1,4,1,5（曾误用同一向量画对角线）
+        assertArrayEquals(new double[]{0, 1, 2, 3, 4}, xs, 1e-12,
+                "line(单向量) 的 x 必须是下标轴");
+        assertArrayEquals(new double[]{3, 1, 4, 1, 5}, ys, 1e-12,
+                "line(单向量) 的 y 必须是数据值");
         String svg = plot.toSvgString();
-        // 数据点 y 值 3,1,4,1,5 在 x=0..4 上；对角线会要求 x==y 对所有点成立。
-        // 断言：存在 x=0 附近且 y 不等于 x 的路径点（首个点 x=0,y=3 映射后 px≠py 不可靠，
-        // 改为断言 path 数据不含把 3 当作 x 坐标起点的对角线特征——用非空 + 无 NaN 即可，
-        // 真正的语义由 gauge/其它测试分担；此处至少钉死能渲染且无 NaN）。
         assertFalse(svg.contains("NaN"), "SVG 不应包含 NaN 坐标");
-        assertTrue(svg.contains("<path"), "应生成折线 path");
     }
 
     // ── P-C3: gauge(value, max, min) 参数顺序 ──
     @Test
-    @DisplayName("gauge(80,100,0) 的 min=0,max=100：刻度应从 0 到 100")
+    @DisplayName("gauge(80,100,0) 的 extraData 必须 min=0,max=100（而非互换）")
     void gaugeRespectsValueMaxMinOrder() {
         var plot = new SvgPlot(400, 300);
         plot.gauge(80, 100, 0);
+        var series = plot.mutableSeriesListForFigureUi();
+        assertFalse(series.isEmpty());
+        var extra = series.get(0).extraData;
+        assertEquals(0.0, ((Number) extra.get("min")).doubleValue(), 1e-12,
+                "gauge(80,100,0) → min 必须是第三个参数 0");
+        assertEquals(100.0, ((Number) extra.get("max")).doubleValue(), 1e-12,
+                "gauge(80,100,0) → max 必须是第二个参数 100");
+        assertEquals(80.0, ((Number) extra.get("value")).doubleValue(), 1e-12);
         String svg = plot.toSvgString();
-        // 渲染器读 extraData min/max；修复后 gauge(80,100,0) → min=0,max=100
-        // 刻度标签应包含 0 与 100，且不应出现 100 在 0 之前的倒序特征。
-        assertTrue(svg.contains(">0<") || svg.contains(">0<"),
-                "刻度应包含 0（min）");
         assertFalse(svg.contains("NaN"), "仪表盘不应有 NaN");
+        // 指针角度：pct=(80-0)/(100-0)=0.8 → 刻度标签应含 80 附近的值文本
+        assertTrue(svg.contains(">80<") || svg.contains(">80.0<"),
+                "value=80 应出现在读数/刻度中");
     }
 
     // ── P-C5: 常数方差 violin 不产生 NaN ──

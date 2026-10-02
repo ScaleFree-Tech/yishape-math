@@ -71,7 +71,8 @@ public class SvgBoxplotRenderer extends AbstractSvgChartRenderer {
         drawYAxisCartesianFrame(config, displayMin, displayMax);
 
         // ── 颜色 ───────────────────────────────────────────
-        String primary = colorPalette != null && colorPalette.length > 0 ? colorPalette[0] : "#5470c6";
+        // LOOP2：styleString/PlotStyle 显式色生效
+        String primary = resolveSeriesColor(series, 0);
         String boxFill = hexWithAlpha(primary, 0.28);
         String boxStroke = primary;
 

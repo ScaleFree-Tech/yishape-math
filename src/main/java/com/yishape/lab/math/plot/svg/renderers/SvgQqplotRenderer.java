@@ -110,7 +110,7 @@ public class SvgQqplotRenderer extends AbstractSvgChartRenderer {
         for (int i = 0; i < n; i++) {
             double px = cLeft + (theoretical[i] - theoMin) / (theoMax - theoMin) * cWidth;
             double py = cBottom - (sorted[i] - dataMin) / (dataMax - dataMin) * cHeight;
-            svg.circle(px, py, 4).fill(colorPalette[0]).done();
+            svg.circle(px, py, 4).fill(resolveSeriesColor(series, 0)).done();
         }
     }
 

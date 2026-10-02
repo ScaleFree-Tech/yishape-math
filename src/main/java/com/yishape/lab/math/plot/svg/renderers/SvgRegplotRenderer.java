@@ -102,7 +102,7 @@ public class SvgRegplotRenderer extends AbstractSvgChartRenderer {
                 bandPath.append("L").append((int)px).append(",").append((int)pyLow);
             }
             bandPath.append("Z");
-            svg.path(bandPath.toString()).fill(colorPalette[0]).opacity(0.35).done();
+            svg.path(bandPath.toString()).fill(resolveSeriesColor(series, 0)).opacity(0.35).done();
         }
 
         // Regression line
@@ -118,14 +118,14 @@ public class SvgRegplotRenderer extends AbstractSvgChartRenderer {
                 if (i == 0) path.append("M").append((int)px).append(",").append((int)py);
                 else path.append("L").append((int)px).append(",").append((int)py);
             }
-            svg.path(path.toString()).fill("none").stroke(colorPalette[0]).strokeWidth(2).done();
+            svg.path(path.toString()).fill("none").stroke(resolveSeriesColor(series, 0)).strokeWidth(2).done();
         }
 
         // Scatter points
         for (int i = 0; i < xVals.length; i++) {
             double px = cLeft + (xVals[i] - xMin) / xRange * cWidth;
             double py = cBottom - (yVals[i] - yMin) / yRange * cHeight;
-            svg.circle(px, py, 4).fill(colorPalette[0]).opacity(0.6).done();
+            svg.circle(px, py, 4).fill(resolveSeriesColor(series, 0)).opacity(0.6).done();
         }
         appendAxisTitleLabels(config);
     }

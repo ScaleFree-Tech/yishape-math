@@ -135,10 +135,10 @@ public class StudentDistribution implements IContinuousDistribution, Serializabl
         }
 
         // 对于位置-尺度变换: 如果Z~t(ν), 则X = μ + σ*Z 的PPF为 μ + σ*F_Z^(-1)(p)。
-        // 全自由度走数值反演：正态近似在 df=30 处 t_{0.975}=2.042 vs 1.96（偏差 4%），
-        // df>=1000 时正态近似误差才 <0.2%。
+        // LOOP4：全自由度数值反演（df≥1000 曾用正态近似，t_{0.975,1000}=1.9623 vs 1.96 偏差 0.12%）。
+        // 仅 df≥1e5 时正态近似（误差 ~1/(4·df) < 3e-7，机器精度量级）。
         double standardPpf;
-        if (degreesOfFreedom >= 1000) {
+        if (degreesOfFreedom >= 1e5) {
             standardPpf = RereMathUtil.inverseNormalCDF(p);
         } else {
             standardPpf = inverseTCDF(p);

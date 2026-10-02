@@ -115,12 +115,17 @@ public class SvgBarRenderer extends AbstractSvgChartRenderer {
         if (s.y == null) return;
         int n = s.y.length();
         double barWidth = chartWidth / n * 0.8;
+        // LOOP2：styleString/PlotStyle 显式色覆盖首柱；无显式色时保持色板轮询
+        String styleColor = resolveSeriesColor(s, 0);
+        boolean hasExplicitStyle = s.style != null && s.style.getColor() != null
+                && !s.style.getColor().isEmpty();
         for (int i = 0; i < n; i++) {
             double val = s.y.get(i);
             double barHeight = yMax != 0 ? (val / yMax) * chartHeight : 0;
             double x = cLeft + i * (chartWidth / n) + (chartWidth / n - barWidth) / 2;
             double y = cBottom - barHeight;
-            String color = colorPalette[i % colorPalette.length];
+            String color = (hasExplicitStyle && i == 0) ? styleColor
+                    : colorPalette[i % colorPalette.length];
             svg.rect(x, y, barWidth, barHeight).fill(color).stroke(axisColor).strokeWidth(0.8).done();
             drawCategoryLabel(s.labels, i, cLeft + i * (chartWidth / n) + (chartWidth / n) / 2, cBottom);
         }

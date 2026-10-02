@@ -68,7 +68,7 @@ public class SvgTreeRenderer extends AbstractSvgChartRenderer {
         for (Map.Entry<String, double[]> e : pos.entrySet()) {
             double[] p = e.getValue();
             String name = e.getKey();
-            String color = colorPalette[0];
+            String color = resolveSeriesColor(series, 0);
             svg.circle(p[0], p[1], 8).fill(color).done();
             svg.text(p[0] + 12, p[1] + 4, name).cssClass("tick-label").done();
         }

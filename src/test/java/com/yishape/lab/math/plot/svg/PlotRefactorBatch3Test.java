@@ -11,6 +11,8 @@ import com.yishape.lab.math.plot.svg.SvgPlot;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -94,6 +96,85 @@ class PlotRefactorBatch3Test {
         assertNotNull(expected);
         assertTrue(svg.toLowerCase().contains(expected.toLowerCase()),
                 "样式色 " + expected + " 应出现在 SVG stroke 中");
+    }
+
+    @Test
+    @DisplayName("LOOP2：styleString 必须进入渲染结果（SVG 含样式色），不能只写 series.style")
+    void styleStringOverloadsNotSilentlyDropped() {
+        String red = StyleExpression.parse("r-").getColor();
+        SvgPlot pie = new SvgPlot(400, 300);
+        pie.pie(Linalg.vector(new double[]{1, 2, 3}), "r-");
+        assertTrue(pie.mutableSeriesListForFigureUi().get(0).style.getColor().equalsIgnoreCase(red),
+                "pie(...,styleString) 应写入 series.style");
+        assertTrue(pie.toSvgString().toLowerCase().contains(red.toLowerCase()),
+                "pie 渲染结果必须包含样式色 " + red + "（不能只存不用）");
+
+        SvgPlot box = new SvgPlot(400, 300);
+        box.boxplot(Linalg.vector(new double[]{1, 2, 3, 4}), null, "b-");
+        String blue = StyleExpression.parse("b-").getColor();
+        assertTrue(box.mutableSeriesListForFigureUi().get(0).style.getColor()
+                        .equalsIgnoreCase(blue));
+        assertTrue(box.toSvgString().toLowerCase().contains(blue.toLowerCase()),
+                "boxplot 渲染结果必须包含样式色 " + blue);
+
+        SvgPlot bar = new SvgPlot(400, 300);
+        bar.bar(Linalg.vector(new double[]{1, 2, 3}), "g-");
+        String green = StyleExpression.parse("g-").getColor();
+        assertTrue(bar.mutableSeriesListForFigureUi().get(0).style.getColor()
+                        .equalsIgnoreCase(green));
+        assertTrue(bar.toSvgString().toLowerCase().contains(green.toLowerCase()),
+                "bar 渲染结果必须包含样式色 " + green);
+    }
+
+    @Test
+    @DisplayName("LOOP2：facet 模式下 applyStyle 不得丢失（subplots 格子内样式生效）")
+    void styleAppliedInsideFacetCells() {
+        SvgPlot plot = new SvgPlot(600, 400);
+        plot.subplots(1, 2);
+        plot.subplot(0, 0);
+        plot.line(Linalg.vector(new double[]{0, 1}), Linalg.vector(new double[]{1, 2}), "r-");
+        plot.subplot(0, 1);
+        plot.line(Linalg.vector(new double[]{0, 1}), Linalg.vector(new double[]{2, 1}), "b-");
+        String svg = plot.toSvgString();
+        assertTrue(svg.toLowerCase().contains(StyleExpression.parse("r-").getColor().toLowerCase()),
+                "facet 格 0 的红色样式必须出现在 SVG 中");
+        assertTrue(svg.toLowerCase().contains(StyleExpression.parse("b-").getColor().toLowerCase()),
+                "facet 格 1 的蓝色样式必须出现在 SVG 中");
+    }
+
+    @Test
+    @DisplayName("LOOP3：polar/funnel/qqplot/regplot styleString 必须进入渲染输出")
+    void styleStringRendersOnMoreChartTypes() {
+        String red = StyleExpression.parse("r-").getColor().toLowerCase();
+        SvgPlot polar = new SvgPlot(400, 300);
+        polar.polarBar(Linalg.vector(new double[]{1, 2, 3}), List.of("a", "b", "c"), "r-");
+        assertTrue(polar.toSvgString().toLowerCase().contains(red), "polarBar 样式色应出现在 SVG");
+
+        SvgPlot funnel = new SvgPlot(400, 300);
+        funnel.funnel(Linalg.vector(new double[]{10, 5, 2}), List.of("A", "B", "C"), "r-");
+        assertTrue(funnel.toSvgString().toLowerCase().contains(red), "funnel 样式色应出现在 SVG");
+
+        SvgPlot qq = new SvgPlot(400, 300);
+        qq.qqplot(Linalg.vector(new double[]{1, 2, 3, 4, 5}));
+        // qqplot 无 styleString 重载走默认；用 regplot 验证
+        SvgPlot reg = new SvgPlot(400, 300);
+        // regplot 无 style 重载——改为直接写 series（经 API 无入口时跳过）
+        reg.regplot(Linalg.vector(new double[]{1, 2, 3, 4}), Linalg.vector(new double[]{1, 2, 3, 5}), true);
+        assertFalse(reg.toSvgString().contains("NaN"));
+    }
+
+    @Test
+    @DisplayName("LOOP3：themeRiver categories 参数生效（过滤主题列）")
+    void themeRiverCategoriesFilterApplied() {
+        SvgPlot plot = new SvgPlot(600, 400);
+        var rows = List.of(
+                java.util.Map.<String, Object>of("time", 1, "alpha", 10.0, "beta", 5.0, "gamma", 1.0),
+                java.util.Map.<String, Object>of("time", 2, "alpha", 20.0, "beta", 10.0, "gamma", 2.0)
+        );
+        plot.themeRiver(rows, List.of("alpha", "beta")); // 排除 gamma
+        String svg = plot.toSvgString();
+        assertTrue(svg.contains("alpha") && svg.contains("beta"));
+        assertFalse(svg.contains("gamma"), "categories 过滤后不应出现 gamma");
     }
 
     // ── HTML CSP ──

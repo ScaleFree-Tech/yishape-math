@@ -29,8 +29,8 @@ public class SeriesData {
     public List<String> labels;
     public Map<String, Object> extraData;
     /**
-     * When true, line segments are sorted by y (then by index) for connecting points;
-     * used by jointplot right marginal density (data is x=density, y=original variable).
+     * Reserved: line segments sorted by y for jointplot marginal density.
+     * 2026-10-02 LOOP 核对：当前无生产代码读写此字段（dead field），保留仅为兼容。
      */
     public boolean sortLineByY;
 

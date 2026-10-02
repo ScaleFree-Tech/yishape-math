@@ -56,7 +56,7 @@ public class SvgViolinRenderer extends AbstractSvgChartRenderer {
         // Y轴
         drawYAxisCartesianFrame(config, kdeMin, kdeMax);
 
-        renderViolinShape(sorted, centerX, maxViolinWidth, colorPalette[0], config, kdeMin, kdeMax);
+        renderViolinShape(sorted, centerX, maxViolinWidth, resolveSeriesColor(series, 0), config, kdeMin, kdeMax);
         appendAxisTitleLabels(config);
     }
 

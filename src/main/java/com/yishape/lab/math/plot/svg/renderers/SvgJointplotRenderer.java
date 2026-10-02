@@ -65,7 +65,7 @@ public class SvgJointplotRenderer extends AbstractSvgChartRenderer {
         drawInnerBox(scatterX, scatterY, scatterX + scatterW, scatterY + scatterH,
             xMinP, xMaxP, yMinP, yMaxP, 4, 4, true);
 
-        String jointColor = colorPalette[0];
+        String jointColor = resolveSeriesColor(series, 0);
         if (useKde) {
             drawMarginalKdeFromArrays(series, "kdeXGrid", "kdeXDensity", true,
                 scatterX, scatterY, scatterW, scatterH, marginalSize, xMinP, xMaxP, xRangeP, pad, jointColor);

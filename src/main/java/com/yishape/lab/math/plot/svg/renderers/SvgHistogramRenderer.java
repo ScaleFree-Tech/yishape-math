@@ -70,7 +70,8 @@ public class SvgHistogramRenderer extends AbstractSvgChartRenderer {
         drawAxes(config, min, max, 0, yTop, config.xlabel, config.ylabel);
 
         // ── 颜色 ───────────────────────────────────────────
-        String primary = colorPalette != null && colorPalette.length > 0 ? colorPalette[0] : "#5470c6";
+        // LOOP2：styleString/PlotStyle 显式色生效
+        String primary = resolveSeriesColor(series, 0);
 
         // Bars：柱高必须与 Y 轴同一比例（曾用 0.9 系数，读数系统性偏低 ~5.5%）
         svg.g().fill(primary).stroke(textColor).strokeWidth(0.8).open();

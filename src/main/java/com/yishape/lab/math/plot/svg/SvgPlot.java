@@ -606,7 +606,12 @@ public class SvgPlot implements IPlot {
     }
 
     @Override public IPlot themeRiver(List<Map<String, Object>> data, List<String> categories) {
-        themeRiver(data); return this;
+        themeRiver(data);
+        // LOOP3：categories 曾被完全忽略；存入 extraData 供渲染器过滤主题列
+        if (categories != null && !categories.isEmpty() && !seriesList.isEmpty()) {
+            seriesList.get(seriesList.size() - 1).extraData.put("riverCategories", new ArrayList<>(categories));
+        }
+        return this;
     }
 
     // ──────────────────────────────────────────────────────
@@ -755,13 +760,13 @@ public class SvgPlot implements IPlot {
         SeriesData s = new SeriesData("Line", x, (IVector<Double>) y,
                 style != null ? style : new PlotStyle(), "line");
         assignPrimaryOrFacet(s, ChartType.LINE);
-        return this;
+        return this; // style 已在构造时写入 series
     }
     @Override public IPlot line(IVector y, String styleString) {
-        line(y); return this;
+        line(y); applyStyleStringToLast(styleString); return this;
     }
     @Override public IPlot line(IVector y, PlotStyle style) {
-        line(y); return this;
+        line(y); applyStyleToLast(style); return this;
     }
     @Override public IPlot line(IVector x, IVector y, List<String> hue) {
         return assignHueGroupedCartesianSeries(x, y, hue, "line");
@@ -777,27 +782,66 @@ public class SvgPlot implements IPlot {
         return this;
     }
     @Override public IPlot scatter(IVector x, IVector y, PlotStyle style) {
-        scatter(x, y); return this;
+        scatter(x, y); applyStyleToLast(style); return this;
     }
     @Override public IPlot scatter(IVector x, IVector y, List<String> hue) {
         return assignHueGroupedCartesianSeries(x, y, hue, "scatter");
     }
 
     @Override public IPlot pie(IVector x, String styleString) {
-        pie(x); return this;
+        pie(x); applyStyleStringToLast(styleString); return this;
     }
     @Override public IPlot pie(IVector x, PlotStyle style) {
-        pie(x); return this;
+        pie(x); applyStyleToLast(style); return this;
     }
     @Override public IPlot pie(IVector x, List<String> labels, PlotStyle style) {
         pie(x);
         applyPieLabels(labels);
+        applyStyleToLast(style);
         return this;
     }
     @Override public IPlot pie(IVector x, List<String> labels, String styleString) {
         pie(x);
         applyPieLabels(labels);
+        applyStyleStringToLast(styleString);
         return this;
+    }
+
+    /**
+     * 将样式应用到「刚刚创建」的序列。
+     * LOOP2：facet/subplot 模式下序列写入 facetCells 而非 seriesList——必须优先写格子，
+     * 否则样式被静默丢弃或污染旧序列。
+     */
+    private void applyStyleToLast(PlotStyle style) {
+        if (style == null) {
+            return;
+        }
+        SeriesData target = latestSeries();
+        if (target != null) {
+            target.style = style;
+        }
+    }
+
+    private void applyStyleStringToLast(String styleString) {
+        if (styleString == null || styleString.isBlank()) {
+            return;
+        }
+        SeriesData target = latestSeries();
+        if (target != null) {
+            target.style = com.yishape.lab.math.plot.StyleExpression.parse(styleString);
+        }
+    }
+
+    /** 最近创建的序列：facet 模式取当前格，否则取 seriesList 末尾。 */
+    private SeriesData latestSeries() {
+        if (facetMode && facetCells != null && facetCursor >= 0 && facetCursor < facetCells.length
+                && facetCells[facetCursor] != null) {
+            return facetCells[facetCursor];
+        }
+        if (!seriesList.isEmpty()) {
+            return seriesList.get(seriesList.size() - 1);
+        }
+        return null;
     }
 
 
@@ -844,16 +888,23 @@ public class SvgPlot implements IPlot {
     }
 
     @Override public IPlot bar(IVector y, String styleString) {
-        bar(y); return this;
+        bar(y); applyStyleStringToLast(styleString); return this;
+    }
+    @Override public IPlot bar(IVector y, List<String> hue) {
+        return assignHueGroupedBarSeries(null, y, hue);
     }
     @Override public IPlot bar(IVector y, PlotStyle style) {
-        bar(y); return this;
+        bar(y); applyStyleToLast(style); return this;
     }
     @Override public IPlot bar(IVector y, List<String> hue, PlotStyle style) {
-        return bar(y);
+        assignHueGroupedBarSeries(null, y, hue);
+        applyStyleToLast(style);
+        return this;
     }
     @Override public IPlot bar(IVector y, List<String> hue, String styleString) {
-        return bar(y);
+        assignHueGroupedBarSeries(null, y, hue);
+        applyStyleStringToLast(styleString);
+        return this;
     }
     @Override public IPlot bar(List<String> xticks, IVector y) {
         // 曾静默丢弃 xticks → 无类别标签的柱图
@@ -864,8 +915,54 @@ public class SvgPlot implements IPlot {
         return this;
     }
     @Override public IPlot bar(List<String> xticks, IVector y, List<String> hue) {
-        // hue 分组柱尚未实现垂直分组渲染；至少保留 xticks 标签而非全部丢弃
-        return bar(xticks, y);
+        return assignHueGroupedBarSeries(xticks, y, hue);
+    }
+
+    /**
+     * hue 分组垂直柱状图：每个 hue 值一个 SeriesData（所属类目保留数值，其余为 0），
+     * 交给 {@link SvgBarRenderer#renderGroupedBars} 并排绘制。
+     */
+    private IPlot assignHueGroupedBarSeries(List<String> xticks, IVector y, List<String> hue) {
+        if (hue == null || hue.isEmpty() || y == null) {
+            return bar(xticks, y);
+        }
+        int n = Math.min(y.length(), hue.size());
+        if (n <= 0) {
+            return bar(xticks, y);
+        }
+        abandonFacet();
+        currentChartType = ChartType.BAR;
+        seriesList.clear();
+        chartConfig.showLegend = true;
+        java.util.LinkedHashMap<String, java.util.List<Integer>> buckets = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < n; i++) {
+            String key = hue.get(i) != null ? hue.get(i) : ("G" + i);
+            buckets.computeIfAbsent(key, k -> new java.util.ArrayList<>()).add(i);
+        }
+        if (buckets.size() <= 1) {
+            return bar(xticks, y);
+        }
+        for (java.util.Map.Entry<String, java.util.List<Integer>> e : buckets.entrySet()) {
+            double[] ys = new double[n];
+            java.util.List<Integer> idx = e.getValue();
+            for (int j = 0; j < idx.size(); j++) {
+                int k = idx.get(j);
+                ys[k] = ((Number) y.get(k)).doubleValue();
+            }
+            SeriesData s = new SeriesData(e.getKey(), null, Linalg.vector(ys), new PlotStyle(), "bar");
+            // LOOP5：未提供 xticks 时生成默认类别标签（曾 hue 分组后无类目标签）
+            if (xticks != null) {
+                s.labels = new ArrayList<>(xticks);
+            } else {
+                List<String> def = new ArrayList<>(n);
+                for (int i = 0; i < n; i++) {
+                    def.add(Messages.get("plot.bar.default_category", i + 1));
+                }
+                s.labels = def;
+            }
+            seriesList.add(s);
+        }
+        return this;
     }
 
     @Override public IPlot hist(IVector x, boolean fittingLine) {
@@ -874,133 +971,135 @@ public class SvgPlot implements IPlot {
     }
     @Override public IPlot hist(IVector x, boolean fittingLine, String styleString) {
         pendingFittingLine = fittingLine;
-        return histogram(x);
+        histogram(x); applyStyleStringToLast(styleString); return this;
     }
     @Override public IPlot hist(IVector x, boolean fittingLine, PlotStyle style) {
         pendingFittingLine = fittingLine;
-        return histogram(x);
+        histogram(x); applyStyleToLast(style); return this;
     }
     @Override public IPlot hist(IVector x, boolean fittingLine, PlotStyle style, Integer bins) {
         pendingFittingLine = fittingLine;
-        return histogram(x, bins != null ? bins : 10);
+        histogram(x, bins != null ? bins : 10);
+        applyStyleToLast(style);
+        return this;
     }
 
     @Override public IPlot polarBar(IVector data, List<String> categories, String styleString) {
-        return polarBar(data, categories);
+        polarBar(data, categories); applyStyleStringToLast(styleString); return this;
     }
     @Override public IPlot polarBar(IVector data, List<String> categories, PlotStyle style) {
-        return polarBar(data, categories);
+        polarBar(data, categories); applyStyleToLast(style); return this;
     }
 
     @Override public IPlot polarLine(IVector data, List<String> categories, String styleString) {
-        return polarLine(data, categories);
+        polarLine(data, categories); applyStyleStringToLast(styleString); return this;
     }
     @Override public IPlot polarLine(IVector data, List<String> categories, PlotStyle style) {
-        return polarLine(data, categories);
+        polarLine(data, categories); applyStyleToLast(style); return this;
     }
 
     @Override public IPlot polarScatter(IVector data, List<String> categories, String styleString) {
-        return polarScatter(data, categories);
+        polarScatter(data, categories); applyStyleStringToLast(styleString); return this;
     }
     @Override public IPlot polarScatter(IVector data, List<String> categories, PlotStyle style) {
-        return polarScatter(data, categories);
+        polarScatter(data, categories); applyStyleToLast(style); return this;
     }
 
     @Override public IPlot boxplot(IVector data, List<String> labels, String styleString) {
-        boxplot(data, labels); return this;
+        boxplot(data, labels); applyStyleStringToLast(styleString); return this;
     }
     @Override public IPlot boxplot(IVector data, List<String> labels, PlotStyle style) {
-        boxplot(data, labels); return this;
+        boxplot(data, labels); applyStyleToLast(style); return this;
     }
 
     @Override public IPlot violinplot(IVector data, String styleString) {
-        violinplot(data, (List<String>) null); return this;
+        violinplot(data, (List<String>) null); applyStyleStringToLast(styleString); return this;
     }
     @Override public IPlot violinplot(IVector data, PlotStyle style) {
-        violinplot(data, (List<String>) null); return this;
+        violinplot(data, (List<String>) null); applyStyleToLast(style); return this;
     }
     @Override public IPlot violinplot(IVector data, List<String> labels, String styleString) {
-        violinplot(data, labels); return this;
+        violinplot(data, labels); applyStyleStringToLast(styleString); return this;
     }
     @Override public IPlot violinplot(IVector data, List<String> labels, PlotStyle style) {
-        violinplot(data, labels); return this;
+        violinplot(data, labels); applyStyleToLast(style); return this;
     }
 
     @Override public IPlot candlestick(IMatrix data, List<String> dates, String styleString) {
-        candlestick(data, dates); return this;
+        candlestick(data, dates); applyStyleStringToLast(styleString); return this;
     }
     @Override public IPlot candlestick(IMatrix data, List<String> dates, PlotStyle style) {
-        candlestick(data, dates); return this;
+        candlestick(data, dates); applyStyleToLast(style); return this;
     }
 
     @Override public IPlot funnel(IVector data, List<String> labels, String styleString) {
-        funnel(data, labels); return this;
+        funnel(data, labels); applyStyleStringToLast(styleString); return this;
     }
     @Override public IPlot funnel(IVector data, List<String> labels, PlotStyle style) {
-        funnel(data, labels); return this;
+        funnel(data, labels); applyStyleToLast(style); return this;
     }
 
     @Override public IPlot sankey(List<Map<String, Object>> nodes, List<Map<String, Object>> links, String styleString) {
-        sankey(nodes, links); return this;
+        sankey(nodes, links); applyStyleStringToLast(styleString); return this;
     }
     @Override public IPlot sankey(List<Map<String, Object>> nodes, List<Map<String, Object>> links, PlotStyle style) {
-        sankey(nodes, links); return this;
+        sankey(nodes, links); applyStyleToLast(style); return this;
     }
 
     @Override public IPlot sunburst(List<Map<String, Object>> data, String styleString) {
-        sunburst(data); return this;
+        sunburst(data); applyStyleStringToLast(styleString); return this;
     }
     @Override public IPlot sunburst(List<Map<String, Object>> data, PlotStyle style) {
-        sunburst(data); return this;
+        sunburst(data); applyStyleToLast(style); return this;
     }
 
     @Override public IPlot themeRiver(List<Map<String, Object>> data, List<String> categories, String styleString) {
-        themeRiver(data); return this;
+        themeRiver(data, categories); applyStyleStringToLast(styleString); return this;
     }
     @Override public IPlot themeRiver(List<Map<String, Object>> data, List<String> categories, PlotStyle style) {
-        themeRiver(data); return this;
+        themeRiver(data, categories); applyStyleToLast(style); return this;
     }
 
     @Override public IPlot tree(List<Map<String, Object>> data, String styleString) {
-        return tree(data);
+        tree(data); applyStyleStringToLast(styleString); return this;
     }
     @Override public IPlot tree(List<Map<String, Object>> data, PlotStyle style) {
-        return tree(data);
+        tree(data); applyStyleToLast(style); return this;
     }
 
     @Override public IPlot treemap(List<Map<String, Object>> data, String styleString) {
-        treemap(data); return this;
+        treemap(data); applyStyleStringToLast(styleString); return this;
     }
     @Override public IPlot treemap(List<Map<String, Object>> data, PlotStyle style) {
-        treemap(data); return this;
+        treemap(data); applyStyleToLast(style); return this;
     }
 
     @Override public IPlot graph(List<Map<String, Object>> nodes, List<Map<String, Object>> links, String styleString) {
-        graph(nodes, links); return this;
+        graph(nodes, links); applyStyleStringToLast(styleString); return this;
     }
     @Override public IPlot graph(List<Map<String, Object>> nodes, List<Map<String, Object>> links, PlotStyle style) {
-        graph(nodes, links); return this;
+        graph(nodes, links); applyStyleToLast(style); return this;
     }
 
     @Override public IPlot parallel(IMatrix data, List<String> dimensions, String styleString) {
-        parallel(data, dimensions); return this;
+        parallel(data, dimensions); applyStyleStringToLast(styleString); return this;
     }
     @Override public IPlot parallel(IMatrix data, List<String> dimensions, PlotStyle style) {
-        parallel(data, dimensions); return this;
+        parallel(data, dimensions); applyStyleToLast(style); return this;
     }
 
     @Override public IPlot heatmap(IMatrix data, List<String> xLabels, List<String> yLabels, String styleString) {
-        heatmap(data, xLabels, yLabels); return this;
+        heatmap(data, xLabels, yLabels); applyStyleStringToLast(styleString); return this;
     }
     @Override public IPlot heatmap(IMatrix data, List<String> xLabels, List<String> yLabels, PlotStyle style) {
-        heatmap(data, xLabels, yLabels); return this;
+        heatmap(data, xLabels, yLabels); applyStyleToLast(style); return this;
     }
 
     @Override public IPlot radar(IVector data, List<String> indicators, String styleString) {
-        return radar(data, indicators);
+        radar(data, indicators); applyStyleStringToLast(styleString); return this;
     }
     @Override public IPlot radar(IVector data, List<String> indicators, PlotStyle style) {
-        return radar(data, indicators);
+        radar(data, indicators); applyStyleToLast(style); return this;
     }
 
     // gauge methods - IPlot gauge(value,max,min) not supported (existing gauge(value,min,max,label) exists)
@@ -1201,11 +1300,8 @@ public class SvgPlot implements IPlot {
         if (n == 0) return this;
         double min = (data.minValue());
         double max = (data.maxValue());
-        // 与 PlotKde.scottBandwidth 一致的稳健 Silverman 规则；常数数据时用正 epsilon 防 0/0=NaN
-        double std = data.stdValue();
-        double q1 = data.percentile(25), q3 = data.percentile(75);
-        double iqr = q3 - q1;
-        double bw = bandwidth > 0 ? bandwidth : 1.06 * Math.min(std, iqr / 1.34) * Math.pow(n, -0.2);
+        // LOOP 核对：带宽委托 PlotKde（单一实现源）；常数数据 PlotKde/调用方用正 epsilon
+        double bw = bandwidth > 0 ? bandwidth : PlotKde.scottBandwidth(data);
         if (!(bw > 0) || Double.isNaN(bw)) {
             double span = max - min;
             bw = span > 0 ? span / 30 : Math.max(1e-8, Math.abs(max) * 1e-6 + 1e-8);
@@ -1404,10 +1500,10 @@ public class SvgPlot implements IPlot {
     }
 
     @Override public IPlot gauge(double value, double max, double min, String styleString) {
-        return gauge(value, max, min);
+        gauge(value, max, min); applyStyleStringToLast(styleString); return this;
     }
     @Override public IPlot gauge(double value, double max, double min, PlotStyle style) {
-        return gauge(value, max, min);
+        gauge(value, max, min); applyStyleToLast(style); return this;
     }
 
     @Override public IPlot polarBar(IVector data, List<String> categories) {
@@ -1466,8 +1562,13 @@ public class SvgPlot implements IPlot {
 
     @Override
     public IPlot saveAsPdf(String filename) {
-        throw new PlotException(
-            Messages.get("plot.export.pdf_unsupported"));
+        finalizeFacetSubplotsIfNeeded();
+        if (seriesList.isEmpty()) {
+            throw new PlotException(Messages.get("plot.export.empty_chart"));
+        }
+        // LOOP4：接通已有 Batik/PDFBox 导出路径（曾无条件抛 pdf_unsupported）
+        SvgPlotFigureSupport.exportPdf(this, new java.io.File(filename));
+        return this;
     }
 
     @Override public String toBase64Svg() {
@@ -1477,7 +1578,8 @@ public class SvgPlot implements IPlot {
     public String toBase64Png() {
         finalizeFacetSubplotsIfNeeded();
         if (seriesList.isEmpty()) {
-            return "";
+            // 曾静默返回 ""；与 saveAsPng 一致：空图抛异常
+            throw new PlotException(Messages.get("plot.export.empty_chart"));
         }
         try {
             java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();

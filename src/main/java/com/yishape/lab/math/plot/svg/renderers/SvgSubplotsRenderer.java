@@ -378,7 +378,8 @@ public class SvgSubplotsRenderer extends AbstractSvgChartRenderer {
 
             double pad = 5;
             String type = sub.type != null ? sub.type : "scatter";
-            String color = colorPalette[idx % colorPalette.length];
+            // LOOP2：普通 facet 格子必须尊重 series.style（曾只用色板，styleString 在 subplots 中丢失）
+            String color = cellColor(sub, idx);
 
             if ("line".equals(type) || "area".equals(type)) {
                 StringBuilder path = new StringBuilder();

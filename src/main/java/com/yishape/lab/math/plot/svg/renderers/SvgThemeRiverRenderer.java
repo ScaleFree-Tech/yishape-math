@@ -35,10 +35,21 @@ public class SvgThemeRiverRenderer extends AbstractSvgChartRenderer {
         // 假设每个Map的key是主题名，value是数值
         // 找出所有主题名和时间点数
         java.util.Set<String> themes = new java.util.LinkedHashSet<>();
+        // LOOP3：若 API 提供了 categories，按其过滤主题列（曾完全忽略该参数）
+        Object catsObj = series.extraData != null ? series.extraData.get("riverCategories") : null;
+        java.util.Set<String> allowed = null;
+        if (catsObj instanceof java.util.List<?> cats && !cats.isEmpty()) {
+            allowed = new java.util.LinkedHashSet<>();
+            for (Object c : cats) {
+                if (c != null) allowed.add(String.valueOf(c));
+            }
+        }
         for (Map<String, Object> row : data) {
             for (String key : row.keySet()) {
                 if (!key.equals("time") && !key.equals("date") && !key.equals("x")) {
-                    themes.add(key);
+                    if (allowed == null || allowed.contains(key)) {
+                        themes.add(key);
+                    }
                 }
             }
         }
