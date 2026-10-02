@@ -101,8 +101,8 @@ public class SIMDFloatComputer implements IFloatVectorComputer,Serializable {
     private static final boolean USE_STRASSEN = !"false".equals(
         System.getProperty("yishape.strassen.enabled", "true"));
 
-    /** 并行 GEMM 复杂度阈值：m*k*n 超过此值时使用多线程 */
-    private static final long GEMM_PARALLEL_THRESHOLD = 50_000L;
+    /** 并行 GEMM 复杂度阈值：m*k*n 超过此值时使用多线程（50K 过低，训练热路径小 GEMM 会付调度开销） */
+    private static final long GEMM_PARALLEL_THRESHOLD = 2_000_000L;
     /** 并行 GEMM 最小行数：m 超过此值时才分区（避免小矩阵调度开销） */
     private static final int GEMM_PARALLEL_MIN_ROWS = 4;
 
@@ -331,8 +331,10 @@ public class SIMDFloatComputer implements IFloatVectorComputer,Serializable {
             return binaryOperateSmall(x1, x2, operation, result, length);
         }
 
-        // 并行路径：大数组使用多线程 + SIMD
-        if (length >= PARALLEL_THRESHOLD) {
+        // 并行路径：大数组使用多线程 + SIMD。
+        // Skip when already inside a ForkJoinPool worker — nested submit+get on the
+        // shared DECOMPOSITION_POOL can starve/deadlock it.
+        if (length >= PARALLEL_THRESHOLD && !java.util.concurrent.ForkJoinTask.inForkJoinPool()) {
             ForkJoinPool pool = RereDoubleMatrix.getThreadPool();
             if (pool != null && !pool.isShutdown() && pool.getParallelism() > 1) {
                 binaryOperateParallel(x1, x2, operation, result, length, pool);
@@ -367,7 +369,8 @@ public class SIMDFloatComputer implements IFloatVectorComputer,Serializable {
         }
         for (Future<?> f : futures) {
             try { f.get(); } catch (Exception e) {
-                // Fall back to single-threaded
+                // Assignment semantics (result[i]=f(a,b)) — full re-run is idempotent.
+                log.warn("Parallel binaryOperate failed, falling back to single-threaded: {}", e.toString());
                 binaryOperateOptimized(x1, x2, operation, result, length);
                 return;
             }
@@ -2186,8 +2189,9 @@ public class SIMDFloatComputer implements IFloatVectorComputer,Serializable {
         float[] c = new float[m * n];
         long complexity = (long) m * k * n;
 
-        // Try parallel path for medium+ matrices
-        if (complexity >= GEMM_PARALLEL_THRESHOLD && m >= GEMM_PARALLEL_MIN_ROWS) {
+        // Try parallel path for medium+ matrices — skip inside FJ workers (nested submit+get risk)
+        if (complexity >= GEMM_PARALLEL_THRESHOLD && m >= GEMM_PARALLEL_MIN_ROWS
+                && !java.util.concurrent.ForkJoinTask.inForkJoinPool()) {
             ForkJoinPool pool = RereDoubleMatrix.getThreadPool();
             if (pool != null && !pool.isShutdown() && pool.getParallelism() > 1) {
                 flatMmulParallel(a, m, k, b, n, c, pool);
@@ -3093,24 +3097,19 @@ public class SIMDFloatComputer implements IFloatVectorComputer,Serializable {
         final VectorSpecies<Float> species = selectOptimalSpecies();
         int vectorLength = species.length();
 
-        // Convert boolean mask to float mask (1.0f/0.0f) via scalar pass
-        float[] maskF = new float[n];
-        for (int i = 0; i < n; i++) {
-            maskF[i] = mask[i] ? 1.0f : 0.0f;
-        }
-        FloatVector onesVec = FloatVector.broadcast(species, 1.0f);
+        // Bitwise blend — NOT arithmetic mask*a+(1-mask)*b: IEEE 0*NaN=NaN would
+        // poison the result with NaN from the unselected operand.
         int i = 0;
         int vecEnd = (n / vectorLength) * vectorLength;
         for (; i < vecEnd; i += vectorLength) {
-            FloatVector maskVec = FloatVector.fromArray(species, maskF, i);
+            VectorMask<Float> m = VectorMask.fromArray(species, mask, i);
             FloatVector aVec = FloatVector.fromArray(species, a, i);
             FloatVector bVec = FloatVector.fromArray(species, b, i);
-            FloatVector notMask = onesVec.sub(maskVec);
-            FloatVector resultVec = maskVec.mul(aVec).add(notMask.mul(bVec));
+            FloatVector resultVec = bVec.blend(aVec, m);
             resultVec.intoArray(result, i);
         }
         for (; i < n; i++) {
-            result[i] = maskF[i] * a[i] + (1.0f - maskF[i]) * b[i];
+            result[i] = mask[i] ? a[i] : b[i];
         }
         return result;
     }

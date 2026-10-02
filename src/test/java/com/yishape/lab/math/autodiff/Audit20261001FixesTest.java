@@ -563,11 +563,13 @@ class Audit20261001FixesTest {
         float[] rv = {1f, 1f};
         x.batchNorm(AD.constantTensor(new double[]{1, 1}, 2),
                 AD.constantTensor(new double[]{0, 0}, 2), 1e-5f, rm, rv, 0.1f, true);
-        // feature0 {1,3,5}: mean=3, population var=(4+0+4)/3=8/3; feature1 {2,4,6}: mean=4, var=8/3
+        // feature0 {1,3,5}: mean=3, sumSq=8; feature1 {2,4,6}: mean=4, sumSq=8
+        // BN-1 (2026-10-02): running_var EMA uses UNBIASED var ÷(N-1) matching PyTorch;
+        // forward normalization still uses biased ÷N. N=3 → unbiased=8/2=4.
         assertEquals(0.1f * 3f, rm[0], 1e-4);
-        assertEquals(0.9f * 1f + 0.1f * (8f / 3f), rv[0], 1e-4);
+        assertEquals(0.9f * 1f + 0.1f * (8f / 2f), rv[0], 1e-4);
         assertEquals(0.1f * 4f, rm[1], 1e-4);
-        assertEquals(0.9f * 1f + 0.1f * (8f / 3f), rv[1], 1e-4);
+        assertEquals(0.9f * 1f + 0.1f * (8f / 2f), rv[1], 1e-4);
     }
 
     @Test

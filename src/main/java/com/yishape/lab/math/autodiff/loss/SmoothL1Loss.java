@@ -27,7 +27,12 @@ public final class SmoothL1Loss {
     private SmoothL1Loss() { /* utility class */ }
 
     public static IDiffTensor apply(RereDiffTensor tensor, IDiffTensor target, float beta) {
-        RereDiffTensor tgt = (RereDiffTensor) target;
+        // AD-HIGH-7: unwrap any IDiffTensor target (ConstantDiffTensor previously CCE'd)
+        RereDiffTensor tgt = com.yishape.lab.math.autodiff.impl.DiffTensorUtil.unwrapTarget(target);
+        if (beta <= 0f) {
+            throw new IllegalArgumentException(
+                "smoothL1Loss: beta must be > 0 (beta<=0 divides by zero in the quadratic branch), got " + beta);
+        }
         float[] xd = tensor.value.toFloatArray();
         float[] td = tgt.value.toFloatArray();
         long n = tensor.value.totalSize();
@@ -76,7 +81,8 @@ public final class SmoothL1Loss {
             float[] dt = vc.binaryOperate(rawGrad, -scale, BinaryOperation.MULTIPLY);
 
             inpX.accGrad(dx);
-            inpT.accGrad(dt);
+            // AD-MED-18: only accGrad target when it actually requires grad
+            if (tgt.requiresGrad) inpT.accGrad(dt);
         };
 
         return new RereDiffTensor(loss, new int[]{1}, List.of(tensor, tgt), bw, "smoothL1Loss");

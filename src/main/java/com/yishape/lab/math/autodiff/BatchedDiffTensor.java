@@ -601,8 +601,14 @@ public final class BatchedDiffTensor implements IDiffTensor {
         }
 
         // This is batched [B, M, K], other is plain [K, N] (or [N] for vector)
-        // Expand other to [B, K, N] and do bmm
-        otherData = detachOther(other);
+        // Expand other to [B, K, N] and do bmm.
+        // Do NOT detach trainable operands — detach cuts the gradient edge so
+        // shared weights would silently stop learning inside vmap.
+        if (other instanceof IDiffTensor od && od.requiresGrad()) {
+            otherData = od;
+        } else {
+            otherData = detachOther(other);
+        }
         int B = batchSize();
         int thisRank = unwrappedThis.rank();
         int otherRank = otherData.rank();
@@ -676,7 +682,15 @@ public final class BatchedDiffTensor implements IDiffTensor {
 
     @Override
     public IDiffTensor bmm(IFloatTensor other) {
-        IDiffTensor otherData = other instanceof BatchedDiffTensor bo ? bo.data : asConstant(other);
+        // Keep trainable non-batched operands attached — asConstant would cut their gradient.
+        IDiffTensor otherData;
+        if (other instanceof BatchedDiffTensor bo) {
+            otherData = bo.data;
+        } else if (other instanceof IDiffTensor od && od.requiresGrad()) {
+            otherData = od;
+        } else {
+            otherData = asConstant(other);
+        }
         return wrap(data.bmm(otherData));
     }
 

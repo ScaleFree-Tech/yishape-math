@@ -63,11 +63,16 @@ public static IDiffTensor slice(RereDiffTensor tensor, int dim, long start, long
     int d = (dim < 0 ? dim + tensor.rank() : dim);
     int[] viewShape = view.shape();
     int viewTotal = (int) view.totalSize();
+    // AD-HIGH-3: normalize negative start/end exactly like RereFloatTensor.slice
+    // (start += dimSize). Using the raw negative value here produced parentIdx
+    // entries like -2 → pGrad[-2] AIOOBE or silently wrong scatter.
+    int dimSize = parentShape[d];
+    long normStart = (start < 0) ? start + dimSize : start;
     int[] parentIdx = new int[viewTotal];
     for (int i = 0; i < viewTotal; i++) {
         int[] vIdx = DiffTensorUtil.unlinearizeInt(i, viewShape);
         int[] pIdx = vIdx.clone();
-        pIdx[d] += (int) start;
+        pIdx[d] += (int) normStart;
         parentIdx[i] = DiffTensorUtil.flatIndex(pIdx, parentShape);
     }
     // Store parentIdx for GPU/HPC backend graph serialization (same pattern as select())
@@ -265,12 +270,21 @@ public static IDiffTensor expand(RereDiffTensor tensor, int... targetShape) {
     int[] parentShape = tensor.shape();
     int[] viewShape = view.shape();
     int viewTotal = (int) view.totalSize();
+    // AD-CRIT-1: when expand RANK-EXPANDS (targetShape longer than parentShape),
+    // parent dims right-align to the TRAILING view dims. The previous loop indexed
+    // vIdx[j] for j < parentRank (left-align), so parent [3] → view [2,3] mapped
+    // view[b,j] to parent[b]: gradients landed on wrong features and tail features
+    // never received any gradient.
+    int viewRank = viewShape.length;
+    int parentRank = parentShape.length;
+    int alignOffset = viewRank - parentRank; // ≥0: tensor.value.expand enforces rank growth
     int[] parentIdx = new int[viewTotal];
     for (int i = 0; i < viewTotal; i++) {
         int[] vIdx = DiffTensorUtil.unlinearizeInt(i, viewShape);
-        int[] pIdx = new int[parentShape.length];
-        for (int j = 0; j < parentShape.length; j++) {
-            pIdx[j] = (parentShape[j] == 1) ? 0 : vIdx[j];
+        int[] pIdx = new int[parentRank];
+        for (int j = 0; j < parentRank; j++) {
+            int vj = vIdx[alignOffset + j];
+            pIdx[j] = (parentShape[j] == 1) ? 0 : vj;
         }
         parentIdx[i] = DiffTensorUtil.flatIndex(pIdx, parentShape);
     }

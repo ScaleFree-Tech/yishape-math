@@ -62,8 +62,22 @@ static IDiffTensor inPlaceBinaryOp(RereDiffTensor tensor, IFloatTensor other, Do
             tensor.value.linearSet(i, (float) op.applyAsDouble(tensor.value.linearGet(i), oData[(int) i]));
         }
     } else {
-        // Broadcast in-place
+        // ── In-place broadcast semantics (PyTorch-aligned, 2026-10-02) ──────────────
+        // Same contract as RereDiffTensor.inPlaceBinaryOp: broadcast(self, other)
+        // must equal self.shape. Self can never grow in-place; when self has size-1
+        // dims the old index-mapped loop applied the op multiple times per self
+        // element (silent sum-reduce). Now throws, matching PyTorch.
+        // Out-of-place alternative: tensor.broadcastTo(bc) then .add(other).
+        // ─────────────────────────────────────────────────────────────────────────────
         int[] bc = TensorShape.broadcastShape(tensor.shape(), other.shape());
+        if (!Arrays.equals(bc, tensor.shape())) {
+            throw new IllegalArgumentException(
+                "in-place op requires broadcast(self, other) == self.shape, but got self="
+                + java.util.Arrays.toString(tensor.shape()) + ", other=" + java.util.Arrays.toString(other.shape())
+                + ", broadcast=" + java.util.Arrays.toString(bc)
+                + " — self would need to expand, which in-place ops cannot do (PyTorch-aligned)."
+                + " Use out-of-place add/sub/mul/div with broadcastTo() if expansion is intended.");
+        }
         long n = 1;
         for (int d : bc) n *= d;
         float[] oData = detOther.toFloatArray();
@@ -90,7 +104,14 @@ public static IDiffTensor copy_(RereDiffTensor tensor, IFloatTensor src) {
     IFloatTensor detSrc = (src instanceof IDiffTensor dt) ? dt.detach() : src;
     float[] sData = detSrc.toFloatArray();
     long n = tensor.value.totalSize();
-    for (long i = 0; i < n && i < sData.length; i++) tensor.value.linearSet(i, sData[(int) i]);
+    // AD-MED-6 family: length mismatch must throw, not silently truncate.
+    // (RereDiffTensor.copy_ already enforced this; this delegate lagged behind.)
+    if (sData.length != n) {
+        throw new IllegalArgumentException(
+            "copy_ source length " + sData.length + " != target size " + n
+            + " — copy_ requires exact element-count match (no broadcast; see in-place broadcast note)");
+    }
+    for (long i = 0; i < n; i++) tensor.value.linearSet(i, sData[(int) i]);
     tensor.grad = null;
     return tensor;
 }

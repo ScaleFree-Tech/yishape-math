@@ -34,6 +34,23 @@ import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 public final class DiffTensorTransform {
     private DiffTensorTransform() { /* utility class */ }
 
+    /** AD-HIGH-9: affine carrier for groupNorm — null → fill constant; non-Rere → unwrap. */
+    private static RereDiffTensor resolveAffineLocal(IDiffTensor p, int features, float fill) {
+        if (p == null) {
+            float[] d = new float[features];
+            java.util.Arrays.fill(d, fill);
+            RereDiffTensor c = new RereDiffTensor(d, new int[]{features});
+            c.setRequiresGrad(false);
+            return c;
+        }
+        if (p instanceof RereDiffTensor rt) return rt;
+        RereDiffTensor carrier = com.yishape.lab.math.autodiff.impl.DiffTensorUtil.resolveGradCarrier(p);
+        if (carrier != null) return carrier;
+        RereDiffTensor c = new RereDiffTensor(p.toFloatArray(), p.shape());
+        c.setRequiresGrad(false);
+        return c;
+    }
+
 // ==================== Phase 2: flip, roll, repeatInterleave ====================
 
 public static IDiffTensor flip(RereDiffTensor tensor, int... dims) {
@@ -160,12 +177,14 @@ public static IDiffTensor repeatInterleave(RereDiffTensor tensor, int repeats, i
 // ==================== Phase 2: groupNorm ====================
 
 public static IDiffTensor groupNorm(RereDiffTensor tensor, int numGroups, IDiffTensor gamma, IDiffTensor beta, double eps) {
-    RereDiffTensor gr = (RereDiffTensor) gamma;
     long totalSize = tensor.value.totalSize();
     int[] s = tensor.shape();
     int rank = tensor.rank();
     if (rank < 2) throw new IllegalArgumentException("groupNorm requires rank >= 2, got " + rank);
     int C = s[rank - 2]; // channels — second to last dim for [N,C,H,W] or [N,C,L]
+    // AD-HIGH-9: carrier resolution — hard cast CCE'd on null/constant affines
+    RereDiffTensor gr = resolveAffineLocal(gamma, C, 1.0f);
+    RereDiffTensor br = (beta != null) ? resolveAffineLocal(beta, C, 0.0f) : null;
     if (C % numGroups != 0) throw new IllegalArgumentException("Channels (" + C + ") must be divisible by numGroups (" + numGroups + ")");
     int groupCh = C / numGroups; // channels per group
     // Compute outer dims product (batch or batch*spatial prefix) and spatial dims product
@@ -177,7 +196,7 @@ public static IDiffTensor groupNorm(RereDiffTensor tensor, int numGroups, IDiffT
 
     float[] xd = tensor.value.toFloatArray();
     float[] gd = gr.value.toFloatArray();
-    float[] bd = (beta != null) ? beta.toFloatArray() : null;
+    float[] bd = (br != null) ? br.value.toFloatArray() : null;
     float[] y = new float[(int) totalSize];
 
     // Saved for backward
@@ -292,8 +311,8 @@ public static IDiffTensor groupNorm(RereDiffTensor tensor, int numGroups, IDiffT
         if (inpB != null && dBeta != null) inpB.accGrad(dBeta);
     };
 
-    List<RereDiffTensor> inputs = (beta != null)
-        ? List.of(tensor, gr, (RereDiffTensor) beta)
+    List<RereDiffTensor> inputs = (br != null)
+        ? List.of(tensor, gr, br)
         : List.of(tensor, gr);
     RereDiffTensor result = new RereDiffTensor(y, s, inputs, bw, "groupNorm");
     result.scalarParam = eps;

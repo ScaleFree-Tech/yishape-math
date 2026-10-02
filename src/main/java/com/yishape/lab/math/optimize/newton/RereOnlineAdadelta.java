@@ -68,9 +68,11 @@ public class RereOnlineAdadelta implements IOnlineOptimizer {
         if (initialParams == null) {
             throw new IllegalArgumentException("初始参数不能为null");
         }
-        this.currentParams = initialParams.copy();
-        this.EGradSq = initialParams.copy().multiplyByScalar(0.0);
-        this.EDeltaSq = initialParams.copy().multiplyByScalar(0.0);
+        // AD-HIGH-12: float-backed copy — step() casts currentParams/accums to IFloatVector
+        com.yishape.lab.math.linalg.IFloatVector fp = OptimizerParams.asFloatCopy(initialParams);
+        this.currentParams = fp;
+        this.EGradSq = fp.copy().multiplyByScalar(0.0);
+        this.EDeltaSq = fp.copy().multiplyByScalar(0.0);
         this.currentStep = 0;
         this.initialized = true;
         if (verbose) {
@@ -149,10 +151,12 @@ public class RereOnlineAdadelta implements IOnlineOptimizer {
     @Override
     public void setCurrentParams(IVector params) {
         if (params == null) throw new IllegalArgumentException("参数不能为null");
-        this.currentParams = params.copy();
+        // AD-HIGH-12: float-backed copy — step() casts currentParams/accums to IFloatVector
+        com.yishape.lab.math.linalg.IFloatVector fp = OptimizerParams.asFloatCopy(params);
+        this.currentParams = fp;
         if (initialized) {
-            this.EGradSq = params.copy().multiplyByScalar(0.0);
-            this.EDeltaSq = params.copy().multiplyByScalar(0.0);
+            this.EGradSq = fp.copy().multiplyByScalar(0.0);
+            this.EDeltaSq = fp.copy().multiplyByScalar(0.0);
         }
         if (!initialized) initialize(params);
     }

@@ -66,8 +66,10 @@ public class RereOnlineAdagrad implements IOnlineOptimizer {
         if (initialParams == null) {
             throw new IllegalArgumentException("初始参数不能为null");
         }
-        this.currentParams = initialParams.copy();
-        this.G = initialParams.copy().multiplyByScalar(0.0);
+        // AD-HIGH-12: float-backed copy — step() casts currentParams/G to IFloatVector
+        com.yishape.lab.math.linalg.IFloatVector fp = OptimizerParams.asFloatCopy(initialParams);
+        this.currentParams = fp;
+        this.G = fp.copy().multiplyByScalar(0.0);
         this.currentStep = 0;
         this.initialized = true;
         if (verbose) {
@@ -139,9 +141,11 @@ public class RereOnlineAdagrad implements IOnlineOptimizer {
     @Override
     public void setCurrentParams(IVector params) {
         if (params == null) throw new IllegalArgumentException("参数不能为null");
-        this.currentParams = params.copy();
+        // AD-HIGH-12: float-backed copy — step() casts currentParams/G to IFloatVector
+        com.yishape.lab.math.linalg.IFloatVector fp = OptimizerParams.asFloatCopy(params);
+        this.currentParams = fp;
         if (initialized) {
-            this.G = params.copy().multiplyByScalar(0.0);
+            this.G = fp.copy().multiplyByScalar(0.0);
         }
         if (!initialized) initialize(params);
     }

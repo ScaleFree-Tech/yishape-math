@@ -62,7 +62,7 @@ public final class FloatFlatGemm {
                 Method m4 = cls.getMethod("fusedDaxpyInPlace", float.class, float[].class, float.class, float[].class);
                 daxpy = lookup.unreflect(m4);
             } catch (Throwable t) {
-                System.err.println("[FloatFlatGemm] SIMD init failed: " + t);
+                log.warn("FloatFlatGemm SIMD init failed, using scalar fallback", t);
                 mmul = null;
                 batched = null;
                 transpose = null;
@@ -124,8 +124,10 @@ public final class FloatFlatGemm {
                 // SIMD invoke failed — fall through to scalar
             }
         }
-        // 4. Scalar fallback
+        // 4. Scalar fallback — HPC may have partially written c before failing;
+        // scalar path accumulates with +=, so stale elements would double-count.
         if (logFine) log.debug("flatMmul SCALAR [{},{}]@[{},{}]", m, k, k, n);
+        java.util.Arrays.fill(c, 0, m * n, 0.0f);
         flatMmulScalar(a, 0, m, k, b, 0, n, c, 0);
         return c;
     }
@@ -263,8 +265,10 @@ public final class FloatFlatGemm {
                 // fall through to scalar
             }
         }
-        // 4. Scalar fallback
+        // 4. Scalar fallback — GPU/HPC may have partially written c[cOff..] before
+        // failing; scalar path accumulates with +=, so stale elements would double-count.
         if (logFine) log.debug("flatMmul(out) SCALAR [{},{}]@[{},{}]", m, k, k, n);
+        java.util.Arrays.fill(c, cOff, cOff + mn, 0.0f);
         flatMmulScalar(a, 0, m, k, b, 0, n, c, cOff);
     }
 
@@ -310,7 +314,8 @@ public final class FloatFlatGemm {
                 // fall through to scalar
             }
         }
-        // 3. Scalar fallback: per-batch
+        // 3. Scalar fallback: per-batch — HPC batch may have partially written c
+        java.util.Arrays.fill(c, 0, c.length, 0.0f);
         for (int bi = 0; bi < batch; bi++) {
             flatMmulScalar(a, bi * mk, m, k, b, bi * kn, n, c, bi * mn);
         }
@@ -347,8 +352,8 @@ public final class FloatFlatGemm {
         return dst;
     }
 
-    /** 并行标量 GEMM 复杂度阈值 */
-    private static final long SCALAR_GEMM_PARALLEL_THRESHOLD = 50_000L;
+    /** 并行标量 GEMM 复杂度阈值（提高：50K 会让训练热路径大量小 GEMM 付线程池开销） */
+    private static final long SCALAR_GEMM_PARALLEL_THRESHOLD = 2_000_000L;
     /** 并行标量 GEMM 最小行数 */
     private static final int SCALAR_GEMM_PARALLEL_MIN_ROWS = 4;
 
@@ -361,7 +366,10 @@ public final class FloatFlatGemm {
                                        float[] b, int bOff, int n,
                                        float[] c, int cOff) {
         long complexity = (long) m * k * n;
-        if (complexity >= SCALAR_GEMM_PARALLEL_THRESHOLD && m >= SCALAR_GEMM_PARALLEL_MIN_ROWS) {
+        // Skip parallel when already inside a ForkJoinPool worker: submitting to the
+        // shared DECOMPOSITION_POOL and blocking on Future.get() can starve/deadlock it.
+        if (complexity >= SCALAR_GEMM_PARALLEL_THRESHOLD && m >= SCALAR_GEMM_PARALLEL_MIN_ROWS
+                && !java.util.concurrent.ForkJoinTask.inForkJoinPool()) {
             ForkJoinPool pool = com.yishape.lab.math.linalg.RereDoubleMatrix.getThreadPool();
             if (pool != null && !pool.isShutdown() && pool.getParallelism() > 1) {
                 flatMmulScalarParallel(a, aOff, m, k, b, bOff, n, c, cOff, pool);
@@ -396,6 +404,7 @@ public final class FloatFlatGemm {
             try { f.get(); } catch (Exception e) {
                 // CRITICAL: zero out c before fallback to avoid double-counting
                 // rows that were already successfully computed by parallel tasks.
+                log.warn("Parallel flatMmulScalar failed, falling back to single-threaded: {}", e.toString());
                 java.util.Arrays.fill(c, cOff, cOff + m * n, 0.0f);
                 flatMmulScalarRange(a, aOff, m, k, b, bOff, n, c, cOff, 0, m);
                 return;

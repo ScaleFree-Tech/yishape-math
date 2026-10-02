@@ -133,13 +133,15 @@ public class RereOnlineAdam implements IOnlineOptimizer {
             throw new IllegalArgumentException("初始参数不能为null / Initial parameters cannot be null");
         }
 
-        this.currentParams = initialParams.copy();
+        // AD-HIGH-12: float-backed copy — step() casts currentParams/m/v to IFloatVector
+        com.yishape.lab.math.linalg.IFloatVector fp = OptimizerParams.asFloatCopy(initialParams);
+        this.currentParams = fp;
 
         // 初始化Adam状态变量
-        this.m = initialParams.copy().multiplyByScalar(0.0);  // 一阶矩估计，初始化为零向量
-        this.v = initialParams.copy().multiplyByScalar(0.0);  // 二阶矩估计，初始化为零向量
+        this.m = fp.copy().multiplyByScalar(0.0);  // 一阶矩估计，初始化为零向量
+        this.v = fp.copy().multiplyByScalar(0.0);  // 二阶矩估计，初始化为零向量
         if (amsgrad) {
-            this.vMax = initialParams.copy().multiplyByScalar(0.0);  // AMSGrad的最大二阶矩
+            this.vMax = fp.copy().multiplyByScalar(0.0);  // AMSGrad的最大二阶矩
         }
 
         this.currentStep = 0;
@@ -295,14 +297,16 @@ public class RereOnlineAdam implements IOnlineOptimizer {
             throw new IllegalArgumentException("参数维度不匹配 / Parameter dimension mismatch");
         }
 
-        this.currentParams = params.copy();
+        // AD-HIGH-12: float-backed copy — step() casts currentParams/m/v to IFloatVector
+        com.yishape.lab.math.linalg.IFloatVector fp = OptimizerParams.asFloatCopy(params);
+        this.currentParams = fp;
 
         // 如果优化器已初始化，需要重新初始化Adam状态
         if (initialized) {
-            this.m = params.copy().multiplyByScalar(0.0);
-            this.v = params.copy().multiplyByScalar(0.0);
+            this.m = fp.copy().multiplyByScalar(0.0);
+            this.v = fp.copy().multiplyByScalar(0.0);
             if (amsgrad) {
-                this.vMax = params.copy().multiplyByScalar(0.0);
+                this.vMax = fp.copy().multiplyByScalar(0.0);
             }
         }
 

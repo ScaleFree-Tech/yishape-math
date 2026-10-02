@@ -19,6 +19,51 @@ public final class DiffTensorUtil {
 
     private DiffTensorUtil() { /* utility class */ }
 
+    // ==================== Gradient carrier resolution ====================
+
+    /**
+     * Resolve the {@link RereDiffTensor} that must receive gradient for the given operand.
+     *
+     * <p>Reverse-mode graph edges are typed as {@code List<RereDiffTensor>}. Non-Rere
+     * trainable wrappers (notably {@code BatchedDiffTensor}) previously caused operators
+     * to either mis-attribute gradients onto the wrong operand or silently drop them onto
+     * a detached copy. This helper unwraps wrappers to the real gradient owner.</p>
+     *
+     * <ul>
+     *   <li>{@code RereDiffTensor} → itself</li>
+     *   <li>{@code BatchedDiffTensor} → unwrap() (flat model: never nested batched)</li>
+     *   <li>{@code ConstantDiffTensor} → non-diff {@code diffCarrier()} copy (never accGrad'd)</li>
+     *   <li>anything else → {@code null}</li>
+     * </ul>
+     *
+     * <p>Callers that see {@code null} for a {@code requiresGrad()==true} operand MUST
+     * throw — silently dropping gradient violates the no-silent-failure rule (CLAUDE.md §1).</p>
+     */
+    public static RereDiffTensor resolveGradCarrier(IDiffTensor t) {
+        if (t instanceof RereDiffTensor rp) return rp;
+        if (t instanceof com.yishape.lab.math.autodiff.BatchedDiffTensor bd) {
+            IDiffTensor u = bd.unwrap();
+            if (u instanceof RereDiffTensor rp) return rp;
+            if (u instanceof ConstantDiffTensor cdt) return cdt.diffCarrier();
+            return null;
+        }
+        if (t instanceof ConstantDiffTensor cdt) return cdt.diffCarrier();
+        return null;
+    }
+
+    /**
+     * Value-only carrier for loss targets. Accepts any {@link IDiffTensor}
+     * (including {@code ConstantDiffTensor}) without a hard cast — the five
+     * sibling losses previously CCE'd on constant targets (AD-HIGH-7).
+     * Never mutates the caller's tensor (AD-MED-18).
+     */
+    public static RereDiffTensor unwrapTarget(IDiffTensor target) {
+        if (target instanceof RereDiffTensor rt) return rt;
+        RereDiffTensor carrier = new RereDiffTensor(target.toFloatArray(), target.shape());
+        carrier.setRequiresGrad(false);
+        return carrier;
+    }
+
     // ==================== BinaryBackward interface ====================
 
     /** Functional interface for binary operation gradient computation. */

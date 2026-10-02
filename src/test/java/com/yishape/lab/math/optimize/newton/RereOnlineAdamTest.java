@@ -22,7 +22,9 @@ class RereOnlineAdamTest {
     @Test
     void constructor_withLR() {
         RereOnlineAdam adam = new RereOnlineAdam(0.01f);
-        assertEquals(0.01, adam.getCurrentLearningRate(), 1e-10);
+        // Optimizer state is float32 (OPT-H1): 0.01f widens to 0.009999999776482582.
+        // Tolerance must be float32-scale (~1e-7), not double-scale 1e-10.
+        assertEquals(0.01, adam.getCurrentLearningRate(), 1e-6);
     }
 
     @Test

@@ -88,13 +88,15 @@ public class GradientAccumulator {
             // Scale accumulated gradients by 1/N to compute the mean
             float scale = 1.0f / currentStep;  // use actual steps, not target (fix: doStep=true with partial accumulation)
             for (IDiffTensor p : params) {
-                if (!(p instanceof RereDiffTensor rp)) {
-                    // Non-RereDiffTensor parameters are silently skipped —
-                    // their gradient remains as SUM instead of MEAN.
-                    // Log warning to avoid silent training degradation.
+                // Unwrap BatchedDiffTensor (and similar) to the real gradient owner.
+                // Skipping non-Rere params left their gradient as SUM not MEAN —
+                // effective LR inflated by accumulationSteps.
+                RereDiffTensor rp = com.yishape.lab.math.autodiff.impl.DiffTensorUtil.resolveGradCarrier(p);
+                if (rp == null) {
                     if (p.requiresGrad()) {
-                        System.err.println("[GradientAccumulator] WARNING: skipping non-RereDiffTensor param " +
-                            p.getClass().getSimpleName() + " — gradient not scaled to mean");
+                        com.yishape.lab.util.YishapeLogger.getLogger(GradientAccumulator.class)
+                            .warn("GradientAccumulator: cannot resolve gradient carrier for param type {} — gradient not scaled to mean",
+                                p.getClass().getSimpleName());
                     }
                     continue;
                 }

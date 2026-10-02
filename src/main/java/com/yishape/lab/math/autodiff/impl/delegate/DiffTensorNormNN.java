@@ -54,6 +54,21 @@ public final class DiffTensorNormNN {
             return c;
         }
         if (p instanceof RereDiffTensor rt) return rt;
+        // Unwrap BatchedDiffTensor (and similar) to the real gradient owner.
+        // A detached copy with requiresGrad=false would freeze γ/β silently.
+        RereDiffTensor carrier = com.yishape.lab.math.autodiff.impl.DiffTensorUtil.resolveGradCarrier(p);
+        if (carrier != null) {
+            if (p.requiresGrad() && !carrier.requiresGrad) {
+                throw new IllegalStateException(
+                    "affine param requires grad but carrier is non-diff: " + p.getClass().getName());
+            }
+            return carrier;
+        }
+        if (p.requiresGrad()) {
+            throw new IllegalArgumentException(
+                "layerNorm/batchNorm/rmsNorm: trainable affine param of type "
+                + p.getClass().getName() + " has no RereDiffTensor carrier — gradients cannot flow");
+        }
         RereDiffTensor c = new RereDiffTensor(p.toFloatArray(), p.shape());
         c.setRequiresGrad(false);
         return c;
@@ -143,6 +158,15 @@ public static IDiffTensor layerNorm(RereDiffTensor tensor, IDiffTensor gamma, ID
 }
 
 public static IDiffTensor batchNorm(RereDiffTensor tensor, IDiffTensor gamma, IDiffTensor beta, double eps) {
+    // AD-HIGH-5: rank>2 with last-dim semantics silently normalizes the wrong axes
+    // ([N,C,H,W] would treat N*C*H as batch). The running-stats overload already
+    // rejects rank!=2 as a semantic trap — this public entry must too.
+    if (tensor.rank() != 2) {
+        throw new IllegalArgumentException(
+            "batchNorm expects rank-2 [N, features], got rank=" + tensor.rank()
+            + " shape=" + java.util.Arrays.toString(tensor.shape())
+            + " — flatten spatial dims or use a dedicated batchNorm2d");
+    }
     long totalSize = tensor.value.totalSize();
     int features = tensor.value.dim(tensor.rank() - 1);
     if (totalSize % features != 0) {
@@ -492,10 +516,18 @@ public static IDiffTensor rope(RereDiffTensor tensor, int dim, int maxLen, doubl
     }
 
     // Apply rotation per batch element
+    // AD-HIGH-2: y is zero-initialized; channels beyond 2*dim must be copied
+    // from xd (identity), otherwise partial-rotary callers (dim < headDim/2)
+    // silently zero the tail in forward AND starve it of gradient in backward.
+    int tailStart = 2 * fHalfDim;
     for (int b = 0; b < batchSize; b++) {
         int batchOff = b * fBatchStride;
         for (int pos = 0; pos < seqLen; pos++) {
             int posOff = batchOff + pos * fHeadDim;
+            // identity copy for unrotated tail channels
+            for (int t = tailStart; t < fHeadDim; t++) {
+                y[posOff + t] = xd[posOff + t];
+            }
             int tblOff = pos * fHalfDim;
             for (int i = 0; i < fHalfDim; i++) {
                 int idx2i = posOff + 2 * i;
@@ -515,10 +547,14 @@ public static IDiffTensor rope(RereDiffTensor tensor, int dim, int maxLen, doubl
         float[] g = self.grad;
         int dxRopeSize = g.length;
         float[] dx = FloatAutodiffBufferPool.acquire(dxRopeSize);
+        // tail gradient passes through unchanged (identity in forward)
         for (int b = 0; b < fBatchSize; b++) {
             int batchOff = b * fBatchStride;
             for (int pos = 0; pos < fSeqLen; pos++) {
                 int posOff = batchOff + pos * fHeadDim;
+                for (int t = tailStart; t < fHeadDim; t++) {
+                    dx[posOff + t] = g[posOff + t];
+                }
                 int tblOff = pos * fHalfDim;
                 for (int i = 0; i < fHalfDim; i++) {
                     int idx2i = posOff + 2 * i;

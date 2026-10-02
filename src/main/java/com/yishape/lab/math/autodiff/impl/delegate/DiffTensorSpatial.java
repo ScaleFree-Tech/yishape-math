@@ -185,47 +185,133 @@ public static IDiffTensor gridSample(RereDiffTensor tensor, IDiffTensor grid, St
         final int[][] fIndices = savedIndices;
         final boolean fBilinear = bilinear;
         final int fN2 = N, fC2 = C, fH2 = H, fW2 = W, fOutH2 = outH, fOutW2 = outW;
+        final float[] fXd = xd;   // corner fetch in backward (consistent with forward values)
+        final float[] fGd = gd;   // grid values at forward time
+        final int fPadModeIdx = padModeIdx;
 
         Consumer<RereDiffTensor> bw = self -> {
             RereDiffTensor inp = self.inputs.get(0);
             float[] g = self.grad;
             int dxSize = (int) inp.value.totalSize();
             float[] dx = FloatAutodiffBufferPool.acquire(dxSize);
+            // AD-HIGH-4: also accumulate dGrid — Spatial Transformer / learnable flow
+            // previously received no grid gradient at all (silent no-op training).
+            RereDiffTensor gridCarrier = self.inputs.get(1);
+            boolean gridNeedsGrad = gridCarrier != null && gridCarrier.requiresGrad();
+            float[] dGrid = gridNeedsGrad ? new float[fN2 * fOutH2 * fOutW2 * 2] : null;
+
             for (int n2 = 0; n2 < fN2; n2++) {
-                for (int c2 = 0; c2 < fC2; c2++) {
-                    for (int oh2 = 0; oh2 < fOutH2; oh2++) {
-                        for (int ow2 = 0; ow2 < fOutW2; ow2++) {
-                            int outIdx = ((n2 * fC2 + c2) * fOutH2 + oh2) * fOutW2 + ow2;
-                            float gv = g[outIdx];
-                            if (gv == 0) continue;
-                            int[] idxs = fIndices[outIdx];
-                            int inBase = ((n2 * fC2 + c2) * fH2) * fW2;
-                            if (fBilinear && fWeights != null && fWeights[outIdx] != null) {
-                                float[] wts = fWeights[outIdx];
+                for (int oh2 = 0; oh2 < fOutH2; oh2++) {
+                    for (int ow2 = 0; ow2 < fOutW2; ow2++) {
+                        int gBase = ((n2 * fOutH2 + oh2) * fOutW2 + ow2) * 2;
+                        // Recompute sampling position from forward-time grid values
+                        float gx = fGd[gBase];
+                        float gy = fGd[gBase + 1];
+                        float px = (gx + 1.0f) * 0.5f * (fW2 - 1);
+                        float py = (gy + 1.0f) * 0.5f * (fH2 - 1);
+                        // dpx/dgx = (W-1)/2 ; dpy/dgy = (H-1)/2
+                        float dPxPerGx = 0.5f * (fW2 - 1);
+                        float dPyPerGy = 0.5f * (fH2 - 1);
+
+                        if (fBilinear) {
+                            int ix0 = (int) Math.floor(px), iy0 = (int) Math.floor(py);
+                            int ix1 = ix0 + 1, iy1 = iy0 + 1;
+                            float wx1 = px - ix0, wy1 = py - iy0;
+                            float wx0 = 1.0f - wx1, wy0 = 1.0f - wy1;
+                            // raw corners → clamped exactly like forward
+                            int[] rawY = {iy0, iy0, iy1, iy1};
+                            int[] rawX = {ix0, ix1, ix0, ix1};
+                            int[] sy = new int[4], sx = new int[4];
+                            for (int k = 0; k < 4; k++) {
+                                sy[k] = clampCoord(rawY[k], fH2, padModeName(fPadModeIdx));
+                                sx[k] = clampCoord(rawX[k], fW2, padModeName(fPadModeIdx));
+                            }
+                            // dw/dpx = [-wy0, wy0, -wy1, wy1] ; dw/dpy = [-wx0, -wx1, wx0, wx1]
+                            float[] dwdPx = {-wy0, wy0, -wy1, wy1};
+                            float[] dwdPy = {-wx0, -wx1, wx0, wx1};
+                            for (int c2 = 0; c2 < fC2; c2++) {
+                                int outIdx = ((n2 * fC2 + c2) * fOutH2 + oh2) * fOutW2 + ow2;
+                                float gv = g[outIdx];
+                                if (gv == 0) continue;
+                                int inBase = ((n2 * fC2 + c2) * fH2) * fW2;
+                                float[] xk = new float[4];
                                 for (int k = 0; k < 4; k++) {
-                                    int flat = idxs[k];
-                                    if (flat >= 0 && flat < fH2 * fW2)
-                                        dx[inBase + flat] += gv * wts[k];
+                                    int yy = sy[k], xx = sx[k];
+                                    if (yy >= 0 && yy < fH2 && xx >= 0 && xx < fW2) {
+                                        xk[k] = fXd[inBase + yy * fW2 + xx];
+                                        dx[inBase + yy * fW2 + xx] += gv * fWeights[outIdx][k];
+                                    }
+                                    // OOB (zeros padding): xk[k] stays 0 — matches both the
+                                    // forward skip and the dval/dp formula (see audit A.6).
                                 }
-                            } else {
+                                // dval/dpx = Σ_k dwdPx[k]·xk[k]  (OOB as 0)
+                                if (gridNeedsGrad) {
+                                    float dValDpx = 0, dValDpy = 0;
+                                    for (int k = 0; k < 4; k++) {
+                                        dValDpx += dwdPx[k] * xk[k];
+                                        dValDpy += dwdPy[k] * xk[k];
+                                    }
+                                    dGrid[gBase]     += gv * dValDpx * dPxPerGx;
+                                    dGrid[gBase + 1] += gv * dValDpy * dPyPerGy;
+                                }
+                            }
+                        } else {
+                            // nearest: forward is piecewise-constant in grid → dGrid = 0 a.e.
+                            for (int c2 = 0; c2 < fC2; c2++) {
+                                int outIdx = ((n2 * fC2 + c2) * fOutH2 + oh2) * fOutW2 + ow2;
+                                float gv = g[outIdx];
+                                if (gv == 0) continue;
+                                int[] idxs = fIndices[outIdx];
+                                int inBase = ((n2 * fC2 + c2) * fH2) * fW2;
                                 int flat = idxs[0];
                                 if (flat >= 0 && flat < fH2 * fW2)
                                     dx[inBase + flat] += gv;
                             }
+                            // dGrid entries remain 0 — written below for graph consistency
                         }
                     }
                 }
             }
             inp.accGradFromPooled(dx, dxSize);
+            if (gridNeedsGrad) {
+                gridCarrier.accGrad(dGrid);
+            }
         };
 
+        // Resolve grid to a gradient carrier (grid may be BatchedDiffTensor/constant).
+        RereDiffTensor gridCarrier;
+        if (grid instanceof RereDiffTensor grt) {
+            gridCarrier = grt;
+        } else if (grid instanceof IDiffTensor gidt && gidt.requiresGrad()) {
+            RereDiffTensor resolved =
+                com.yishape.lab.math.autodiff.impl.DiffTensorUtil.resolveGradCarrier(gidt);
+            if (resolved == null) {
+                throw new IllegalArgumentException(
+                    "gridSample: trainable grid of type " + gidt.getClass().getName()
+                    + " has no RereDiffTensor carrier");
+            }
+            gridCarrier = resolved;
+        } else {
+            // non-diff grid: placeholder for graph serialization; backward never accGrads it
+            gridCarrier = new RereDiffTensor(gd.clone(), gs.clone());
+            gridCarrier.setRequiresGrad(false);
+        }
+
         RereDiffTensor result = new RereDiffTensor(y, new int[]{N, C, outH, outW},
-            List.of(tensor, (RereDiffTensor) grid), bw, "gridSample");
+            List.of(tensor, gridCarrier), bw, "gridSample");
         result.scalarParam = ScalarParamEncoding.GridSample.packScalarParam(H, W);
         result.scalarParam2 = ScalarParamEncoding.GridSample.packScalarParam2(padModeIdx, modeIdx);
         return result;
     }
-}
+    } // end gridSample SISD block
+
+    private static String padModeName(int idx) {
+        return switch (idx) {
+            case 1 -> "border";
+            case 2 -> "reflection";
+            default -> "zeros";
+        };
+    }
 
 private static int clampCoord(int coord, int limit, String paddingMode) {
     return switch (paddingMode) {

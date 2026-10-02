@@ -14,7 +14,8 @@ class RereOnlineSGDTest {
     @Test
     void defaultConstructor() {
         RereOnlineSGD sgd = new RereOnlineSGD();
-        assertEquals(0.01, sgd.getCurrentLearningRate(), 1e-10);
+        // Optimizer state is float32 (OPT-H1): default 0.01f widens to 0.009999999776482582.
+        assertEquals(0.01, sgd.getCurrentLearningRate(), 1e-6);
         assertEquals(0, sgd.getCurrentStep());
         assertFalse(sgd.isInitialized());
     }
@@ -22,7 +23,8 @@ class RereOnlineSGDTest {
     @Test
     void constructor_withLR() {
         RereOnlineSGD sgd = new RereOnlineSGD(0.1f);
-        assertEquals(0.1, sgd.getCurrentLearningRate(), 1e-10);
+        // float32 state: 0.1f widens to 0.10000000149011612 — tolerance must be float32-scale.
+        assertEquals(0.1, sgd.getCurrentLearningRate(), 1e-6);
     }
 
     @Test

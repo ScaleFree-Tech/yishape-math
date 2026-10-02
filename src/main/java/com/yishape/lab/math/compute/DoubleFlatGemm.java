@@ -95,8 +95,10 @@ public final class DoubleFlatGemm {
                 // SIMD invoke failed — fall through to scalar
             }
         }
-        // 3. Scalar fallback
+        // 3. Scalar fallback — GPU/HPC may have partially written c before failing;
+        // scalar path accumulates with +=, so stale elements would double-count.
         if (logFine) log.debug("flatMmul SCALAR [{},{}]@[{},{}]", m, k, k, n);
+        java.util.Arrays.fill(c, 0, m * n, 0.0);
         flatMmulScalar(a, 0, m, k, b, 0, n, c, 0);
         return c;
     }
@@ -201,7 +203,8 @@ public final class DoubleFlatGemm {
                 // fall through to scalar
             }
         }
-        // 3. Scalar fallback: per-batch
+        // 3. Scalar fallback: per-batch — HPC batch may have partially written c
+        java.util.Arrays.fill(c, 0, c.length, 0.0);
         for (int bi = 0; bi < batch; bi++) {
             flatMmulScalar(a, bi * mk, m, k, b, bi * kn, n, c, bi * mn);
         }
@@ -236,8 +239,10 @@ public final class DoubleFlatGemm {
                 // fall through to scalar
             }
         }
-        // 3. Scalar fallback
+        // 3. Scalar fallback — GPU/HPC may have partially written `out` before
+        // failing; scalar path accumulates with +=, so stale elements would double-count.
         if (logFine) log.debug("flatMmul(out) SCALAR [{},{}]@[{},{}]", m, k, k, n);
+        java.util.Arrays.fill(out, 0, m * n, 0.0);
         flatMmulScalar(a, 0, m, k, b, 0, n, out, 0);
     }
 
@@ -367,14 +372,13 @@ public final class DoubleFlatGemm {
      * GPU and fused HPC kernels are PLANNED (native symbols not yet in DLL).
      */
     public static void flatMmulRelu(double[] a, double[] b, double[] cOut, int m, int n, int k) {
-        // Tier 1: HPC native fused kernel (PLANNED)
-        if (com.yishape.lab.math.compute.hpc.HpcGemm.isFusedGemmReluAvailable()) {
-            int rc = com.yishape.lab.math.hpc.YishapeHpc.flatDgemmRelu(m, n, k, a, b, cOut);
-            if (rc == com.yishape.lab.math.hpc.YishapeHpcStatus.OK) return;
-        }
-        // Fallback: sequential GEMM + ReLU
+        // Tier 1: HPC native fused kernel — guarded: isFused*Available() may throw
+        // LinkageError when the HPC JAR/classpath is missing.
+        if (tryFusedDgemm(a, b, cOut, m, n, k, "relu")) return;
+        // Fallback: sequential GEMM + ReLU — activate only the m*n result region
+        // (cOut may be a larger pooled buffer; activating cOut.length is a footgun).
         flatMmul(a, m, k, b, n, cOut);
-        for (int i = 0; i < cOut.length; i++) {
+        for (int i = 0; i < m * n; i++) {
             if (cOut[i] < 0) cOut[i] = 0;
         }
     }
@@ -384,12 +388,9 @@ public final class DoubleFlatGemm {
      * Dispatch: HPC native fused kernel → sequential GEMM+GELU.
      */
     public static void flatMmulGelu(double[] a, double[] b, double[] cOut, int m, int n, int k) {
-        if (com.yishape.lab.math.compute.hpc.HpcGemm.isFusedGemmGeluAvailable()) {
-            int rc = com.yishape.lab.math.hpc.YishapeHpc.flatDgemmGelu(m, n, k, a, b, cOut);
-            if (rc == com.yishape.lab.math.hpc.YishapeHpcStatus.OK) return;
-        }
+        if (tryFusedDgemm(a, b, cOut, m, n, k, "gelu")) return;
         flatMmul(a, m, k, b, n, cOut);
-        for (int i = 0; i < cOut.length; i++) {
+        for (int i = 0; i < m * n; i++) {
             double x = cOut[i];
             // GELU approximation: 0.5 * x * (1 + tanh(sqrt(2/π) * (x + 0.044715 * x^3)))
             double cbrt = 0.044715 * x * x * x;
@@ -402,14 +403,35 @@ public final class DoubleFlatGemm {
      * Dispatch: HPC native fused kernel → sequential GEMM+SiLU.
      */
     public static void flatMmulSilu(double[] a, double[] b, double[] cOut, int m, int n, int k) {
-        if (com.yishape.lab.math.compute.hpc.HpcGemm.isFusedGemmSiluAvailable()) {
-            int rc = com.yishape.lab.math.hpc.YishapeHpc.flatDgemmSilu(m, n, k, a, b, cOut);
-            if (rc == com.yishape.lab.math.hpc.YishapeHpcStatus.OK) return;
-        }
+        if (tryFusedDgemm(a, b, cOut, m, n, k, "silu")) return;
         flatMmul(a, m, k, b, n, cOut);
-        for (int i = 0; i < cOut.length; i++) {
+        for (int i = 0; i < m * n; i++) {
             double x = cOut[i];
             cOut[i] = x / (1.0 + Math.exp(-x)); // x * sigmoid(x)
+        }
+    }
+
+    /** Attempt HPC fused GEMM+activation; returns false on unavailability or failure. */
+    private static boolean tryFusedDgemm(double[] a, double[] b, double[] cOut,
+                                         int m, int n, int k, String kind) {
+        try {
+            boolean avail = switch (kind) {
+                case "relu" -> com.yishape.lab.math.compute.hpc.HpcGemm.isFusedGemmReluAvailable();
+                case "gelu" -> com.yishape.lab.math.compute.hpc.HpcGemm.isFusedGemmGeluAvailable();
+                case "silu" -> com.yishape.lab.math.compute.hpc.HpcGemm.isFusedGemmSiluAvailable();
+                default -> false;
+            };
+            if (!avail) return false;
+            int rc = switch (kind) {
+                case "relu" -> com.yishape.lab.math.hpc.YishapeHpc.flatDgemmRelu(m, n, k, a, b, cOut);
+                case "gelu" -> com.yishape.lab.math.hpc.YishapeHpc.flatDgemmGelu(m, n, k, a, b, cOut);
+                case "silu" -> com.yishape.lab.math.hpc.YishapeHpc.flatDgemmSilu(m, n, k, a, b, cOut);
+                default -> -1;
+            };
+            return rc == com.yishape.lab.math.hpc.YishapeHpcStatus.OK;
+        } catch (LinkageError | RuntimeException e) {
+            log.warn("HPC fused gemm+{} unavailable, falling back: {}", kind, e.toString());
+            return false;
         }
     }
 }

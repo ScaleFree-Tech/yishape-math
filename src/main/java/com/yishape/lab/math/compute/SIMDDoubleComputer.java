@@ -2669,26 +2669,20 @@ public class SIMDDoubleComputer implements IDoubleVectorComputer,Serializable {
         final VectorSpecies<Double> species = selectOptimalSpecies();
         int vectorLength = species.length();
 
-        // Convert boolean mask to double mask (1.0/0.0) via scalar pass
-        // (mask arrays are typically small for conditional selections)
-        double[] maskD = new double[n];
-        for (int i = 0; i < n; i++) {
-            maskD[i] = mask[i] ? 1.0 : 0.0;
-        }
-        // result = maskD .* a + (1-maskD) .* b  (vectorized)
-        DoubleVector onesVec = DoubleVector.broadcast(species, 1.0);
+        // Bitwise blend — NOT arithmetic mask*a+(1-mask)*b: IEEE 0*NaN=NaN would
+        // poison the result with NaN from the unselected operand (mask=false & a=NaN).
+        // blend(v, m): lanes where m is true take from v, else from this → b.blend(a,m)=m?a:b.
         int i = 0;
         int vecEnd = (n / vectorLength) * vectorLength;
         for (; i < vecEnd; i += vectorLength) {
-            DoubleVector maskVec = DoubleVector.fromArray(species, maskD, i);
+            VectorMask<Double> m = VectorMask.fromArray(species, mask, i);
             DoubleVector aVec = DoubleVector.fromArray(species, a, i);
             DoubleVector bVec = DoubleVector.fromArray(species, b, i);
-            DoubleVector notMask = onesVec.sub(maskVec);
-            DoubleVector resultVec = maskVec.mul(aVec).add(notMask.mul(bVec));
+            DoubleVector resultVec = bVec.blend(aVec, m);
             resultVec.intoArray(result, i);
         }
         for (; i < n; i++) {
-            result[i] = maskD[i] * a[i] + (1.0 - maskD[i]) * b[i];
+            result[i] = mask[i] ? a[i] : b[i];
         }
         return result;
     }

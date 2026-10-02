@@ -963,6 +963,11 @@ public class RereDiffTensor implements IDiffTensor {
     private static IFloatTensor toDouble(IFloatTensor t) {
         if (t instanceof RereDiffTensor rdt) return rdt;
         if (t instanceof RereFloatTensor rft) return rft;
+        // Keep trainable IDiffTensors (e.g. BatchedDiffTensor) intact so downstream
+        // operators can resolve their gradient carrier. Stripping them to a raw
+        // RereFloatTensor here silently dropped every non-Rere parameter's gradient
+        // (N-CRIT-1/3: mmul/bmm/einsum right-operand grad loss).
+        if (t instanceof IDiffTensor idt && idt.requiresGrad()) return t;
         float[] fArr = t.toFloatArray();
         return new RereFloatTensor(fArr, t.shape());
     }
@@ -2404,13 +2409,37 @@ GPU/HPC dispatch unchanged.
                 }
             }
         } else {
-            // Broadcast in-place: index-mapped scatter — no vectorizable primitive (§7a exception).
+            // ── In-place broadcast semantics (PyTorch-aligned, 2026-10-02) ──────────────
+            //
+            // PyTorch rule: broadcast(self.shape, other.shape) must EQUAL self.shape.
+            // In-place ops write into self's existing storage — self can NEVER grow.
+            //   Legal:   x=[2,4] add_ y=[2,1] / y=[4] / y=[1,4]  (other broadcasts INTO x)
+            //   Illegal: x=[2,1] add_ y=[2,4]  (self would need to expand — PyTorch throws)
+            //
+            // History: this branch previously iterated the broadcast result and mapped
+            // every bcIdx back onto self via flatIndexFromBroadcast. When self had
+            // size-1 dims (e.g. [2,1] vs [2,4]), MULTIPLE bcIdx landed on the SAME
+            // self element — the op was applied 4× (silent sum-reduce). No caller
+            // depended on that: zero uses in yishape-math main, zero in yishape-dl,
+            // all tests same-shape. Aligned to PyTorch erroring instead.
+            //
+            // If you need "expand self then apply", use the OUT-OF-PLACE form:
+            //   x.broadcastTo(bc).add(y)   — new tensor, gradient flows correctly.
+            // ─────────────────────────────────────────────────────────────────────────────
             int[] bc = TensorShape.broadcastShape(shape(), other.shape());
+            if (!Arrays.equals(bc, shape())) {
+                throw new IllegalArgumentException(
+                    "in-place " + op + " requires broadcast(self, other) == self.shape, but got self="
+                    + java.util.Arrays.toString(shape()) + ", other=" + java.util.Arrays.toString(other.shape())
+                    + ", broadcast=" + java.util.Arrays.toString(bc)
+                    + " — self would need to expand, which in-place ops cannot do (PyTorch-aligned)."
+                    + " Use out-of-place add/sub/mul/div with broadcastTo() if expansion is intended.");
+            }
             long n = 1;
             for (int d : bc) n *= d;
             // C1: guard against (int) index truncation for large tensors (>2^31 elements)
             if (n > Integer.MAX_VALUE) {
-                throw new IllegalArgumentException("copy_ broadcast too large: " + n + " elements");
+                throw new IllegalArgumentException("in-place broadcast too large: " + n + " elements");
             }
             float[] oData2 = detOther.toFloatArray();
             for (long i = 0; i < n; i++) {

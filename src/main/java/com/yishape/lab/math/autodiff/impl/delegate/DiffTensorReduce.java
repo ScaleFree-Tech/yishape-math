@@ -349,6 +349,13 @@ public static IDiffTensor var(RereDiffTensor tensor, int dim, boolean keepdim) {
     int outer = 1;
     for (int i = 0; i < d; i++) outer *= s[i];
     int reduce = s[d];
+    // AD-HIGH-19: unbiased variance divides by (n-1) — n=1 yields 0/0 forward
+    // and 2g/0 = Inf/NaN backward. Fail loudly instead of poisoning training.
+    if (reduce < 2) {
+        throw new IllegalArgumentException(
+            "var(dim=" + d + "): unbiased variance requires reduce size >= 2, got " + reduce
+            + " — single-element variance is undefined (use biased var or reduce another dim)");
+    }
     int inner = 1;
     for (int i = d + 1; i < tensor.rank(); i++) inner *= s[i];
 

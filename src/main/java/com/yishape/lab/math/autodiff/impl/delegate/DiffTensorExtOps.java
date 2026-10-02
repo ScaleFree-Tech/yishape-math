@@ -37,10 +37,29 @@ import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 public final class DiffTensorExtOps {
     private DiffTensorExtOps() { /* utility class */ }
 
+    /**
+     * AD-HIGH-9: affine param carrier — accepts null (fill constant) or any
+     * IDiffTensor (ConstantDiffTensor/BatchedDiffTensor) without hard cast.
+     */
+    private static RereDiffTensor resolveAffine(IDiffTensor p, int features, float fill) {
+        if (p == null) {
+            float[] d = new float[features];
+            java.util.Arrays.fill(d, fill);
+            RereDiffTensor c = new RereDiffTensor(d, new int[]{features});
+            c.setRequiresGrad(false);
+            return c;
+        }
+        if (p instanceof RereDiffTensor rt) return rt;
+        RereDiffTensor carrier = DiffTensorUtil.resolveGradCarrier(p);
+        if (carrier != null) return carrier;
+        RereDiffTensor c = new RereDiffTensor(p.toFloatArray(), p.shape());
+        c.setRequiresGrad(false);
+        return c;
+    }
+
 // ==================== Phase 5: instanceNorm ====================
 
 public static IDiffTensor instanceNorm(RereDiffTensor tensor, IDiffTensor gamma, IDiffTensor beta, double eps) {
-    RereDiffTensor gr = (RereDiffTensor) gamma;
     int[] s = tensor.shape();
     int rank = tensor.rank();
     if (rank < 2) throw new IllegalArgumentException("instanceNorm requires rank >= 2, got " + rank);
@@ -54,9 +73,14 @@ public static IDiffTensor instanceNorm(RereDiffTensor tensor, IDiffTensor gamma,
     int N = s[0], C = s[1], H = s[2], W = s[3];
     int spatial = H * W;
 
+    // AD-HIGH-9: route affines through carrier resolution — hard cast CCE'd on null γ
+    // or ConstantDiffTensor affines (eval/export paths).
+    RereDiffTensor gr = resolveAffine(gamma, C, 1.0f);
+    RereDiffTensor br = (beta != null) ? resolveAffine(beta, C, 0.0f) : null;
+
     float[] xd = tensor.value.toFloatArray();
     float[] gd = gr.value.toFloatArray();
-    float[] bd = (beta != null) ? beta.toFloatArray() : null;
+    float[] bd = (br != null) ? br.value.toFloatArray() : null;
     float[] y = new float[xd.length];
     float[] means = new float[N * C];
     float[] sigmas = new float[N * C];
@@ -138,8 +162,8 @@ public static IDiffTensor instanceNorm(RereDiffTensor tensor, IDiffTensor gamma,
         if (inpB != null && dBeta != null) inpB.accGrad(dBeta);
     };
 
-    List<RereDiffTensor> inputs = (beta != null)
-        ? List.of(tensor, gr, (RereDiffTensor) beta)
+    List<RereDiffTensor> inputs = (br != null)
+        ? List.of(tensor, gr, br)
         : List.of(tensor, gr);
     RereDiffTensor result = new RereDiffTensor(y, s, inputs, bw, "instanceNorm");
     result.scalarParam = eps;

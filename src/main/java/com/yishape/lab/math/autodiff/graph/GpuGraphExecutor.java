@@ -310,7 +310,13 @@ public final class GpuGraphExecutor {
                         java.util.List<Integer> weightIndices = getWeightLeafIndices(trace);
                         int nWeightLeaves = weightIndices.size();
                         int parsedCount = 0;
-                        if (nWeightLeaves > 0 && adamBuf.remaining() >= 4) {
+                        if (nWeightLeaves == 0) {
+                            // No weight metadata: GPU-Adam result cannot be synced back to Java.
+                            // Do NOT report success — fall through to CPU path so Java weights
+                            // stay authoritative (GPU weights are overwritten on next upload).
+                            log.warn("GPU Adam: trace has no weightLeafIndices metadata — cannot sync weights, using CPU path");
+                        } else {
+                        if (adamBuf.remaining() >= 4) {
                             try {
                                 for (int wi = 0; wi < nWeightLeaves; wi++) {
                                     if (adamBuf.remaining() < 4) break;
@@ -328,10 +334,12 @@ public final class GpuGraphExecutor {
                             } catch (Exception e) {
                                 log.warn("GPU Adam: failed to parse weight data", e);
                             }
-                        } else if (nWeightLeaves > 0) {
-                            log.warn("GPU Adam: weight sync buffer exhausted after {}/{} leaves — weights stale in Java",
-                                parsedCount, nWeightLeaves);
                         }
+                        if (parsedCount < nWeightLeaves) {
+                            // Partial sync is NOT success: some weights stale in Java while
+                            // optimizer state advanced on GPU → silent train/eval divergence.
+                            log.warn("GPU Adam: weight sync incomplete {}/{} — using CPU path", parsedCount, nWeightLeaves);
+                        } else {
                         if (log.isInfoEnabled()) {
                             log.info("GPU P1 Adam timing: concat={}ms ffi+exec={}ms total={}ms loss={} weights_synced={}/{}",
                                 (t1-t0)/1e6, (t2-t1)/1e6, (t2-t0)/1e6, adamLoss, parsedCount, nWeightLeaves);
@@ -342,6 +350,8 @@ public final class GpuGraphExecutor {
                         // Use empty grads list to signal GPU-Adam path to caller.
                         return new NativeGraphResult(adamLoss, new java.util.ArrayList<>(leaves),
                             java.util.Collections.emptyList(), null, true);
+                        }
+                        }
                     }
                 }
                 } // end if (!skipAdam)
@@ -441,20 +451,17 @@ public final class GpuGraphExecutor {
 
     /**
      * Get the ordered list of weight leaf indices from the trace.
-     * Falls back to positional heuristic [1..N-2] if trace has no weight info.
+     * Returns empty list when the trace has no weight metadata — GPU-Adam is
+     * then skipped entirely. The previous positional heuristic [1..N-2] could
+     * mark the target leaf as a weight and silently overwrite training labels.
      */
     private static java.util.List<Integer> getWeightLeafIndices(GraphTrace trace) {
         java.util.List<Integer> indices = trace.weightLeafIndices();
         if (indices != null && !indices.isEmpty()) {
             return indices;
         }
-        // Fallback: positional heuristic — leaves[1..N-2] are weights
-        int n = trace.leafCount();
-        java.util.List<Integer> fallback = new java.util.ArrayList<>();
-        for (int i = 1; i < n - 1; i++) {
-            fallback.add(i);
-        }
-        return fallback;
+        // No metadata: do NOT guess. Empty list disables GPU-Adam (nWeightLeaves==0).
+        return java.util.Collections.emptyList();
     }
 
     /** Concatenate all leaf data into one double[] array (in leaf list order). */

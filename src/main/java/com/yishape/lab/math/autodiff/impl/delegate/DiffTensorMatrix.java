@@ -24,6 +24,7 @@ import com.yishape.lab.math.linalg.tensor.TensorShape;
 import com.yishape.lab.math.compute.gpu.GpuGroupNorm;
 import com.yishape.lab.math.linalg.Linalg;
 import com.yishape.lab.math.autodiff.AD;
+import com.yishape.lab.math.autodiff.impl.DiffTensorUtil;
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 
 /**
@@ -75,12 +76,26 @@ public static IDiffTensor mmul(RereDiffTensor tensor, IFloatTensor other) {
     // other may be RereFloatTensor (via toDouble conversion) in vmap paths;
     // bNeedsGrad is only true when other instanceof IDiffTensor, so inputs[1] is
     // never accessed in backward when other is non-diff.
-    // CRITICAL FIX: if other is a non-Rere IDiffTensor (e.g. BatchedDiffTensor),
-    // convert to RereDiffTensor so gradient goes to the correct operand, not A.
+    // Resolve the real gradient owner: BatchedDiffTensor unwraps to its inner
+    // RereDiffTensor so accGrad reaches the actual parameter. A detached copy
+    // would silently swallow dB (previous CRITICAL FIX regression).
     if (other instanceof RereDiffTensor rdt) {
         inputs.add(rdt);
     } else if (other instanceof IDiffTensor odt) {
-        inputs.add(new RereDiffTensor(odt.toFloatArray(), odt.shape()));
+        RereDiffTensor carrier = DiffTensorUtil.resolveGradCarrier(odt);
+        if (carrier != null) {
+            inputs.add(carrier);
+        } else if (odt.requiresGrad()) {
+            throw new IllegalArgumentException(
+                "mmul: trainable operand of type " + odt.getClass().getName()
+                + " has no RereDiffTensor carrier — gradients cannot be accumulated");
+        } else {
+            // non-diff non-Rere operand (e.g. raw float tensor): placeholder for
+            // GPU serialization only; bNeedsGrad is false so backward never reads it.
+            RereDiffTensor placeholder = new RereDiffTensor(odt.toFloatArray(), odt.shape());
+            placeholder.setRequiresGrad(false);
+            inputs.add(placeholder);
+        }
     } else {
         inputs.add(tensor);
     }
@@ -152,11 +167,22 @@ public static IDiffTensor bmm(RereDiffTensor tensor, IFloatTensor other) {
     // other may be RereFloatTensor (via toDouble conversion) when called from vmap;
     // bNeedsGrad is only true when other instanceof IDiffTensor, so inputs[1] is
     // never accessed in backward when other is non-diff.
-    // CRITICAL FIX: if other is a non-Rere IDiffTensor, convert to RereDiffTensor.
+    // Same carrier resolution as mmul: unwrap BatchedDiffTensor, never ghost-copy.
     if (other instanceof RereDiffTensor rdt) {
         inputs.add(rdt);
     } else if (other instanceof IDiffTensor odt) {
-        inputs.add(new RereDiffTensor(odt.toFloatArray(), odt.shape()));
+        RereDiffTensor carrier = DiffTensorUtil.resolveGradCarrier(odt);
+        if (carrier != null) {
+            inputs.add(carrier);
+        } else if (odt.requiresGrad()) {
+            throw new IllegalArgumentException(
+                "bmm: trainable operand of type " + odt.getClass().getName()
+                + " has no RereDiffTensor carrier — gradients cannot be accumulated");
+        } else {
+            RereDiffTensor placeholder = new RereDiffTensor(odt.toFloatArray(), odt.shape());
+            placeholder.setRequiresGrad(false);
+            inputs.add(placeholder);
+        }
     } else {
         inputs.add(tensor);
     }

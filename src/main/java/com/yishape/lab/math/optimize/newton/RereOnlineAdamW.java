@@ -56,11 +56,13 @@ public class RereOnlineAdamW implements IOnlineOptimizer {
         if (initialParams == null) {
             throw new IllegalArgumentException("初始参数不能为null");
         }
-        this.currentParams = initialParams.copy();
-        this.m = initialParams.copy().multiplyByScalar(0.0);
-        this.v = initialParams.copy().multiplyByScalar(0.0);
+        // AD-HIGH-12: float-backed copy — step() casts currentParams/m/v to IFloatVector
+        com.yishape.lab.math.linalg.IFloatVector fp = OptimizerParams.asFloatCopy(initialParams);
+        this.currentParams = fp;
+        this.m = fp.copy().multiplyByScalar(0.0);
+        this.v = fp.copy().multiplyByScalar(0.0);
         if (amsgrad) {
-            this.vMax = initialParams.copy().multiplyByScalar(0.0);
+            this.vMax = fp.copy().multiplyByScalar(0.0);
         }
         this.currentStep = 0;
         this.initialized = true;
@@ -154,11 +156,13 @@ public class RereOnlineAdamW implements IOnlineOptimizer {
     @Override
     public void setCurrentParams(IVector params) {
         if (params == null) throw new IllegalArgumentException("参数不能为null");
-        this.currentParams = params.copy();
+        // AD-HIGH-12: float-backed copy — step() casts currentParams/m/v to IFloatVector
+        com.yishape.lab.math.linalg.IFloatVector fp = OptimizerParams.asFloatCopy(params);
+        this.currentParams = fp;
         if (initialized) {
-            this.m = params.copy().multiplyByScalar(0.0);
-            this.v = params.copy().multiplyByScalar(0.0);
-            if (amsgrad) this.vMax = params.copy().multiplyByScalar(0.0);
+            this.m = fp.copy().multiplyByScalar(0.0);
+            this.v = fp.copy().multiplyByScalar(0.0);
+            if (amsgrad) this.vMax = fp.copy().multiplyByScalar(0.0);
         }
         if (!initialized) initialize(params);
     }

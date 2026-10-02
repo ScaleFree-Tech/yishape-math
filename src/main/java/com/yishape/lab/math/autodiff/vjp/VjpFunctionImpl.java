@@ -46,11 +46,15 @@ public class VjpFunctionImpl implements VjpFunction {
     public IDiffVector apply(IDiffVector upstreamGradient) {
         RereDiffVector ug = (RereDiffVector) upstreamGradient;
 
-        // Reset all gradients in the computation graph to avoid contamination
-        // from previous backward passes
+        // AD-HIGH-11: reset only INTERMEDIATE nodes. Zeroing shared leaves would
+        // destroy gradients the caller accumulated on parameters outside this VJP.
         for (RereDiffTensor node : order) {
-            node.setGradData(null);
+            if (!node.isLeaf()) {
+                node.setGradData(null);
+            }
         }
+        // Also reset the input leaf's own grad slot — this VJP computes it fresh.
+        input.tensor.setGradData(null);
 
         // Set upstream gradient on the root and run backward pass manually
         // using the pre-built topological order. This bypasses backwardImpl()
@@ -62,7 +66,12 @@ public class VjpFunctionImpl implements VjpFunction {
         // Read and deep-copy the gradient from the input leaf
         IFloatVector grad = input.getGradient();
         if (grad == null) {
-            return new RereDiffVector(new float[inputSize]);
+            // Graph edges were released by an earlier backward() — a silent zero
+            // gradient here would masquerade as a valid VJP. Fail loudly (§1).
+            throw new IllegalStateException(
+                "VjpFunctionImpl.apply: gradient is null after backward — the computation "
+                + "graph was likely released by a prior loss.backward(). Re-run forward "
+                + "before calling apply(), or use backward(retainGraph=true).");
         }
         return new RereDiffVector(grad.getData().clone());
     }

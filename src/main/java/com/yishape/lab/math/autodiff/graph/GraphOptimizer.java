@@ -176,11 +176,22 @@ public class GraphOptimizer {
 
     private static long cseKey(RereDiffTensor node) {
         long h = node.opTag().hashCode();
+        // AD-HIGH-16: stochastic ops must never be CSE'd — two dropout(x) nodes
+        // share one mask after fusion, silently correlating dropped units.
+        String tag = node.opTag();
+        if (tag != null && (tag.contains("dropout") || tag.contains("Dropout"))) {
+            h = h * 31 + System.identityHashCode(node); // unique per node
+            return h;
+        }
         if (node.inputs() != null) {
             for (RereDiffTensor inp : node.inputs()) h = h * 31 + System.identityHashCode(inp);
         }
-        h = h * 31 + Double.hashCode(Double.isNaN(node.scalarParam()) ? 0 : node.scalarParam());
-        h = h * 31 + Double.hashCode(Double.isNaN(node.scalarParam2()) ? 0 : node.scalarParam2());
+        // AD-HIGH-16: NaN scalar must NOT hash-collide with 0.0 — powSum(exp=NaN)
+        // would merge with a flat-reduce node. Use a distinct sentinel.
+        double sp = node.scalarParam();
+        h = h * 31 + (Double.isNaN(sp) ? 0x7ff8000000000001L : Double.doubleToLongBits(sp));
+        double sp2 = node.scalarParam2();
+        h = h * 31 + (Double.isNaN(sp2) ? 0x7ff8000000000002L : Double.doubleToLongBits(sp2));
         h = h * 31 + java.util.Arrays.hashCode(node.shape()); // C24: shape prevents merging differently-shaped nodes
         return h;
     }

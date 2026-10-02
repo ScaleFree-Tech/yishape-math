@@ -117,11 +117,14 @@ public class RereOnlineSGD implements IOnlineOptimizer {
             throw new IllegalArgumentException("初始参数不能为null / Initial parameters cannot be null");
         }
 
-        this.currentParams = initialParams.copy();
+        // AD-HIGH-12: convert to float-backed copy — step() casts currentParams
+        // and momentumBuffer to IFloatVector; a double-backed vector CCEs.
+        com.yishape.lab.math.linalg.IFloatVector fp = OptimizerParams.asFloatCopy(initialParams);
+        this.currentParams = fp;
 
         // 初始化动量缓存
         if (momentum > 0.0) {
-            this.momentumBuffer = initialParams.copy().multiplyByScalar(0.0);
+            this.momentumBuffer = fp.copy().multiplyByScalar(0.0);
         }
 
         this.currentStep = 0;
@@ -259,11 +262,13 @@ public class RereOnlineSGD implements IOnlineOptimizer {
             throw new IllegalArgumentException("参数维度不匹配 / Parameter dimension mismatch");
         }
 
-        this.currentParams = params.copy();
+        // AD-HIGH-12: float-backed copy (step() casts to IFloatVector)
+        com.yishape.lab.math.linalg.IFloatVector fp = OptimizerParams.asFloatCopy(params);
+        this.currentParams = fp;
 
         // 如果使用动量且优化器已初始化，需要重新初始化动量缓存
         if (initialized && momentum > 0.0) {
-            this.momentumBuffer = params.copy().multiplyByScalar(0.0);
+            this.momentumBuffer = fp.copy().multiplyByScalar(0.0);
         }
 
         if (!initialized) {

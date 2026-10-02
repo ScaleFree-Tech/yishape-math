@@ -27,7 +27,8 @@ public final class DiceLoss {
     private DiceLoss() { /* utility class */ }
 
     public static IDiffTensor apply(RereDiffTensor tensor, IDiffTensor target, float smooth) {
-        RereDiffTensor tgt = (RereDiffTensor) target;
+        // AD-HIGH-7: unwrap any IDiffTensor target (ConstantDiffTensor previously CCE'd)
+        RereDiffTensor tgt = com.yishape.lab.math.autodiff.impl.DiffTensorUtil.unwrapTarget(target);
         float[] xd = tensor.value.toFloatArray();
         float[] td = tgt.value.toFloatArray();
         long n = tensor.value.totalSize();
@@ -42,6 +43,11 @@ public final class DiceLoss {
         float St = vc.reduceOperate(td, ReduceOperation.SUM);
 
         float denom = Sp + St + smooth;
+        // AD-MED-19: smooth=0 with empty masks (Sp=St=0) yields 0/0 NaN — fail loudly.
+        if (denom == 0f) {
+            throw new ArithmeticException(
+                "diceLoss: denominator is 0 (empty masks with smooth=0) — loss is undefined");
+        }
         float dice = (2.0f * I + smooth) / denom;
         final float If = I;
         final float denomf = denom;
@@ -71,7 +77,8 @@ public final class DiceLoss {
             dt = vc.binaryOperate(dt, constTerm, BinaryOperation.ADD);
 
             inpX.accGrad(dx);
-            inpT.accGrad(dt);
+            // AD-MED-18: only accGrad target when it actually requires grad
+            if (tgt.requiresGrad) inpT.accGrad(dt);
         };
 
         return new RereDiffTensor(loss, new int[]{1}, List.of(tensor, tgt), bw, "diceLoss");

@@ -24,7 +24,8 @@ public final class FocalLoss {
     private FocalLoss() { /* utility class */ }
 
     public static IDiffTensor apply(RereDiffTensor tensor, IDiffTensor target, float alpha, float gamma) {
-        RereDiffTensor tgt = (RereDiffTensor) target;
+        // AD-HIGH-7: unwrap any IDiffTensor target (ConstantDiffTensor previously CCE'd)
+        RereDiffTensor tgt = com.yishape.lab.math.autodiff.impl.DiffTensorUtil.unwrapTarget(target);
         float[] xd = tensor.value.toFloatArray();
         float[] td = tgt.value.toFloatArray();
         long n = tensor.value.totalSize();
@@ -97,7 +98,8 @@ public final class FocalLoss {
             float[] dt = vc.binaryOperate(rawDt, scale, BinaryOperation.MULTIPLY);
 
             inpX.accGrad(dx);
-            inpT.accGrad(dt);
+            // AD-MED-18: only accGrad target when it actually requires grad
+            if (tgt.requiresGrad) inpT.accGrad(dt);
         };
 
         return new RereDiffTensor(loss, new int[]{1}, List.of(tensor, tgt), bw, "focalLoss");

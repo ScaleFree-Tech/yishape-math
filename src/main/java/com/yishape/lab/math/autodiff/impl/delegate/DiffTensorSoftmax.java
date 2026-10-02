@@ -213,12 +213,18 @@ public static IDiffTensor softmaxCrossEntropy(RereDiffTensor tensor, IFloatTenso
                 softmax[base + c * innerSize] = ex;
                 sumExp += ex;
             }
+            // AD-MED-11: dense forward now uses fused LSE like the sparse sibling —
+            // -Σ y·log(max(p,1e-30)) clamped the loss to ~69 when true −log p was 200+.
+            // Backward (softmax − label) is exactly the LSE gradient; unchanged below.
+            float logSumExp = (float) Math.log(sumExp);
             float invSum = 1.0f / sumExp;
             for (int c = 0; c < classSize; c++) {
                 softmax[base + c * innerSize] *= invSum;
-                float p = softmax[base + c * innerSize];
                 float y = labelData[base + c * innerSize];
-                totalLoss += -y * (float) Math.log(Math.max(p, 1e-30));
+                if (y != 0f) {
+                    float logSoftmaxC = (logits[base + c * innerSize] - mx) - logSumExp;
+                    totalLoss += -y * logSoftmaxC;
+                }
             }
         }
     }

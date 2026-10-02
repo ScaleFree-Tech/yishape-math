@@ -29,7 +29,8 @@ public final class BceLoss {
     private BceLoss() { /* utility class */ }
 
     public static IDiffTensor apply(RereDiffTensor tensor, IDiffTensor target) {
-        RereDiffTensor tgt = (RereDiffTensor) target;
+        // AD-HIGH-7: unwrap any IDiffTensor target (ConstantDiffTensor previously CCE'd)
+        RereDiffTensor tgt = com.yishape.lab.math.autodiff.impl.DiffTensorUtil.unwrapTarget(target);
         float[] xd = tensor.value.toFloatArray();
         float[] td = tgt.value.toFloatArray();
         long n = tensor.value.totalSize();
@@ -96,7 +97,9 @@ public final class BceLoss {
             float[] dt = vc.binaryOperate(logDiff, scale, BinaryOperation.MULTIPLY);
 
             inpX.accGrad(dx);
-            inpT.accGrad(dt);
+            // AD-MED-18: only accGrad target when it actually requires grad
+            // (constant targets must not grow populated grad arrays)
+            if (tgt.requiresGrad) inpT.accGrad(dt);
         };
 
         return new RereDiffTensor(loss, new int[]{1}, List.of(tensor, tgt), bw, "bceLoss");
