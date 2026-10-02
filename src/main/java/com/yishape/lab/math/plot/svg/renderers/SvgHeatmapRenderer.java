@@ -4,6 +4,7 @@ import com.yishape.lab.math.linalg.IMatrix;
 import com.yishape.lab.math.plot.ChartConfig;
 import com.yishape.lab.math.plot.SeriesData;
 import com.yishape.lab.math.plot.ThemeManager;
+import com.yishape.lab.math.plot.svg.HeatmapRaster;
 import com.yishape.lab.util.Messages;
 
 import java.util.List;
@@ -41,6 +42,7 @@ public class SvgHeatmapRenderer extends AbstractSvgChartRenderer {
         int rows = matrix.getRowNum();
         int cols = matrix.getColNum();
 
+        // 色标 min/max 用原始数据
         double minValue = Double.MAX_VALUE;
         double maxValue = Double.NEGATIVE_INFINITY;
         for (int i = 0; i < rows; i++) {
@@ -51,20 +53,36 @@ public class SvgHeatmapRenderer extends AbstractSvgChartRenderer {
             }
         }
 
+        // 大数据块均值聚合（防每格一 rect 的 DOM 爆炸）
+        double[][] cellData;
+        int drawRows = rows;
+        int drawCols = cols;
+        int cap = config.maxHeatmapCells;
+        if (cap > 0 && (long) rows * cols > (long) cap * cap) {
+            cellData = HeatmapRaster.aggregate(HeatmapRaster.fromMatrix(matrix), cap, cap);
+            drawRows = cellData.length;
+            drawCols = cellData[0].length;
+        } else {
+            cellData = HeatmapRaster.fromMatrix(matrix);
+        }
+
         double colorBarWidth = Math.min(COLORBAR_MAX_WIDTH,
             Math.max(COLORBAR_MIN_WIDTH, (config.width - config.paddingLeft - config.paddingRight) / 25.0));
         double chartWidth = config.width - config.paddingLeft - config.paddingRight - colorBarWidth - 10;
         double chartHeight = config.height - config.paddingTop - config.paddingBottom;
-        double cellWidth = chartWidth / cols;
-        double cellHeight = chartHeight / rows;
+        double cellWidth = chartWidth / drawCols;
+        double cellHeight = chartHeight / drawRows;
 
         double valueRange = maxValue - minValue;
 
         // Heatmap cells
-        for (int i = 0; i < rows; i++) {
-            for (int j = 0; j < cols; j++) {
-                double value = matrix.get(i, j);
+        for (int i = 0; i < drawRows; i++) {
+            for (int j = 0; j < drawCols; j++) {
+                double value = cellData[i][j];
                 double normalized = valueRange > 0 ? (value - minValue) / valueRange : 0.5;
+                if (Double.isNaN(normalized)) {
+                    normalized = 0.5;
+                }
                 String cellColor = interpolateColor(normalized);
 
                 double x = config.paddingLeft + j * cellWidth;
@@ -79,14 +97,14 @@ public class SvgHeatmapRenderer extends AbstractSvgChartRenderer {
            .fill("none").stroke(axisColor).strokeWidth(1).done();
 
         if (xLabels != null) {
-            for (int j = 0; j < cols && j < xLabels.size(); j++) {
+            for (int j = 0; j < drawCols && j < xLabels.size(); j++) {
                 double cx = config.paddingLeft + j * cellWidth + (cellWidth - CELL_GAP) / 2;
                 svg.text(cx, config.height - config.paddingBottom + 18, xLabels.get(j))
                    .textAnchor("middle").cssClass("tick-label").done();
             }
         }
         if (yLabels != null) {
-            for (int i = 0; i < rows && i < yLabels.size(); i++) {
+            for (int i = 0; i < drawRows && i < yLabels.size(); i++) {
                 double cy = config.paddingTop + i * cellHeight + (cellHeight - CELL_GAP) / 2;
                 svg.text(config.paddingLeft - 6, cy + 4, yLabels.get(i))
                    .textAnchor("end").cssClass("tick-label").done();

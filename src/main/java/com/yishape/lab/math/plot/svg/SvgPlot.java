@@ -673,6 +673,12 @@ public class SvgPlot implements IPlot {
         return this;
     }
 
+    /** HTML 导出是否内联交互 JS（tooltip+缩放）。默认 false=严格 CSP 静态页。 */
+    public SvgPlot interactiveHtml(boolean enabled) {
+        chartConfig.interactiveHtml = enabled;
+        return this;
+    }
+
     @Override
     public SvgPlot show() {
         if (PlotHostBridge.trySendToIde(this)) {

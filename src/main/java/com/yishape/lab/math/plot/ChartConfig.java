@@ -66,6 +66,17 @@ public class ChartConfig {
      */
     public int maxScatterPoints = 5000;
 
+    /**
+     * heatmap 单边最大格子数：rows*cols 超过 maxHeatmapCells² 时块均值聚合。
+     * {@code <= 0} 表示不限制。默认 256。
+     */
+    public int maxHeatmapCells = 256;
+
+    /**
+     * HTML 导出是否内联交互 JS（tooltip+缩放）。默认 false=严格 CSP 静态页。
+     */
+    public boolean interactiveHtml = false;
+
     public ChartConfig(int width, int height) {
         this.width = width;
         this.height = height;
