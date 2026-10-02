@@ -82,10 +82,10 @@ public class SvgBarRenderer extends AbstractSvgChartRenderer {
         svg.line(cLeft, cBottom, config.width - config.paddingRight, cBottom)
            .stroke(axisColor).strokeWidth(1).done();
 
-        // Y-axis tick labels
-        for (int i = 0; i <= yTicks; i++) {
-            double val = yMax * i / yTicks;
-            double y = cBottom - i * chartHeight / yTicks;
+        // Y-axis tick labels（LOOP8：NiceTicks 1-2-5，曾线性等分产生 1.1/2.2 类刻度）
+        double[] yTickVals = com.yishape.lab.math.plot.svg.NiceTicks.linear(0, yMax, yTicks);
+        for (double val : yTickVals) {
+            double y = cBottom - (yMax > 0 ? val / yMax : 0) * chartHeight;
             svg.text(cLeft - 6, y + 4, formatTickLabel(val))
                .textAnchor("end").cssClass("tick-label").done();
             svg.line(cLeft, y, cLeft - 4, y).stroke(axisColor).strokeWidth(0.8).done();

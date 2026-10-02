@@ -480,6 +480,24 @@ public class SvgSubplotsRenderer extends AbstractSvgChartRenderer {
             // LOOP2：普通 facet 格子必须尊重 series.style（曾只用色板，styleString 在 subplots 中丢失）
             String color = cellColor(sub, idx);
 
+            // LOOP8：facet 格子补简易刻度数字（曾只有空框，sharex 无法目视验证）
+            if (!config.facetShareX || col == cols - 1) {
+                for (int tk = 0; tk <= 2; tk++) {
+                    double xv = xMin + (xMax - xMin) * tk / 2.0;
+                    double px = x + pad + (xv - xMin) / xRange * (cellW - 2 * pad);
+                    svg.text(px, y + cellH - 4, formatTickLabel(xv))
+                       .textAnchor("middle").cssClass("tick-label").fontSize(8).done();
+                }
+            }
+            if (!config.facetShareY || col == 0) {
+                for (int tk = 0; tk <= 2; tk++) {
+                    double yv = yMin + (yMax - yMin) * tk / 2.0;
+                    double py = y + cellH - pad - (yv - yMin) / yRange * (cellH - 2 * pad);
+                    svg.text(x + 4, py + 3, formatTickLabel(yv))
+                       .textAnchor("start").cssClass("tick-label").fontSize(8).done();
+                }
+            }
+
             if ("line".equals(type) || "area".equals(type)) {
                 StringBuilder path = new StringBuilder();
                 for (int i = 0; i < n; i++) {

@@ -87,8 +87,9 @@ public class SvgHeatmapRenderer extends AbstractSvgChartRenderer {
 
                 double x = config.paddingLeft + j * cellWidth;
                 double y = config.paddingTop + i * cellHeight;
-
-                svg.rect(x, y, cellWidth - CELL_GAP, cellHeight - CELL_GAP)
+                double cw = Math.max(0.4, cellWidth - CELL_GAP);
+                double ch = Math.max(0.4, cellHeight - CELL_GAP);
+                svg.rect(x, y, cw, ch)
                    .fill(cellColor).done();
             }
         }

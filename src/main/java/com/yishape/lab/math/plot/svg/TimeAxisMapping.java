@@ -43,11 +43,13 @@ public final class TimeAxisMapping {
         return new double[]{lo, hi};
     }
 
-    /** Calendar-aligned ticks: whole hours (span > 3 days uses whole days). */
+    /** Calendar-aligned ticks: whole hours (span > 3 days uses whole days); cap count to avoid label overlap. */
     public static double[] ticks(double tMin, double tMax, int targetCount) {
         if (!(tMax > tMin) || targetCount < 2) {
             return new double[]{tMin, tMax};
         }
+        // LOOP8: time labels are long — cap ticks to avoid "01-01 00:0001-01 06:00" overlap
+        targetCount = Math.min(targetCount, 6);
         double span = tMax - tMin;
         double step;
         if (span > 3 * DAY_MS) {
@@ -57,9 +59,12 @@ public final class TimeAxisMapping {
         } else {
             step = Math.max(60_000.0, Math.floor(span / targetCount / 60_000.0) * 60_000.0);
         }
+        if (step < HOUR_MS && span > 2 * HOUR_MS) {
+            step = HOUR_MS;
+        }
         double lo = Math.ceil(tMin / step) * step;
         List<Double> out = new ArrayList<>();
-        for (double t = lo; t <= tMax + 1e-3 && out.size() < 64; t += step) {
+        for (double t = lo; t <= tMax + 1e-3 && out.size() < 8; t += step) {
             out.add(t);
         }
         if (out.isEmpty()) {

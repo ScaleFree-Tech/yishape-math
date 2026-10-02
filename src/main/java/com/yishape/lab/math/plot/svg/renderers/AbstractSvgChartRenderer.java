@@ -419,12 +419,13 @@ public abstract class AbstractSvgChartRenderer {
             }
             tb.done();
         }
+        // LOOP8：jointplot/facet 子图补简易 X/Y 刻度数字（曾只有空框）
 
-        // Y tick labels
+        // Y tick labels（LOOP8：曾 tickVal=yMax-tfrac*range，导致 Y 轴数值倒置）
         for (int t = 0; t <= numYTicks; t++) {
             double tfrac = (double) t / numYTicks;
             double ty = cellBottom - pad - tfrac * (cellH - 2 * pad);
-            double tickVal = yMax - tfrac * (yMax - yMin);
+            double tickVal = yMin + tfrac * (yMax - yMin);
             svg.text(cellLeft - 3, ty, formatTickLabel(tickVal))
                .textAnchor("end").cssClass("tick-label").fontSize(8).dy(".3em").done();
         }

@@ -128,8 +128,8 @@ public class SvgJointplotRenderer extends AbstractSvgChartRenderer {
                 scatterX, scatterY, scatterW, scatterH, marginalSize, yMinP, yMaxP, yRangeP, pad, jointColor);
         } else {
         // Draw marginal on bottom (histogram - bars grow UPWARD from baseline)
-        int bins = Math.min(20, xData.length / 3);
-        bins = Math.max(bins, 2);
+        // LOOP8：小样本 bins 过少会变成整块色块——最少 4 档且限制柱高
+        int bins = Math.min(16, Math.max(4, xData.length / 2));
         double binW = scatterW / bins;
         double[] xCounts = new double[bins];
         for (double v : xData) {
@@ -146,12 +146,11 @@ public class SvgJointplotRenderer extends AbstractSvgChartRenderer {
             double barHeight = (xMaxCount > 0) ? xCounts[b] / xMaxCount * margBarH : 0;
             double bx = scatterX + b * binW;
             double by = histBaselineY;
-            svg.rect(bx, by, binW - 1, barHeight).fill(jointColor).opacity(0.6).done();
+            svg.rect(bx, by, Math.max(1, binW - 2), barHeight).fill(jointColor).opacity(0.45).done();
         }
 
         // Draw marginal on right (histogram - bars grow RIGHTWARD from baseline)
-        int binsY = Math.min(20, yData.length / 3);
-        binsY = Math.max(binsY, 2);
+        int binsY = Math.min(16, Math.max(4, yData.length / 2));
         double binH = scatterH / binsY;
         double[] yCounts = new double[binsY];
         for (double v : yData) {
