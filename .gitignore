@@ -24,4 +24,6 @@ yishape-math.code-workspace
 *.dll
 *.so
 *.dylib
+__pycache__/
+*.pyc
 
