@@ -9,14 +9,14 @@ import com.yishape.lab.math.compute.ops.UniversalOperation;
 import com.yishape.lab.util.YishapeLogger;
 
 /**
- * Unified vmap dispatch facade. Detects GPU / HPC / SIMD availability and
+ * Unified vmap dispatch facade. Detects SIMD availability and
  * delegates operations to the fastest available backend.
  *
  * <p>Pattern mirrors {@link com.yishape.lab.math.compute.FloatVectorComputer}:
  * lazy-singleton instantiation, fast-path caching, and a {@code fetchVMap} method
  * that resolves the best backend per invocation based on data size.
  *
- * <p>Dispatch chain: GPU → HPC → SIMD → SISD.
+ * <p>Dispatch chain: SIMD → SISD (per-op GPU removed 2026-10-06).
  *
  * @author lteb2
  */
@@ -32,7 +32,6 @@ public class VMap implements IVMap, Serializable {
     private static volatile SisdVMap sisd;
 
     // ---- cached availability flags ----
-    private static volatile Boolean gpuSupported;
 
     // ---- cached resolved base (best of HPC/SIMD/SISD) ----
     private static volatile IVMap resolvedBase;
@@ -46,12 +45,6 @@ public class VMap implements IVMap, Serializable {
 
     // ---- detection ----
 
-    private static boolean checkIfGpuSupported() {
-        if (gpuSupported == null) {
-            gpuSupported = ComputerConfig.checkIfGPUSupported();
-        }
-        return gpuSupported;
-    }
 
     private static boolean checkIfSimdSupported() {
         return ComputerConfig.checkIfSIMDSupported();

@@ -22,23 +22,10 @@ public class SIMDSupportTest {
         // The absence of an exception IS the test assertion.
     }
     
-    /**
-     * 测试在没有Aparapi库的情况下，checkIfGPUSupported方法是否能正确返回false
-     * 而不是抛出NoClassDefFoundError异常
-     */
-    @Test
-    public void testGPUSupportWithoutAparapi() {
-        // checkIfGPUSupported must execute without throwing.
-        // Returns true when GPU runtime available, false otherwise.
-        // JUnit naturally fails the test if any exception is thrown.
-        boolean supported = ComputerConfig.checkIfGPUSupported();
-        // Return value is a primitive boolean — always valid. No assertion needed.
-        // The absence of an exception IS the test assertion.
-    }
     
     /**
      * 测试DoubleVectorComputer类是否能正常初始化
-     * 而不会因为SIMD或GPU支持检测而抛出异常
+     * 而不会因为SIMD支持检测而抛出异常
      */
     @Test
     public void testDoubleVectorComputerInitialization() {

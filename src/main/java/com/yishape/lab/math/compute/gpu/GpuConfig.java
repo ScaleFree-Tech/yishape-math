@@ -13,26 +13,6 @@ package com.yishape.lab.math.compute.gpu;
 public final class GpuConfig {
     private GpuConfig() {}
 
-    /**
-     * Opportunistic GPU float compute (flat GEMM / elementwise / activation
-     * attempts inside CPU paths) is OPT-IN, default OFF.
-     *
-     * <p>2026-10-05 evidence (yishape-dl YsdDeterminismProbeTest /
-     * CrossModelChaosProbeTest): with these attempts enabled, full model
-     * forwards return nondeterministic garbage (MiniLM sums -66..+85 vs ORT
-     * ground truth -12.536870); {@code GpuSwitch.disable()} restores
-     * bit-stable outputs matching ORT. Isolated GEMM probes (f32, f64
-     * transpose, interleaved shapes, fixed identities) are all stable — the
-     * corruption is cross-call state in the native GPU backend under mixed
-     * workloads (yishape_math_gpu workstream). GPU training via TrainerProxy
-     * is a separate stack and unaffected. Enable with
-     * {@code -Dyishape.gpu=true} once the native backend is fixed and
-     * guarded (护栏先行).
-     */
-    public static boolean allowAttempts() {
-        return GpuSwitch.isEnabled()
-            && Boolean.parseBoolean(System.getProperty("yishape.gpu", "false"));
-    }
 
     /**
      * Whole-graph GPU execution gate (YSGP graph execution / cached step /
@@ -45,49 +25,13 @@ public final class GpuConfig {
         return GpuSwitch.isEnabled();
     }
 
-    public static long gemmMinFlops() {
-        return parseLong("yishape.gpu.gemm.minFlops", 1_000_000L);
-    }
 
-    public static long elementwiseMinElements() {
-        return parseLong("yishape.gpu.elementwise.minElements", 100_000L);
-    }
 
-    public static long activationMinElements() {
-        return parseLong("yishape.gpu.activation.minElements", 100_000L);
-    }
 
-    public static long reduceMinElements() {
-        return parseLong("yishape.gpu.reduce.minElements", 10_000L);
-    }
 
-    public static long layernormMinElements() {
-        return parseLong("yishape.gpu.layernorm.minElements", 10_000L);
-    }
 
-    public static long batchnormMinElements() {
-        return parseLong("yishape.gpu.batchnorm.minElements", 10_000L);
-    }
 
-    public static long im2colMinElements() {
-        return parseLong("yishape.gpu.im2col.minElements", 100_000L);
-    }
 
-    /**
-     * Maximum number of f64 elements per GPU buffer. GPU stores data as f32
-     * (4 bytes/element), so this translates to maxBufferElements × 4 bytes.
-     * <p>
-     * The real limit is {@code max_storage_buffer_binding_size} (typically
-     * 128 MB = 134,217,728 bytes on consumer GPUs), NOT {@code max_buffer_size}
-     * (256 MB). A buffer that fits in allocation may still be rejected at
-     * bind-group creation time if it exceeds the storage binding cap.
-     * <p>
-     * Default 32M elements × 4 bytes = 128 MB, right at the typical storage
-     * binding limit. Set via {@code -Dyishape.gpu.maxBufferElements=N}.
-     */
-    public static long maxBufferElements() {
-        return parseLong("yishape.gpu.maxBufferElements", 32_000_000L);
-    }
 
     /**
      * Returns the user-configured GPU memory budget in bytes from system property.

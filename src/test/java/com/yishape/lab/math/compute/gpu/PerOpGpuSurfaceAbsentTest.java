@@ -35,9 +35,36 @@ public class PerOpGpuSurfaceAbsentTest {
     }
 
     @Test
+    void perOpTryMethodsGoneFromOptionalRuntime() throws Exception {
+        Class<?> rt = Class.forName("com.yishape.lab.math.compute.gpu.GpuOptionalRuntime");
+        for (String m : new String[]{
+                "tryMatMul", "tryFlatMatMul", "tryAdd", "trySub", "tryMul", "tryDiv",
+                "tryRelu", "tryGelu", "trySigmoid", "tryTanh", "tryReduce",
+                "tryLayerNorm", "tryBatchNorm", "tryIm2col", "tryGather",
+                "tryFloatMatMul", "tryFloatFlatMatMul", "tryFloatAdd", "tryFloatRelu",
+                "tryFloatExp", "tryFloatReduce", "tryFloatActivation", "tryFloatSigmoid"}) {
+            for (var method : rt.getDeclaredMethods()) {
+                if (method.getName().equals(m)) {
+                    throw new AssertionError("per-op method still present: " + m);
+                }
+            }
+        }
+    }
+
+    @Test
     void wholeGraphSurfaceStillPresent() throws Exception {
         // Migration keeps the whole-graph bridge — must NOT be deleted
-        Class.forName("com.yishape.lab.math.compute.gpu.GpuOptionalRuntime");
+        Class<?> rt = Class.forName("com.yishape.lab.math.compute.gpu.GpuOptionalRuntime");
+        for (String m : new String[]{
+                "isGpuAvailable", "tryExecuteGraph", "tryExecuteGraphBinary",
+                "tryExecuteCachedStep", "tryExecuteCachedStepWithAdamRaw",
+                "tryDownloadAdamWeightsRaw", "isGpuCacheWarm"}) {
+            boolean found = false;
+            for (var method : rt.getDeclaredMethods()) {
+                if (method.getName().equals(m)) { found = true; break; }
+            }
+            if (!found) throw new AssertionError("whole-graph method missing: " + m);
+        }
         Class.forName("com.yishape.lab.math.autodiff.graph.GpuGraphExecutor");
     }
 }

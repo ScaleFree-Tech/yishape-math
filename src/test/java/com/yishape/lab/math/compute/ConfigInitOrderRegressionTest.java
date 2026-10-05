@@ -63,17 +63,6 @@ public class ConfigInitOrderRegressionTest {
         assertEquals(0, GpuGraphExecutor.minElements());
     }
 
-    @Test
-    void computerConfigUseGpuTakesEffectAfterClassLoad() {
-        assertTrue(ComputerConfig.useGpu(), "default should be true");
-
-        System.setProperty("yishape.math.use.gpu", "false");
-        assertFalse(ComputerConfig.useGpu(),
-            "setProperty after class-load must take effect");
-
-        System.setProperty("yishape.math.use.gpu", "true");
-        assertTrue(ComputerConfig.useGpu());
-    }
 
     @Test
     void computerConfigUseSimdTakesEffectAfterClassLoad() {

@@ -734,15 +734,15 @@ public class ComprehensiveComputeTest {
 
     @Test
     @Timeout(value = 10)
-    public void testComputerConfigCheckIfGPUSupported() {
+    public void testGpuOptionalRuntimeIsGpuAvailable() {
         TestResult.Recorder recorder = new TestResult.Recorder("compute", "test_docs/results");
         TestResult r = recorder.record("config", "check_gpu_supported");
         try {
-            boolean result = ComputerConfig.checkIfGPUSupported();
+            boolean result = com.yishape.lab.math.compute.gpu.GpuOptionalRuntime.isGpuAvailable();
             // Only verify it does not throw an exception; do not verify true/false
-            r.pass("checkIfGPUSupported() returned " + result + " without exception");
+            r.pass("isGpuAvailable() returned " + result + " without exception");
         } catch (Exception e) {
-            r.fail("checkIfGPUSupported() threw exception: " + e.getMessage());
+            r.fail("isGpuAvailable() threw exception: " + e.getMessage());
             throw e;
         } finally {
             recorder.writeToFile();
