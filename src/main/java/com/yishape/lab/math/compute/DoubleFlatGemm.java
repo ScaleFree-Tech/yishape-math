@@ -1,9 +1,6 @@
 package com.yishape.lab.math.compute;
 
 import com.yishape.lab.math.compute.hpc.HpcGemm;
-import com.yishape.lab.math.compute.gpu.GpuConfig;
-import com.yishape.lab.math.compute.gpu.GpuGemm;
-import com.yishape.lab.math.compute.gpu.GpuOptionalRuntime;
 import com.yishape.lab.util.YishapeLogger;
 
 import java.lang.invoke.MethodHandle;
@@ -71,15 +68,7 @@ public final class DoubleFlatGemm {
     public static double[] flatMmul(double[] a, int m, int k, double[] b, int n) {
         boolean logFine = log.isDebugEnabled();
         double[] c = new double[m * n];
-        // 0. Try GPU first (fastest when available)
-        if (GpuGemm.tryFlatMatMul(a, b, c, m, k, n)) {
-            if (logFine) log.debug("flatMmul GPU [{},{}]@[{},{}]  flops={}", m, k, k, n, (long) m * n * k);
-            return c;
-        }
-        if (logFine) {
-            log.debug("flatMmul GPU skip [{},{}]@[{},{}] flops={} allow={} avail={}",
-                m, k, k, n, (long) m * n * k, GpuConfig.allowAttempts(), GpuOptionalRuntime.isGpuAvailable());
-        }
+        // (per-op GPU tier removed 2026-10-06 — HPC→SIMD→scalar is the chain)
         // 1. Try HPC native
         if (HpcGemm.tryFlatDgemm(m, n, k, a, b, c)) {
             if (logFine) log.debug("flatMmul HPC [{},{}]@[{},{}]", m, k, k, n);
@@ -111,12 +100,8 @@ public final class DoubleFlatGemm {
     public static double[] flatMmulTransp(double[] a, int m, int k, double[] b, int n, int transp) {
         boolean logFine = log.isDebugEnabled();
         double[] c = new double[m * n];
-        // 0. Try GPU first
-        if (GpuGemm.tryFlatMatMulTransp(a, b, c, m, k, n, transp)) {
-            if (logFine) log.debug("flatMmulTransp GPU [{},{}]@[{},{}] transp={}", m, k, k, n, transp);
-            return c;
-        }
-        // 1. If no transpose needed, use full GPU → HPC → SIMD → scalar dispatch
+        // (per-op GPU tier removed 2026-10-06)
+        // 1. If no transpose needed, use full HPC → SIMD → scalar dispatch
         if (transp == 0) {
             return flatMmul(a, m, k, b, n);
         }
@@ -179,18 +164,7 @@ public final class DoubleFlatGemm {
         int mk = m * k;
         int kn = k * n;
         int mn = m * n;
-        // 0. Try GPU per-batch (fastest when available)
-        if (GpuConfig.allowAttempts() && GpuOptionalRuntime.isGpuAvailable()) {
-            boolean allGpu = true;
-            for (int bi = 0; bi < batch; bi++) {
-                if (!GpuGemm.tryFlatMatMul(a, bi * mk, m, k, b, bi * kn, n, c, bi * mn)) {
-                    allGpu = false;
-                    break;
-                }
-            }
-            if (allGpu) return c;
-            java.util.Arrays.fill(c, 0.0);
-        }
+        // (per-op GPU tier removed 2026-10-06)
         // 1. Try HPC batch native
         if (HpcGemm.tryFlatDgemmBatch(batch, m, n, k, a, b, c)) {
             return c;
@@ -218,11 +192,7 @@ public final class DoubleFlatGemm {
      */
     public static void flatMmul(double[] a, int m, int k, double[] b, int n, double[] out) {
         boolean logFine = log.isDebugEnabled();
-        // 0. Try GPU first
-        if (GpuGemm.tryFlatMatMul(a, b, out, m, k, n)) {
-            if (logFine) log.debug("flatMmul(out) GPU [{},{}]@[{},{}]", m, k, k, n);
-            return;
-        }
+        // (per-op GPU tier removed 2026-10-06)
         // 1. Try HPC native
         if (HpcGemm.tryFlatDgemm(m, n, k, a, b, out)) {
             if (logFine) log.debug("flatMmul(out) HPC [{},{}]@[{},{}]", m, k, k, n);

@@ -145,7 +145,7 @@ public interface IVMap extends Serializable {
      * Convolution weights can then be multiplied with the result via
      * {@link #batchMatmul} for batched convolution.
      *
-     * @param input  flat array of length C*H*W (channel-major within sample)
+     * @param input  flat array of length H*W*C (NHWC within sample)
      * @param C      input channels
      * @param H      input height
      * @param W      input width
@@ -153,7 +153,8 @@ public interface IVMap extends Serializable {
      * @param kW     kernel width
      * @param stride convolution stride
      * @param pad    zero-padding size
-     * @return column matrix of shape C*kH*kW × outH*outW, row-major flat
+     * @return column matrix of shape kH*kW*C × outH*outW, row-major flat,
+     *         tap order (kh, kw, c) — NHWC-native
      */
     float[] im2col(float[] input, int C, int H, int W, int kH, int kW, int stride, int pad);
 

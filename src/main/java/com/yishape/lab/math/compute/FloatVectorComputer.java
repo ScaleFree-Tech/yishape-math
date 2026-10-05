@@ -20,17 +20,15 @@ public class FloatVectorComputer implements IFloatVectorComputer,Serializable {
     private static final YishapeLogger log = YishapeLogger.getLogger(FloatVectorComputer.class);
 
 
-    private static volatile IFloatVectorComputer gpu = null;
     private static volatile IFloatVectorComputer simd = null;
     private static volatile IFloatVectorComputer sisd = null;
 
     private static volatile Boolean ifSIMDSupported = null;
-    private static volatile Boolean ifGPUSupported = null;
 
     /** Cached base computer (SIMD or SISD) to avoid repeated dispatch after first resolution. */
     private static volatile IFloatVectorComputer resolvedBase = null;
 
-    /** Lock for one-time initialization of computer backends (SIMD/GPU). */
+    /** Lock for one-time initialization of computer backends (SIMD). */
     private static final Object INIT_LOCK = new Object();
 
     static {
@@ -57,50 +55,29 @@ public class FloatVectorComputer implements IFloatVectorComputer,Serializable {
         return result;
     }
 
-    /**
-     * 检查是否支持GPU，延迟检测
-     *
-     * @return
-     */
-    private static boolean checkIfGPUSupported() {
-        Boolean result = ifGPUSupported;
-        if (result == null) {
-            synchronized (INIT_LOCK) {
-                if (ifGPUSupported == null) {
-                    ifGPUSupported = ComputerConfig.checkIfGPUSupported();
-                }
-                result = ifGPUSupported;
-            }
-        }
-        return result;
-    }
 
     /**
      * 基于数据的规模和配置选择合适的计算器
      *
-     * <p>Dispatch chain: GPU → SIMD → SISD.
-     * GPU layer wraps the chosen SIMD/SISD computer as delegate;
-     * when GPU is unavailable or disabled, all GPU attempts short-circuit
-     * via {@link com.yishape.lab.math.compute.gpu.GpuConfig#allowAttempts()}.
+     * <p>Dispatch chain: SIMD → SISD (per-op GPU layer removed 2026-10-06).
      *
      * @param size data size for threshold-based dispatch
      * @return appropriate computer instance
      */
     private IFloatVectorComputer fetchComputer(long size) {
-        // Fast path: return cached base computer for non-GPU operations
+        // (per-op GPU wrap removed 2026-10-06 — SIMD→SISD is the only chain)
+        // Fast path: return cached base computer
         IFloatVectorComputer base = resolvedBase;
-        if (base != null && !(ComputerConfig.useGpu() && checkIfGPUSupported()
-                && size > ComputerConfig.GPU_VECTOR_THRESHOLD)) {
+        if (base != null) {
             return base;
         }
 
-        // Slow path: synchronized one-time initialization of SIMD/GPU backends.
+        // Slow path: synchronized one-time initialization of SIMD backend.
         // Double-checked locking with volatile fields for safe publication.
         synchronized (INIT_LOCK) {
             // Re-check after acquiring lock — another thread may have initialized
             IFloatVectorComputer baseComputer = resolvedBase;
-            if (baseComputer != null && !(ComputerConfig.useGpu() && checkIfGPUSupported()
-                    && size > ComputerConfig.GPU_VECTOR_THRESHOLD)) {
+            if (baseComputer != null) {
                 return baseComputer;
             }
 
@@ -131,28 +108,6 @@ public class FloatVectorComputer implements IFloatVectorComputer,Serializable {
                 baseComputer = sisd;
             }
             resolvedBase = baseComputer;
-
-            // Step 2: wrap with GPU if available and enabled
-            if (ComputerConfig.useGpu() && checkIfGPUSupported() && size > ComputerConfig.GPU_VECTOR_THRESHOLD) {
-                if (gpu == null) {
-                    try {
-                        Class<?> gpuClass = Class.forName("com.yishape.lab.math.compute.GPUFloatComputer");
-                        gpu = (IFloatVectorComputer) gpuClass
-                                .getDeclaredConstructor(IFloatVectorComputer.class)
-                                .newInstance(baseComputer);
-                        log.info("GPU float computer initialized, wrapping {}",
-                                simd != null ? "SIMD" : "SISD");
-                    } catch (Throwable t) {
-                        log.debug("GPU float computer unavailable: {}", t.toString());
-                        ifGPUSupported = false;
-                        gpu = null;
-                    }
-                }
-                if (gpu != null) {
-                    return gpu;
-                }
-            }
-
             return baseComputer;
         }
     }

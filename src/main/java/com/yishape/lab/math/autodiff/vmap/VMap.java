@@ -28,7 +28,6 @@ public class VMap implements IVMap, Serializable {
     public static final VMap INSTANCE = new VMap();
 
     // ---- lazy singletons ----
-    private static volatile GpuVMap gpu;
     private static volatile SimdVMap simd;
     private static volatile SisdVMap sisd;
 
@@ -61,35 +60,13 @@ public class VMap implements IVMap, Serializable {
     // ---- dispatch ----
 
     private IVMap fetchVMap(long totalElements) {
-        // Fast path: resolved base cached, GPU not applicable
+        // (per-op GPU dispatch removed 2026-10-06 — CPU base is the only path)
         IVMap baseImpl = resolvedBase;
-        if (baseImpl != null
-                && !(ComputerConfig.useGpu() && checkIfGpuSupported()
-                     && totalElements > VMapConfig.gpuVMapThreshold())) {
+        if (baseImpl != null) {
             return baseImpl;
         }
-
-        // Resolve base: SIMD → SISD (HPC DL 裁撤)
         IVMap bestBase = resolveBase();
         resolvedBase = bestBase;
-
-        // Wrap with GPU if eligible
-        if (ComputerConfig.useGpu() && checkIfGpuSupported()
-                && totalElements > VMapConfig.gpuVMapThreshold()) {
-            if (gpu == null) {
-                synchronized (VMap.class) {
-                    if (gpu == null) {
-                        gpu = new GpuVMap(bestBase);
-                        log.info("GPU VMap initialized, wrapping {}",
-                            bestBase instanceof SimdVMap ? "SIMD" : "SISD");
-                    }
-                }
-            }
-            if (gpu != null) {
-                return gpu;
-            }
-        }
-
         return bestBase;
     }
 

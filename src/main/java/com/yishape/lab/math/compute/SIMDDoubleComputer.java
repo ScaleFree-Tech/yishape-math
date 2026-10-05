@@ -1,6 +1,5 @@
 package com.yishape.lab.math.compute;
 
-import static com.yishape.lab.math.compute.gpu.GpuReduce.PROD;
 import com.yishape.lab.math.compute.hpc.HpcGemm;
 import com.yishape.lab.math.compute.hpc.HpcGemm;
 import com.yishape.lab.math.compute.ops.BinaryOperation;

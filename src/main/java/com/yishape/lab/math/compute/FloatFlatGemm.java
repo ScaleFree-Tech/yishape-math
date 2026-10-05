@@ -1,7 +1,5 @@
 package com.yishape.lab.math.compute;
 
-import com.yishape.lab.math.compute.gpu.GpuConfig;
-import com.yishape.lab.math.compute.gpu.GpuOptionalRuntime;
 import com.yishape.lab.math.compute.hpc.HpcGemm;
 import com.yishape.lab.math.compute.hpc.HpcConfig;
 import com.yishape.lab.math.compute.hpc.HpcOptionalRuntime;
@@ -82,22 +80,12 @@ public final class FloatFlatGemm {
      * ║  This is the SINGLE entry point for ALL f32 GEMM in inference.  ║
      * ╚══════════════════════════════════════════════════════════════════╝
      * C[m×n] = A[m×k] @ B[k×n], all row-major flat float[] arrays.
-     * Dispatch: GPU f32 → HPC f32 sgemm → HPC f64 dgemm → SIMD → scalar.
+     * Dispatch: HPC f32 sgemm → HPC f64 dgemm → SIMD → scalar (GPU tier removed 2026-10-06).
      */
     public static float[] flatMmul(float[] a, int m, int k, float[] b, int n) {
         boolean logFine = log.isDebugEnabled();
         float[] c = new float[m * n];
-        // 0. Try GPU f32 directly (check buffer size first — wgpu panics if exceeded)
-        long maxBufferElems = GpuConfig.maxBufferElements();
-        long maxElems = Math.max(Math.max((long)m*k, (long)k*n), (long)m*n);
-        if (GpuConfig.allowAttempts() && GpuOptionalRuntime.isGpuAvailable()
-                && maxElems <= maxBufferElems) {
-            float[] gpuResult = GpuOptionalRuntime.tryFloatFlatMatMul(a, b, m, k, n);
-            if (gpuResult != null) {
-                if (logFine) log.debug("flatMmul GPU f32 [{},{}]@[{},{}]", m, k, k, n);
-                return gpuResult;
-            }
-        }
+        // (per-op GPU tier removed 2026-10-06 — HPC→SIMD→scalar is the chain)
         // 1. Try HPC native f32 sgemm (unconditional, matching DoubleFlatGemm).
         if (HpcGemm.tryFlatSgemm(m, n, k, a, b, c)) {
             if (logFine) log.debug("flatMmul HPC f32 [{},{}]@[{},{}]", m, k, k, n);
@@ -139,17 +127,7 @@ public final class FloatFlatGemm {
     public static float[] flatMmulTransp(float[] a, int m, int k, float[] b, int n, int transp) {
         boolean logFine = log.isDebugEnabled();
         float[] c = new float[m * n];
-        // 0. Try GPU via double bridge (no native f32 transpose path yet)
-        if (GpuConfig.allowAttempts() && GpuOptionalRuntime.isGpuAvailable()) {
-            double[] da = toDouble(a);
-            double[] db = toDouble(b);
-            double[] dc = GpuOptionalRuntime.tryFlatMatMulTransp(da, db, m, k, n, transp);
-            if (dc != null) {
-                toFloatInPlace(dc, c);
-                if (logFine) log.debug("flatMmulTransp GPU f64 bridge [{},{}]@[{},{}] transp={}", m, k, k, n, transp);
-                return c;
-            }
-        }
+        // (per-op GPU tier removed 2026-10-06)
         // 1. Try HPC native f32 sgemm with transpose
         if (HpcGemm.tryFlatSgemmTransp(m, n, k, a, b, c, transp & 1, (transp >> 1) & 1)) {
             return c;
@@ -229,19 +207,7 @@ public final class FloatFlatGemm {
                                  float[] c, int cOff) {
         boolean logFine = log.isDebugEnabled();
         int mn = m * n;
-        // 0. Try GPU f32 directly (write into c at cOff)
-        if (cOff == 0 && GpuConfig.allowAttempts() && GpuOptionalRuntime.isGpuAvailable()) {
-            long maxBufferElems = GpuConfig.maxBufferElements();
-            long maxElems = Math.max(Math.max((long) m * k, (long) k * n), (long) m * n);
-            if (maxElems <= maxBufferElems) {
-                float[] gpuResult = GpuOptionalRuntime.tryFloatFlatMatMul(a, b, m, k, n);
-                if (gpuResult != null) {
-                    System.arraycopy(gpuResult, 0, c, 0, mn);
-                    if (logFine) log.debug("flatMmul(out) GPU f32 [{},{}]@[{},{}]", m, k, k, n);
-                    return;
-                }
-            }
-        }
+        // (per-op GPU tier removed 2026-10-06)
         // 1. Try HPC native f32 sgemm directly into c
         if (cOff == 0 && HpcGemm.tryFlatSgemm(m, n, k, a, b, c)) {
             if (logFine) log.debug("flatMmul(out) HPC f32 [{},{}]@[{},{}]", m, k, k, n);
@@ -269,7 +235,7 @@ public final class FloatFlatGemm {
                 // fall through to scalar
             }
         }
-        // 4. Scalar fallback — GPU/HPC may have partially written c[cOff..] before
+        // 4. Scalar fallback — HPC may have partially written c[cOff..] before
         // failing; scalar path accumulates with +=, so stale elements would double-count.
         if (logFine) log.debug("flatMmul(out) SCALAR [{},{}]@[{},{}]", m, k, k, n);
         java.util.Arrays.fill(c, cOff, cOff + mn, 0.0f);
@@ -278,7 +244,7 @@ public final class FloatFlatGemm {
 
     /**
      * Batch flat GEMM: for each b, C_b[m×n] = A_b[m×k] @ B_b[k×n].
-     * Dispatch: GPU per-batch → SIMD batch → per-batch scalar.
+     * Dispatch: HPC batch sgemm → SIMD batch → per-batch scalar.
      */
     public static float[] flatMmulBatched(float[] a, float[] b,
                                           int batch, int m, int k, int n) {
@@ -286,26 +252,7 @@ public final class FloatFlatGemm {
         int mk = m * k;
         int kn = k * n;
         int mn = m * n;
-        // 0. Try GPU per-batch (fastest when available)
-        if (GpuConfig.allowAttempts() && GpuOptionalRuntime.isGpuAvailable()) {
-            boolean allGpu = true;
-            for (int bi = 0; bi < batch; bi++) {
-                float[] aSlice = (bi == 0 && mk == a.length) ? a :
-                    java.util.Arrays.copyOfRange(a, bi * mk, bi * mk + mk);
-                float[] bSlice = (bi == 0 && kn == b.length) ? b :
-                    java.util.Arrays.copyOfRange(b, bi * kn, bi * kn + kn);
-                float[] gpuResult = GpuOptionalRuntime.tryFloatFlatMatMul(aSlice, bSlice, m, k, n);
-                if (gpuResult != null) {
-                    System.arraycopy(gpuResult, 0, c, bi * mn, mn);
-                } else {
-                    allGpu = false;
-                    break;
-                }
-            }
-            if (allGpu) return c;
-            // GPU failed mid-batch — reset and fall through
-            java.util.Arrays.fill(c, 0.0f);
-        }
+        // (per-op GPU tier removed 2026-10-06)
         // 1. Try HPC native f32 batch sgemm
         if (HpcGemm.tryFlatSgemmBatch(batch, m, n, k, a, b, c)) {
             return c;

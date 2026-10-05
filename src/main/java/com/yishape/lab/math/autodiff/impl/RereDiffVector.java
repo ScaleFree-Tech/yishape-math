@@ -395,7 +395,8 @@ public class RereDiffVector implements IDiffVector, Serializable {
 
     /**
      * Proxy to {@link IDiffTensor#conv2d(IDiffTensor, IDiffTensor, int, int, int)}.
-     * Reshapes this 1-D vector to [N,C,H,W], performs conv2d, and reshapes back.
+     * Reshapes this 1-D vector to the given 4-D NHWC shape [N,H,W,C], performs conv2d
+     * (weight [M,kH,kW,C], output [N,outH,outW,M]), and reshapes the output back to 1-D.
      */
     public IDiffVector conv2d(IDiffVector weight, IDiffVector bias,
                                int[] inShape, int stride, int padding, int dilation) {

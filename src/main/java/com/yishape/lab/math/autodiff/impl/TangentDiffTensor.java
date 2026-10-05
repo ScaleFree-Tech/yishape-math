@@ -6,7 +6,6 @@ import com.yishape.lab.math.linalg.tensor.IFloatTensor;
 import com.yishape.lab.math.linalg.tensor.RereFloatTensor;
 import com.yishape.lab.math.linalg.tensor.ITensor;
 import com.yishape.lab.math.compute.FloatVectorComputer;
-import com.yishape.lab.math.compute.gpu.GpuActivation;
 import com.yishape.lab.math.compute.ops.BinaryOperation;
 import com.yishape.lab.math.compute.ops.UniversalOperation;
 import com.yishape.lab.math.compute.ops.ReduceOperation;

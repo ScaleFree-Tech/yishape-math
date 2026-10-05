@@ -168,10 +168,15 @@ public class GpuCacheTest {
         assertArrayEquals(grad1_b, grad2_b, 1e-10f,
             "Cached execution should produce same gradients");
 
-        // b's gradient should be C (each b[i] contributes to C sum columns)
+        // §7e broadcast contract (DiffTensorUtil.flatIndexFromBroadcast): rank-1
+        // b[B] right-aligns to the LAST dim and tiles via modulo — b[k] is read at
+        // column (k % B) for k < C. So each b[k<C] is consumed by all B rows
+        // (grad = B), and b[k>=C] is never read (grad = 0). The old expectation
+        // (grad=C per row) described the removed first-dim left-align heuristic.
         for (int i = 0; i < B; i++) {
-            assertEquals(C, grad1_b[i], 1e-10,
-                "grad_b[" + i + "] should be C=" + C + " for sum over dim 1");
+            double expected = (i < C) ? B : 0;
+            assertEquals(expected, grad1_b[i], 1e-10,
+                "grad_b[" + i + "] under §7e right-align broadcast (B=" + B + ", C=" + C + ")");
         }
     }
 }
