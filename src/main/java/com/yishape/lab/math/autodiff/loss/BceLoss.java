@@ -4,7 +4,6 @@ import com.yishape.lab.math.compute.FloatVectorComputer;
 import com.yishape.lab.math.compute.ops.BinaryOperation;
 import com.yishape.lab.math.compute.ops.ReduceOperation;
 import com.yishape.lab.math.compute.ops.UniversalOperation;
-import com.yishape.lab.math.compute.gpu.GpuActivation;
 import com.yishape.lab.math.autodiff.IDiffTensor;
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 import com.yishape.lab.math.autodiff.impl.ConstantDiffTensor;
@@ -48,15 +47,13 @@ public final class BceLoss {
 
         // Vectorized forward: lossPerElem = -y*log(p) - (1-y)*log(1-p)
         final float[] logP;
-        float[] logPTemp = GpuActivation.tryFloatLog(clamped);
-        if (logPTemp == null) logPTemp = vc.universalOperate(clamped, UniversalOperation.LOG, 0);
+        float[] logPTemp = vc.universalOperate(clamped, UniversalOperation.LOG, 0);
         logP = logPTemp;
 
         float[] pMinus1 = vc.binaryOperate(clamped, 1.0f, BinaryOperation.SUBTRACT);
         float[] oneMinusP = vc.binaryOperate(pMinus1, -1.0f, BinaryOperation.MULTIPLY);
         final float[] logOneMinusP;
-        float[] logOneMinusPTemp = GpuActivation.tryFloatLog(oneMinusP);
-        if (logOneMinusPTemp == null) logOneMinusPTemp = vc.universalOperate(oneMinusP, UniversalOperation.LOG, 0);
+        float[] logOneMinusPTemp = vc.universalOperate(oneMinusP, UniversalOperation.LOG, 0);
         logOneMinusP = logOneMinusPTemp;
 
         float[] yTimesLogP = vc.binaryOperate(td, logP, BinaryOperation.MULTIPLY);

@@ -1,6 +1,5 @@
 package com.yishape.lab.math.autodiff.loss;
 
-import com.yishape.lab.math.compute.gpu.GpuActivation;
 
 /**
  * Pure-Java (SISD) CTC Loss forward-backward implementation.
@@ -69,19 +68,10 @@ public final class CtcLossJava {
         }
 
         // --- y = exp(logProbs), pre-computed once ---
-        // Try GPU activation first (GPU→SIMD→SISD fallback inside GpuActivation).
-        // For typical CTC sizes (T*C potentially large for long sequences),
-        // the GPU dispatch overhead is amortized. Falls back to SISD if GPU
-        // unavailable or array below activationMinElements threshold.
-        double[] y = GpuActivation.tryExp(logProbs);
-        if (y == null) {
-            // SISD fallback: GpuActivation returned null (GPU unavailable or
-            // array below threshold). This is the correct fallback path —
-            // replacing the raw loop with an accelerated call would be wrong.
-            y = new double[tc];
-            for (int i = 0; i < tc; i++) {
-                y[i] = Math.exp(logProbs[i]);
-            }
+        // (per-op GPU dispatch removed 2026-10-06 — SISD is the only path)
+        double[] y = new double[tc];
+        for (int i = 0; i < tc; i++) {
+            y[i] = Math.exp(logProbs[i]);
         }
 
         // --- forward (alpha) ---

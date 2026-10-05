@@ -4,7 +4,6 @@ import com.yishape.lab.math.compute.FloatVectorComputer;
 import com.yishape.lab.math.compute.ops.BinaryOperation;
 import com.yishape.lab.math.compute.ops.ReduceOperation;
 import com.yishape.lab.math.compute.ops.UniversalOperation;
-import com.yishape.lab.math.compute.gpu.GpuActivation;
 import com.yishape.lab.math.autodiff.IDiffTensor;
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 import com.yishape.lab.math.autodiff.impl.ConstantDiffTensor;
@@ -36,8 +35,7 @@ public final class BceWithLogitsLoss {
         FloatVectorComputer vc = new FloatVectorComputer();
 
         // posPart = relu(x)
-        float[] posPart = GpuActivation.tryFloatRelu(xd);
-        if (posPart == null) posPart = vc.universalOperate(xd, UniversalOperation.RELU, 0);
+        float[] posPart = vc.universalOperate(xd, UniversalOperation.RELU, 0);
 
         // xTarget = x * t
         float[] xTarget = vc.binaryOperate(xd, td, BinaryOperation.MULTIPLY);
@@ -49,15 +47,13 @@ public final class BceWithLogitsLoss {
         float[] negAbsX = vc.binaryOperate(absX, -1.0f, BinaryOperation.MULTIPLY);
 
         // expNegAbsX = exp(-|x|)
-        float[] expNegAbsX = GpuActivation.tryFloatExp(negAbsX);
-        if (expNegAbsX == null) expNegAbsX = vc.universalOperate(negAbsX, UniversalOperation.EXP, 0);
+        float[] expNegAbsX = vc.universalOperate(negAbsX, UniversalOperation.EXP, 0);
 
         // log1pArg = 1 + exp(-|x|)
         float[] log1pArg = vc.binaryOperate(expNegAbsX, 1.0f, BinaryOperation.ADD);
 
         // logTerm = log(1 + exp(-|x|))
-        float[] logTerm = GpuActivation.tryFloatLog(log1pArg);
-        if (logTerm == null) logTerm = vc.universalOperate(log1pArg, UniversalOperation.LOG, 0);
+        float[] logTerm = vc.universalOperate(log1pArg, UniversalOperation.LOG, 0);
 
         // lossPerElem = posPart - xTarget + logTerm
         float[] lossElem = vc.binaryOperate(posPart, xTarget, BinaryOperation.SUBTRACT);
@@ -75,8 +71,7 @@ public final class BceWithLogitsLoss {
             float scale = g[0] / n;
 
             // probs = sigmoid(logits)
-            float[] probs = GpuActivation.tryFloatSigmoid(logits);
-            if (probs == null) probs = vc.universalOperate(logits, UniversalOperation.SIGMOID, 0);
+            float[] probs = vc.universalOperate(logits, UniversalOperation.SIGMOID, 0);
 
             // dx = scale * (probs - target)
             float[] diff = vc.binaryOperate(probs, td, BinaryOperation.SUBTRACT);

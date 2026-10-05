@@ -12,8 +12,6 @@ import com.yishape.lab.math.autodiff.IDiffTensor;
 import com.yishape.lab.math.autodiff.IDiffVector;
 import com.yishape.lab.math.compute.FloatFlatGemm;
 import com.yishape.lab.math.compute.FloatVectorComputer;
-import com.yishape.lab.math.compute.gpu.GpuActivation;
-import com.yishape.lab.math.compute.gpu.GpuReduce;
 import com.yishape.lab.math.compute.ops.UniversalOperation;
 import com.yishape.lab.math.linalg.IFloatVector;
 import com.yishape.lab.math.linalg.IMatrix;
@@ -21,7 +19,6 @@ import com.yishape.lab.math.linalg.tensor.EinsumParser;
 import com.yishape.lab.math.linalg.tensor.IFloatTensor;
 import com.yishape.lab.math.linalg.tensor.RereFloatTensor;
 import com.yishape.lab.math.linalg.tensor.TensorShape;
-import com.yishape.lab.math.compute.gpu.GpuGroupNorm;
 import com.yishape.lab.math.linalg.Linalg;
 import com.yishape.lab.math.autodiff.AD;
 import com.yishape.lab.math.autodiff.graph.ScalarParamEncoding;
@@ -619,17 +616,29 @@ public static IDiffTensor gruCell(RereDiffTensor tensor, IDiffTensor x, IDiffTen
 
 public static IDiffTensor conv2d(RereDiffTensor tensor, IDiffTensor weight, IDiffTensor bias,
                            int stride, int padding, int dilation) {
+    // NHWC-only contract — no layout conversion anywhere inside this method:
+    //   input  [N, H, W, C]     — channel last
+    //   weight [M, kH, kW, C]   — yishape-dl Parameter layout, tap order (kh*kW+kw)*C+c
+    //   output [N, outH, outW, M]
+    // im2col columns follow the same (kh, kw, c) order as the weight flat layout
+    // (canonical rowIdx = (kh*kW + kw)*C + c, exactly as yishape-dl Im2col).
     RereDiffTensor w = (RereDiffTensor) weight;
     RereDiffTensor b = (RereDiffTensor) bias;
     int[] inShape = tensor.shape();
     if (inShape.length != 4) {
-        throw new IllegalArgumentException("conv2d: input must be 4-D [N,C,H,W], got rank=" + inShape.length);
+        throw new IllegalArgumentException("conv2d: input must be 4-D NHWC [N,H,W,C], got rank="
+            + inShape.length + " shape=" + Arrays.toString(inShape));
     }
-    int N = inShape[0], C = inShape[1], H = inShape[2], W_in = inShape[3];
+    int N = inShape[0], H = inShape[1], W_in = inShape[2], C = inShape[3];
     int[] wShape = w.shape();
-    int outC = wShape[0], inC = wShape[1], kH = wShape[2], kW = wShape[3];
+    if (wShape.length != 4) {
+        throw new IllegalArgumentException("conv2d: weight must be 4-D [M,kH,kW,C], got rank="
+            + wShape.length + " shape=" + Arrays.toString(wShape));
+    }
+    int outC = wShape[0], kH = wShape[1], kW = wShape[2], inC = wShape[3];
     if (inC != C) {
-        throw new IllegalArgumentException("conv2d: weight inCh=" + inC + " != input C=" + C);
+        throw new IllegalArgumentException("conv2d: weight C (wShape[3]=" + inC + ") != input C=" + C
+            + " — weight must be [M,kH,kW,C] to match NHWC input [N,H,W,C]");
     }
     int outH = (H + 2 * padding - dilation * (kH - 1) - 1) / stride + 1;
     int outW = (W_in + 2 * padding - dilation * (kW - 1) - 1) / stride + 1;
@@ -649,27 +658,28 @@ public static IDiffTensor conv2d(RereDiffTensor tensor, IDiffTensor weight, IDif
     float[] bd = b != null ? b.value.toFloatArray() : null;
 
     // im2col: [N*outH*outW, C*kH*kW] — SISD only (HPC DL 裁撤 2026-10-01：HpcIm2col 后端已移除)
+    // Column index follows the weight tap order (kh, kw, c):
+    //   colIdx = colRow*Kcol + (kh*kW + kw)*C + c
     float[] col = new float[mM * Kcol];
-    int kH_kW = kH * kW;
     {
         {
-            // SISD im2col
-            int H_W = H * W_in;
+            // SISD im2col over NHWC input: pixel stride = C, channel stride = 1
             for (int n = 0; n < N; n++) {
                 for (int oh = 0; oh < outH; oh++) {
                     for (int ow = 0; ow < outW; ow++) {
                         int colRow = n * outHW + oh * outW + ow;
                         int colBase = colRow * Kcol;
-                        for (int c = 0; c < C; c++) {
-                            int cOff = c * kH_kW;
-                            for (int kh = 0; kh < kH; kh++) {
-                                int ih = oh * stride + kh * dilation - padding;
-                                int khOff = kh * kW;
-                                for (int kw = 0; kw < kW; kw++) {
-                                    int iw = ow * stride + kw * dilation - padding;
-                                    if (ih >= 0 && ih < H && iw >= 0 && iw < W_in) {
-                                        col[colBase + cOff + khOff + kw] = xd[n * C * H_W + c * H_W + ih * W_in + iw];
-                                    }
+                        for (int kh = 0; kh < kH; kh++) {
+                            int ih = oh * stride + kh * dilation - padding;
+                            if (ih < 0 || ih >= H) continue;
+                            int khOff = kh * kW;
+                            for (int kw = 0; kw < kW; kw++) {
+                                int iw = ow * stride + kw * dilation - padding;
+                                if (iw < 0 || iw >= W_in) continue;
+                                int inBase = ((n * H + ih) * W_in + iw) * C;
+                                int tapOff = (khOff + kw) * C;
+                                for (int c = 0; c < C; c++) {
+                                    col[colBase + tapOff + c] = xd[inBase + c];
                                 }
                             }
                         }
@@ -679,14 +689,16 @@ public static IDiffTensor conv2d(RereDiffTensor tensor, IDiffTensor weight, IDif
         }
     }
 
-    // gemm: col @ w^T → [N*outH*outW, outC]
-    // w is [outC, C*kH*kW], we need w^T = [C*kH*kW, outC]
+    // gemm: col @ w^T → [N*outH*outW, M]
+    // w is [M, C*kH*kW] row-major (tap order (kh,kw,c) per output channel);
+    // w^T = [C*kH*kW, M]
     float[] wT = FloatFlatGemm.flatTranspose(wd, outC, Kcol);
     float[] outCol = FloatFlatGemm.flatMmul(col, mM, Kcol, wT, outC);
 
     // Add bias per-row in place via the acceleration chain (§7a, BUG-5): outCol is
-    // [mM, outC] row-major; broadcast-add the outC-length bias to each row without
-    // allocating a full mM×outC tiled buffer or a second full-length ADD pass.
+    // [N*outH*outW, M] row-major; broadcast-add the M-length bias (+b[m] per output
+    // channel) to each row without allocating a full mM×M tiled buffer or a second
+    // full-length ADD pass.
     if (bd != null) {
         for (int i = 0; i < mM; i++) {
             int off = i * outC;
@@ -696,20 +708,10 @@ public static IDiffTensor conv2d(RereDiffTensor tensor, IDiffTensor weight, IDif
         }
     }
 
-    int[] outShape = {N, outC, outH, outW};
-    // Reshape output: [N*outH*outW, outC] → [N, outC, outH, outW]
-    float[] y = new float[(int) ((long) N * outC * outHW)];
-    for (int n = 0; n < N; n++) {
-        for (int oh = 0; oh < outH; oh++) {
-            for (int ow = 0; ow < outW; ow++) {
-                int colRow = n * outHW + oh * outW + ow;
-                int outBase = n * outC * outHW + oh * outW + ow;
-                for (int oc = 0; oc < outC; oc++) {
-                    y[outBase + oc * outHW] = outCol[colRow * outC + oc];
-                }
-            }
-        }
-    }
+    int[] outShape = {N, outH, outW, outC};
+    // NHWC output: outCol's row index is (n, oh, ow) and its column index is m, so its
+    // flat order already IS out[((n*outH+oh)*outW+ow)*M + m] — no NCHW permutation.
+    float[] y = outCol;
 
     // Build input list — always include all operands for GPU/HPC graph serialization.
     List<RereDiffTensor> inputs = new ArrayList<>();
@@ -728,73 +730,57 @@ public static IDiffTensor conv2d(RereDiffTensor tensor, IDiffTensor weight, IDif
         RereDiffTensor inpW = self.inputs.get(1);
         RereDiffTensor inpB = (b != null && b.requiresGrad()) ? self.inputs.get(2) : null;
 
-        // Reshape grad from [N, outC, outH, outW] → [N*outH*outW, outC]
+        // grad arrives in NHWC [N,outH,outW,M]; its flat order already matches the
+        // GEMM row layout [N*outH*outW, M] (row = (n,oh,ow), col = m) — take the
+        // prefix as-is, no layout conversion.
         int fOutHW = fOutH * fOutW;
         int fM = fN * fOutHW;
-        float[] dOutCol = new float[fM * fOutC];
-        for (int n2 = 0; n2 < fN; n2++) {
-            for (int oh = 0; oh < fOutH; oh++) {
-                for (int ow = 0; ow < fOutW; ow++) {
-                    int colRow = n2 * fOutHW + oh * fOutW + ow;
-                    int gradBase = n2 * fOutC * fOutHW + oh * fOutW + ow;
-                    for (int oc = 0; oc < fOutC; oc++) {
-                        dOutCol[colRow * fOutC + oc] = self.grad[gradBase + oc * fOutHW];
-                    }
-                }
-            }
-        }
+        float[] dOutCol = Arrays.copyOf(self.grad, fM * fOutC);
 
-        // d_weight = dOutCol^T @ col → [outC, C*kH*kW]
+        // d_weight = dOutCol^T @ col → [M, C*kH*kW] in weight tap order (kh,kw,c)
         int fKcol = fC * fKH * fKW;
         float[] dOutT = FloatFlatGemm.flatTranspose(dOutCol, fM, fOutC);
         float[] dW = FloatFlatGemm.flatMmul(dOutT, fOutC, fM, savedCol, fKcol);
         inpW.accGrad(dW);
 
-        // d_bias = sum over batch+spatial (column-wise sum of [fM, fOutC])
-        // Reuses dOutT ([fOutC, fM]) computed above for d_weight; reduce over last dim via GPU→SISD chain
+        // d_bias = sum over batch+NHWC spatial positions (column-wise sum of [fM, M])
+        // Reuses dOutT ([fOutC, fM]) computed above for d_weight; reduce over last dim
         if (inpB != null) {
-            // TODO: GpuReduce.tryReduce has no F32 variant; keep double roundtrip until one is added
-            double[] dOutTD = new double[dOutT.length]; for (int ii = 0; ii < dOutT.length; ii++) dOutTD[ii] = dOutT[ii];
-            double[] dBd = GpuReduce.tryReduce(GpuReduce.SUM, dOutTD, fOutC, fM);
-            float[] dB;
-            if (dBd != null) {
-                dB = new float[fOutC]; for (int ii = 0; ii < fOutC; ii++) dB[ii] = (float) dBd[ii];
-            } else {
-                dB = new float[fOutC];
-                FloatVectorComputer bwVc2 = COMPUTER;
-                for (int oc = 0; oc < fOutC; oc++) {
-                    dB[oc] = bwVc2.reduceOperate(
-                        java.util.Arrays.copyOfRange(dOutT, oc * fM, (oc + 1) * fM),
-                        ReduceOperation.SUM);
-                }
+            // (per-op GPU dispatch removed 2026-10-06 — f64 roundtrip gone with it)
+            float[] dB = new float[fOutC];
+            FloatVectorComputer bwVc2 = COMPUTER;
+            for (int oc = 0; oc < fOutC; oc++) {
+                dB[oc] = bwVc2.reduceOperate(
+                    java.util.Arrays.copyOfRange(dOutT, oc * fM, (oc + 1) * fM),
+                    ReduceOperation.SUM);
             }
             inpB.accGrad(dB);
         }
 
-        // d_input: dOutCol @ w → [N*outH*outW, C*kH*kW] → col2im, HPC→SISD fallback
+        // d_input: dOutCol @ w → [N*outH*outW, C*kH*kW] → col2im scatter into NHWC
         float[] dCol = FloatFlatGemm.flatMmul(dOutCol, fM, fOutC, savedWd, fKcol);
-        int dXsize = fN * fC * fH * fW;
+        int dXsize = fN * fH * fW * fC;
         float[] dX = FloatAutodiffBufferPool.acquire(dXsize);
-        // SISD col2im (HPC DL 裁撤 2026-10-01：HpcIm2col 后端已移除；dCol 保持 spatial-major)
+        // SISD col2im (HPC DL 裁撤 2026-10-01：HpcIm2col 后端已移除); NHWC scatter:
+        //   dX[((n*H + ih)*W + iw)*C + c] += dCol[colBase + (kh*fKW + kw)*fC + c]
         {
             // SISD fallback
-            int fHW = fH * fW;
             for (int n2 = 0; n2 < fN; n2++) {
                 for (int oh = 0; oh < fOutH; oh++) {
                     for (int ow = 0; ow < fOutW; ow++) {
                         int colRow = n2 * fOutHW + oh * fOutW + ow;
                         int colBase = colRow * fKcol;
-                        for (int c = 0; c < fC; c++) {
-                            int cOff = c * fKH * fKW;
-                            for (int kh = 0; kh < fKH; kh++) {
-                                int ih = oh * fStride + kh * fDil - fPad;
-                                int khOff = kh * fKW;
-                                for (int kw = 0; kw < fKW; kw++) {
-                                    int iw = ow * fStride + kw * fDil - fPad;
-                                    if (ih >= 0 && ih < fH && iw >= 0 && iw < fW) {
-                                        int idx = n2 * fC * fHW + c * fHW + ih * fW + iw;
-                                        dX[idx] += dCol[colBase + cOff + khOff + kw];
-                                    }
+                        for (int kh = 0; kh < fKH; kh++) {
+                            int ih = oh * fStride + kh * fDil - fPad;
+                            if (ih < 0 || ih >= fH) continue;
+                            int khOff = kh * fKW;
+                            for (int kw = 0; kw < fKW; kw++) {
+                                int iw = ow * fStride + kw * fDil - fPad;
+                                if (iw < 0 || iw >= fW) continue;
+                                int inBase = ((n2 * fH + ih) * fW + iw) * fC;
+                                int tapOff = (khOff + kw) * fC;
+                                for (int c = 0; c < fC; c++) {
+                                    dX[inBase + c] += dCol[colBase + tapOff + c];
                                 }
                             }
                         }
@@ -806,8 +792,9 @@ public static IDiffTensor conv2d(RereDiffTensor tensor, IDiffTensor weight, IDif
     };
 
     RereDiffTensor result = new RereDiffTensor(y, outShape, inputs, bw, "conv2d");
-    // 6D exportShape provides actual H/W to HPC/GPU backends, avoiding stride-divisibility bugs
-    result.exportShape = new int[]{N, C, H, W_in, outH, outW};
+    // 6D exportShape provides actual H/W to HPC/GPU backends, avoiding stride-divisibility
+    // bugs — NHWC order: {N, H, W, C, outH, outW}
+    result.exportShape = new int[]{N, H, W_in, C, outH, outW};
     // scalarParam / scalarParam2 layout → ScalarParamEncoding.Conv2d
     result.scalarParam = ScalarParamEncoding.Conv2d.packScalarParam(fDil, fKH, fKW, (int)fStride);
     result.scalarParam2 = ScalarParamEncoding.Conv2d.packScalarParam2(fPad, fOutC);
@@ -829,20 +816,11 @@ private static float[] softmaxRowsStable(float[] scores, int rows, int cols) {
     FloatVectorComputer vc = COMPUTER;
     float[] result = new float[total];
 
-    // Step 1: Row-wise max via GPU reduce → SISD fallback
-    // TODO: GpuReduce.tryReduce has no F32 variant; keep double roundtrip until one is added
-    double[] scoresD = new double[scores.length]; for (int i = 0; i < scores.length; i++) scoresD[i] = scores[i];
-    double[] rowMaxD = GpuReduce.tryReduce(GpuReduce.MAX, scoresD, rows, cols);
-    float[] rowMax = null;
-    if (rowMaxD != null) {
-        rowMax = new float[rows]; for (int i = 0; i < rows; i++) rowMax[i] = (float) rowMaxD[i];
-    }
-    if (rowMax == null) {
-        rowMax = new float[rows];
-        for (int r = 0; r < rows; r++) {
-            float[] rowSlice = java.util.Arrays.copyOfRange(scores, r * cols, r * cols + cols);
-            rowMax[r] = vc.reduceOperate(rowSlice, ReduceOperation.MAX);
-        }
+    // Step 1: Row-wise max (per-op GPU dispatch removed 2026-10-06)
+    float[] rowMax = new float[rows];
+    for (int r = 0; r < rows; r++) {
+        float[] rowSlice = java.util.Arrays.copyOfRange(scores, r * cols, r * cols + cols);
+        rowMax[r] = vc.reduceOperate(rowSlice, ReduceOperation.MAX);
     }
 
     // Step 2: Subtract row max (per-row scalar add) → collect into shifted for batch exp
@@ -854,26 +832,14 @@ private static float[] softmaxRowsStable(float[] scores, int rows, int cols) {
         System.arraycopy(shiftRow, 0, shifted, rowOff, cols);
     }
 
-    // Step 3: Batch exp via GPU f32 → SIMD/SISD fallback
-    float[] exped = GpuActivation.tryFloatExp(shifted);
-    if (exped == null) {
-        exped = vc.universalOperate(shifted, UniversalOperation.EXP, 0);
-    }
+    // Step 3: Batch exp (per-op GPU dispatch removed 2026-10-06)
+    float[] exped = vc.universalOperate(shifted, UniversalOperation.EXP, 0);
 
-    // Step 4: Row-wise sum via GPU reduce → SISD fallback
-    // TODO: GpuReduce.tryReduce has no F32 variant; keep double roundtrip until one is added
-    double[] expedD2 = new double[exped.length]; for (int i = 0; i < exped.length; i++) expedD2[i] = exped[i];
-    double[] rowSumD = GpuReduce.tryReduce(GpuReduce.SUM, expedD2, rows, cols);
-    float[] rowSum = null;
-    if (rowSumD != null) {
-        rowSum = new float[rows]; for (int i = 0; i < rows; i++) rowSum[i] = (float) rowSumD[i];
-    }
-    if (rowSum == null) {
-        rowSum = new float[rows];
-        for (int r = 0; r < rows; r++) {
-            float[] rowSlice = java.util.Arrays.copyOfRange(exped, r * cols, r * cols + cols);
-            rowSum[r] = vc.reduceOperate(rowSlice, ReduceOperation.SUM);
-        }
+    // Step 4: Row-wise sum (per-op GPU dispatch removed 2026-10-06)
+    float[] rowSum = new float[rows];
+    for (int r = 0; r < rows; r++) {
+        float[] rowSlice = java.util.Arrays.copyOfRange(exped, r * cols, r * cols + cols);
+        rowSum[r] = vc.reduceOperate(rowSlice, ReduceOperation.SUM);
     }
 
     // Step 5: Normalize (per-row scalar multiply) into result
