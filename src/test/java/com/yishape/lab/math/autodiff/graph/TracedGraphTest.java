@@ -8,6 +8,7 @@ import com.yishape.lab.math.autodiff.graph.trace.GraphTracer;
 import com.yishape.lab.math.autodiff.graph.trace.TraceCache;
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 import com.yishape.lab.math.autodiff.impl.RereDiffVector;
+import com.yishape.lab.math.compute.gpu.GpuConfig;
 import com.yishape.lab.math.compute.gpu.GpuOptionalRuntime;
 import com.yishape.lab.math.compute.gpu.GpuSwitch;
 import org.junit.jupiter.api.AfterEach;
@@ -52,7 +53,7 @@ public class TracedGraphTest {
     @BeforeAll
     static void detect() {
         System.setProperty("yishape.gpu.minElements", "0");
-        gpuPresent = GpuOptionalRuntime.isGpuAvailable();
+        gpuPresent = GpuConfig.allowWholeGraphAttempts() && GpuOptionalRuntime.isGpuAvailable();
         GpuGraphExecutor.resetCooldown();
     }
 

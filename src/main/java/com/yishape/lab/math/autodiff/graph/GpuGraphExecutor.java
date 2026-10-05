@@ -254,7 +254,7 @@ public final class GpuGraphExecutor {
         if (log.isDebugEnabled()) {
             log.debug("tryExecutePureFromTrace: ops={} leaves={}", trace.ops().length, trace.leafCount());
         }
-        if (!GpuConfig.allowAttempts()) { return null; }
+        if (!GpuConfig.allowWholeGraphAttempts()) { return null; }
         if (!GpuOptionalRuntime.isGpuAvailable()) { return null; }
 
         int[] cd = GPU_COOLDOWN.get();
@@ -668,10 +668,10 @@ public final class GpuGraphExecutor {
         if (log.isDebugEnabled()) {
             log.debug("tryExecutePure called for op={} shape={}", root.opTag(), java.util.Arrays.toString(root.shape()));
         }
-        if (!GpuConfig.allowAttempts()) {
+        if (!GpuConfig.allowWholeGraphAttempts()) {
             if (!GPU_UNAVAILABLE_WARNED) {
                 GPU_UNAVAILABLE_WARNED = true;
-                log.warn("GPU graph execution disabled (GpuConfig.allowAttempts=false) — using CPU");
+                log.warn("GPU graph execution disabled (GpuConfig.allowWholeGraphAttempts=false) — using CPU");
             }
             return null;
         }
@@ -1224,7 +1224,7 @@ public final class GpuGraphExecutor {
      * @return flat output data array, or {@code null} on failure
      */
     public static float[] tryExecuteForwardOnly(GraphTrace trace) {
-        if (!GpuConfig.allowAttempts()) { return null; }
+        if (!GpuConfig.allowWholeGraphAttempts()) { return null; }
         if (!GpuOptionalRuntime.isGpuAvailable()) { return null; }
 
         int[] cd = GPU_COOLDOWN.get();

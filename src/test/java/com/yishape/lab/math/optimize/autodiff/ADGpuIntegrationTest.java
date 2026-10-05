@@ -3,6 +3,7 @@ package com.yishape.lab.math.optimize.autodiff;
 import com.yishape.lab.math.autodiff.AD;
 import com.yishape.lab.math.autodiff.IDiffVector;
 import com.yishape.lab.math.autodiff.graph.GpuGraphExecutor;
+import com.yishape.lab.math.compute.gpu.GpuConfig;
 import com.yishape.lab.math.compute.gpu.GpuOptionalRuntime;
 import com.yishape.lab.math.linalg.IDoubleVector;
 import com.yishape.lab.math.optimize.IOptimizer;
@@ -34,7 +35,7 @@ public class ADGpuIntegrationTest {
     static void detectEnvironment() {
         // Disable minElements threshold so GPU path is exercised even for tiny test graphs
         System.setProperty("yishape.gpu.minElements", "0");
-        gpuPresent = GpuOptionalRuntime.isGpuAvailable();
+        gpuPresent = GpuConfig.allowWholeGraphAttempts() && GpuOptionalRuntime.isGpuAvailable();
         GpuGraphExecutor.resetCooldown();
         System.out.println("GPU available: " + gpuPresent);
     }

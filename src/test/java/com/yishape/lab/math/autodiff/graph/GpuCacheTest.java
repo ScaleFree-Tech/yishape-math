@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import com.yishape.lab.math.autodiff.AD;
 import com.yishape.lab.math.autodiff.IDiffTensor;
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
+import com.yishape.lab.math.compute.gpu.GpuConfig;
 import com.yishape.lab.math.compute.gpu.GpuOptionalRuntime;
 
 /**
@@ -30,7 +31,7 @@ public class GpuCacheTest {
 
     @BeforeAll
     static void checkGpu() {
-        gpuPresent = GpuOptionalRuntime.isGpuAvailable();
+        gpuPresent = GpuConfig.allowWholeGraphAttempts() && GpuOptionalRuntime.isGpuAvailable();
         GpuGraphExecutor.resetCooldown();
         // Disable min-elements threshold — this test verifies cache behavior on
         // small tensors, not GPU sizing heuristics.

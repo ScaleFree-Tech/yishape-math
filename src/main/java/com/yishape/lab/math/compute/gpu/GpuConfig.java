@@ -34,6 +34,17 @@ public final class GpuConfig {
             && Boolean.parseBoolean(System.getProperty("yishape.gpu", "false"));
     }
 
+    /**
+     * Whole-graph GPU execution gate (YSGP graph execution / cached step /
+     * training). Independent from the per-op gate: whole-graph execution is
+     * deterministic (single serialization contract), unlike the per-op
+     * opportunistic dispatch which caused nondeterminism (2026-10-05).
+     * Only the runtime master switch controls it.
+     */
+    public static boolean allowWholeGraphAttempts() {
+        return GpuSwitch.isEnabled();
+    }
+
     public static long gemmMinFlops() {
         return parseLong("yishape.gpu.gemm.minFlops", 1_000_000L);
     }

@@ -4,6 +4,7 @@ import com.yishape.lab.math.autodiff.AD;
 import com.yishape.lab.math.autodiff.IDiffVector;
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 import com.yishape.lab.math.autodiff.impl.RereDiffVector;
+import com.yishape.lab.math.compute.gpu.GpuConfig;
 import com.yishape.lab.math.compute.gpu.GpuOptionalRuntime;
 import com.yishape.lab.math.compute.gpu.GpuSwitch;
 import org.junit.jupiter.api.AfterEach;
@@ -45,7 +46,7 @@ public class CopyOnExecuteTest {
     static void detect() {
         System.setProperty("yishape.gpu.minElements", "0");
         System.setProperty("yishape.gpu.minAvgNodeElems", "0");
-        gpuPresent = GpuOptionalRuntime.isGpuAvailable();
+        gpuPresent = GpuConfig.allowWholeGraphAttempts() && GpuOptionalRuntime.isGpuAvailable();
         GpuGraphExecutor.resetCooldown();
     }
 

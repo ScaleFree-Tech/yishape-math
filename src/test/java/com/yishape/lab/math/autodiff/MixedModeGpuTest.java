@@ -1,5 +1,6 @@
 package com.yishape.lab.math.autodiff;
 
+import com.yishape.lab.math.compute.gpu.GpuConfig;
 import com.yishape.lab.math.compute.gpu.GpuOptionalRuntime;
 import com.yishape.lab.math.linalg.IFloatVector;
 import org.junit.jupiter.api.BeforeAll;
@@ -42,7 +43,7 @@ public class MixedModeGpuTest {
     @BeforeAll
     static void detect() {
         System.setProperty("yishape.gpu.minElements", "0");
-        gpuPresent = GpuOptionalRuntime.isGpuAvailable();
+        gpuPresent = GpuConfig.allowWholeGraphAttempts() && GpuOptionalRuntime.isGpuAvailable();
     }
 
     // ── Numerical HVP reference ───────────────────────────────────────

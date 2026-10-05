@@ -67,13 +67,31 @@ public class GpuConfigTest {
         assertTrue(GpuSwitch.isEnabled());
     }
 
+    // ==================== GpuConfig.allowWholeGraphAttempts ====================
+
+    @Test
+    void testWholeGraphGateIndependentFromPerOpGate() {
+        GpuSwitch.enable();
+        // Whole-graph gate only looks at GpuSwitch — unaffected by yishape.gpu
+        System.clearProperty("yishape.gpu");
+        assertTrue(GpuConfig.allowWholeGraphAttempts());
+        // Per-op gate stays default-OFF (nondeterminism guard, 2026-10-05)
+        assertFalse(GpuConfig.allowAttempts());
+    }
+
+    @Test
+    void testWholeGraphGateRespectsSwitch() {
+        GpuSwitch.disable();
+        assertFalse(GpuConfig.allowWholeGraphAttempts());
+    }
+
     // ==================== GpuConfig.allowAttempts ====================
 
     @Test
     void testAllowAttemptsDefault() {
-        // Default: GpuSwitch enabled + no system property override
+        // Default OFF since commit 012c59a (per-op GPU nondeterminism guard)
         GpuSwitch.enable();
-        assertTrue(GpuConfig.allowAttempts());
+        assertFalse(GpuConfig.allowAttempts());
     }
 
     @Test

@@ -32,7 +32,7 @@ public class GpuGraphExecutorTest {
     static void detect() {
         System.setProperty("yishape.gpu.minElements", "0");
         System.setProperty("yishape.gpu.minAvgNodeElems", "0");
-        gpuPresent = GpuOptionalRuntime.isGpuAvailable();
+        gpuPresent = GpuConfig.allowWholeGraphAttempts() && GpuOptionalRuntime.isGpuAvailable();
         GpuGraphExecutor.resetCooldown();
     }
 

@@ -7,6 +7,7 @@ import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 import com.yishape.lab.math.autodiff.impl.RereDiffVector;
 import com.yishape.lab.math.autodiff.graph.binary.BinaryProtocol;
 import com.yishape.lab.math.autodiff.graph.binary.TensorBinaryProtocol;
+import com.yishape.lab.math.compute.gpu.GpuConfig;
 import com.yishape.lab.math.compute.gpu.GpuOptionalRuntime;
 import com.yishape.lab.math.compute.gpu.GpuSwitch;
 import com.yishape.lab.gpu.YishapeGpu;
@@ -47,7 +48,7 @@ public class ProtocolContractTest {
     static void detect() {
         System.setProperty("yishape.gpu.minElements", "0");
         System.setProperty("yishape.gpu.minAvgNodeElems", "0");
-        gpuPresent = GpuOptionalRuntime.isGpuAvailable();
+        gpuPresent = GpuConfig.allowWholeGraphAttempts() && GpuOptionalRuntime.isGpuAvailable();
         GpuGraphExecutor.resetCooldown();
         System.out.println("[Protocol] GPU " + (gpuPresent ? "present" : "absent"));
     }
