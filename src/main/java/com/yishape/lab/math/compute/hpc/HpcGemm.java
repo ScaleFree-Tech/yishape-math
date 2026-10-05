@@ -88,7 +88,15 @@ public final class HpcGemm {
         if (!HpcConfig.allowAttempts()) {
             return false;
         }
-        if (!com.yishape.lab.math.hpc.internal.YishapeMathRust.isFlatSgemmTranspAvailable()) {
+        if (!HpcOptionalRuntime.isNativeRuntimeAvailable()) {
+            return false;
+        }
+        try {
+            if (!com.yishape.lab.math.hpc.internal.YishapeMathRust.isFlatSgemmTranspAvailable()) {
+                return false;
+            }
+        } catch (LinkageError | RuntimeException e) {
+            // HPC jar optional: availability probe must degrade like the call itself.
             return false;
         }
         try {
@@ -109,7 +117,15 @@ public final class HpcGemm {
         if (!HpcConfig.allowAttempts()) {
             return false;
         }
-        if (!com.yishape.lab.math.hpc.internal.YishapeMathRust.isFlatSgemmBatchAvailable()) {
+        if (!HpcOptionalRuntime.isNativeRuntimeAvailable()) {
+            return false;
+        }
+        try {
+            if (!com.yishape.lab.math.hpc.internal.YishapeMathRust.isFlatSgemmBatchAvailable()) {
+                return false;
+            }
+        } catch (LinkageError | RuntimeException e) {
+            // HPC jar optional: availability probe must degrade like the call itself.
             return false;
         }
         try {
@@ -120,15 +136,30 @@ public final class HpcGemm {
     }
 
     public static boolean isFusedGemmReluAvailable() {
-        return com.yishape.lab.math.hpc.YishapeHpc.isFusedGemmReluAvailable();
+        // Public probe (called before any try in the fused paths): the optional
+        // HPC jar may be absent at runtime — degrade to "not available" instead
+        // of letting NoClassDefFoundError escape.
+        try {
+            return com.yishape.lab.math.hpc.YishapeHpc.isFusedGemmReluAvailable();
+        } catch (LinkageError | RuntimeException e) {
+            return false;
+        }
     }
 
     public static boolean isFusedGemmGeluAvailable() {
-        return com.yishape.lab.math.hpc.YishapeHpc.isFusedGemmGeluAvailable();
+        try {
+            return com.yishape.lab.math.hpc.YishapeHpc.isFusedGemmGeluAvailable();
+        } catch (LinkageError | RuntimeException e) {
+            return false;
+        }
     }
 
     public static boolean isFusedGemmSiluAvailable() {
-        return com.yishape.lab.math.hpc.YishapeHpc.isFusedGemmSiluAvailable();
+        try {
+            return com.yishape.lab.math.hpc.YishapeHpc.isFusedGemmSiluAvailable();
+        } catch (LinkageError | RuntimeException e) {
+            return false;
+        }
     }
 
     public static boolean tryFlatSgemmRelu(int m, int n, int k, float[] a, float[] b, float[] cOut) {
