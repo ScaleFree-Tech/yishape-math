@@ -211,7 +211,11 @@ public final class FloatFlatGemm {
                 // fall through to scalar
             }
         }
-        // 3. Scalar fallback with offsets (zero-copy)
+        // 3. Scalar fallback with offsets (zero-copy). HPC may have partially
+        // written c before failing; the scalar path accumulates with +=, so
+        // stale elements would double-count — zero first (same discipline as
+        // the other three flatMmul call sites).
+        java.util.Arrays.fill(c, 0, m * n, 0.0f);
         flatMmulScalar(a, aOff, m, k, b, bOff, n, c, 0);
         return c;
     }
