@@ -436,12 +436,13 @@ public class RereFloatTensor implements IFloatTensor {
             return this;
         }
         int n = (int) totalSize();
-        float[] pooled = FloatContiguousPool.acquire(n);
+        // Exact-size allocation: the old FloatContiguousPool round-trip handed
+        // out power-of-2 buffers (a full copy to trim) and never released, so
+        // it cost an extra allocation+copy per call and saved nothing.
+        float[] result = new float[n];
         for (int i = 0; i < n; i++) {
-            pooled[i] = linearGet(i);
+            result[i] = linearGet(i);
         }
-        // Pool may return a power-of-2 sized buffer; trim to exact size for constructor validation
-        float[] result = (pooled.length == n) ? pooled : java.util.Arrays.copyOf(pooled, n);
         return new RereFloatTensor(result, shape());
     }
 
