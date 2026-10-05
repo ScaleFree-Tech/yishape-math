@@ -13,9 +13,25 @@ package com.yishape.lab.math.compute.gpu;
 public final class GpuConfig {
     private GpuConfig() {}
 
+    /**
+     * Opportunistic GPU float compute (flat GEMM / elementwise / activation
+     * attempts inside CPU paths) is OPT-IN, default OFF.
+     *
+     * <p>2026-10-05 evidence (yishape-dl YsdDeterminismProbeTest /
+     * CrossModelChaosProbeTest): with these attempts enabled, full model
+     * forwards return nondeterministic garbage (MiniLM sums -66..+85 vs ORT
+     * ground truth -12.536870); {@code GpuSwitch.disable()} restores
+     * bit-stable outputs matching ORT. Isolated GEMM probes (f32, f64
+     * transpose, interleaved shapes, fixed identities) are all stable — the
+     * corruption is cross-call state in the native GPU backend under mixed
+     * workloads (yishape_math_gpu workstream). GPU training via TrainerProxy
+     * is a separate stack and unaffected. Enable with
+     * {@code -Dyishape.gpu=true} once the native backend is fixed and
+     * guarded (护栏先行).
+     */
     public static boolean allowAttempts() {
         return GpuSwitch.isEnabled()
-            && Boolean.parseBoolean(System.getProperty("yishape.gpu", "true"));
+            && Boolean.parseBoolean(System.getProperty("yishape.gpu", "false"));
     }
 
     public static long gemmMinFlops() {
