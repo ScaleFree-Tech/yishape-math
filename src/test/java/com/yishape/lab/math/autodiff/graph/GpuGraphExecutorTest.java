@@ -32,6 +32,9 @@ public class GpuGraphExecutorTest {
     static void detect() {
         System.setProperty("yishape.gpu.minElements", "0");
         System.setProperty("yishape.gpu.minAvgNodeElems", "0");
+        // Whole-graph gate is opt-in (review I8) — this suite is part of the
+        // whole-graph contract; enable it for the run.
+        System.setProperty("yishape.gpu.wholegraph", "true");
         gpuPresent = GpuConfig.allowWholeGraphAttempts() && GpuOptionalRuntime.isGpuAvailable();
         GpuGraphExecutor.resetCooldown();
     }

@@ -35,7 +35,10 @@ public class ADGpuIntegrationTest {
     static void detectEnvironment() {
         // Disable minElements threshold so GPU path is exercised even for tiny test graphs
         System.setProperty("yishape.gpu.minElements", "0");
-        gpuPresent = GpuConfig.allowWholeGraphAttempts() && GpuOptionalRuntime.isGpuAvailable();
+                // Whole-graph gate is opt-in (review I8) — this suite is part of the
+        // whole-graph contract; enable it for the run.
+        System.setProperty("yishape.gpu.wholegraph", "true");
+gpuPresent = GpuConfig.allowWholeGraphAttempts() && GpuOptionalRuntime.isGpuAvailable();
         GpuGraphExecutor.resetCooldown();
         System.out.println("GPU available: " + gpuPresent);
     }
