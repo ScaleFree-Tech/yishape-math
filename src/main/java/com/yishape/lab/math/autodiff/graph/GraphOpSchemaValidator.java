@@ -180,12 +180,12 @@ public final class GraphOpSchemaValidator {
         return new OpSchema(
             "conv2d",
             List.of(
-                new InputDef("x", 0, "[B * C * H * W]", "Input (NCHW flat)"),
-                new InputDef("weight", 1, "[outCh * C * kH * kW]", "Weight (row-major)")
+                new InputDef("x", 0, "[B * H * W * C]", "Input (NHWC flat)"),
+                new InputDef("weight", 1, "[outCh * kH * kW * C]", "Weight (row-major)")
             ),
             List.of(
-                new InputDef("x", 0, "[B * C * H * W]", "Input (NCHW flat)"),
-                new InputDef("weight", 1, "[outCh * C * kH * kW]", "Weight (row-major)"),
+                new InputDef("x", 0, "[B * H * W * C]", "Input (NHWC flat)"),
+                new InputDef("weight", 1, "[outCh * kH * kW * C]", "Weight (row-major)"),
                 new InputDef("bias", 2, "[outCh]", "Bias vector")
             ),
             List.of(
@@ -207,12 +207,12 @@ public final class GraphOpSchemaValidator {
         return new OpSchema(
             "batchNorm2d",
             List.of(
-                new InputDef("x", 0, "[N * C * H * W]", "Input (flat)"),
+                new InputDef("x", 0, "[N * H * W * C]", "Input (flat)"),
                 new InputDef("gamma", 1, "[C]", "Scale parameter"),
                 new InputDef("beta", 2, "[C]", "Shift parameter")
             ),
             List.of(
-                new InputDef("x", 0, "[N * C * H * W]", "Input (flat)"),
+                new InputDef("x", 0, "[N * H * W * C]", "Input (flat)"),
                 new InputDef("gamma", 1, "[C]", "Scale parameter"),
                 new InputDef("beta", 2, "[C]", "Shift parameter")
             ),
@@ -350,10 +350,10 @@ public final class GraphOpSchemaValidator {
         return new OpSchema(
             "maxpool2d",
             List.of(
-                new InputDef("x", 0, "[B * C * H * W]", "Input (flat)")
+                new InputDef("x", 0, "[B * H * W * C]", "Input (flat)")
             ),
             List.of(
-                new InputDef("x", 0, "[B * C * H * W]", "Input (flat)")
+                new InputDef("x", 0, "[B * H * W * C]", "Input (flat)")
             ),
             List.of(
                 new ScalarField("packed", 0, 0xFFFFFFFFFFFFFFFFL, "kernelH, kernelW, stride, padding")
@@ -432,8 +432,8 @@ public final class GraphOpSchemaValidator {
     private static OpSchema avgPool2d() {
         return new OpSchema(
             "avgpool2d",
-            List.of(new InputDef("x", 0, "[B * C * H * W]", "Input (flat)")),
-            List.of(new InputDef("x", 0, "[B * C * H * W]", "Input (flat)")),
+            List.of(new InputDef("x", 0, "[B * H * W * C]", "Input (flat)")),
+            List.of(new InputDef("x", 0, "[B * H * W * C]", "Input (flat)")),
             List.of(new ScalarField("kH_kW_stride", 0, 0xFFFFFFFFFFFFFFFFL, "kH<<16 | kW<<8 | stride")),
             List.of(new ScalarField("padding", 0, 0xFFFFFFFFFFFFFFFFL, "padding<<16")),
             List.of(new GradDef("d_x", 0, "always")),
@@ -446,8 +446,8 @@ public final class GraphOpSchemaValidator {
     private static OpSchema adaptiveAvgPool2d() {
         return new OpSchema(
             "adaptiveAvgPool2d",
-            List.of(new InputDef("x", 0, "[B * C * H * W]", "Input (flat)")),
-            List.of(new InputDef("x", 0, "[B * C * H * W]", "Input (flat)")),
+            List.of(new InputDef("x", 0, "[B * H * W * C]", "Input (flat)")),
+            List.of(new InputDef("x", 0, "[B * H * W * C]", "Input (flat)")),
             List.of(new ScalarField("outH_outW", 0, 0xFFFFFFFFFFFFFFFFL, "outH<<16 | outW")),
             List.of(),
             List.of(new GradDef("d_x", 0, "always")),
@@ -487,12 +487,12 @@ public final class GraphOpSchemaValidator {
         return new OpSchema(
             "groupNorm",
             List.of(
-                new InputDef("x", 0, "[B * C * H * W]", "Input (flat)"),
+                new InputDef("x", 0, "[B * H * W * C]", "Input (flat)"),
                 new InputDef("gamma", 1, "[C]", "Scale per channel"),
                 new InputDef("beta", 2, "[C]", "Shift per channel")
             ),
             List.of(
-                new InputDef("x", 0, "[B * C * H * W]", "Input (flat)"),
+                new InputDef("x", 0, "[B * H * W * C]", "Input (flat)"),
                 new InputDef("gamma", 1, "[C]", "Scale per channel"),
                 new InputDef("beta", 2, "[C]", "Shift per channel")
             ),
@@ -513,12 +513,12 @@ public final class GraphOpSchemaValidator {
         return new OpSchema(
             "instanceNorm",
             List.of(
-                new InputDef("x", 0, "[N * C * H * W]", "Input (flat)"),
+                new InputDef("x", 0, "[N * H * W * C]", "Input (flat)"),
                 new InputDef("gamma", 1, "[C]", "Scale per channel (optional)"),
                 new InputDef("beta", 2, "[C]", "Shift per channel (optional)")
             ),
             List.of(
-                new InputDef("x", 0, "[N * C * H * W]", "Input (flat)"),
+                new InputDef("x", 0, "[N * H * W * C]", "Input (flat)"),
                 new InputDef("gamma", 1, "[C]", "Scale per channel (optional)"),
                 new InputDef("beta", 2, "[C]", "Shift per channel (optional)")
             ),

@@ -261,7 +261,7 @@ public final class GraphOpSchema {
         public static final String TAG = "conv2d";
 
         public static final int X = 0;
-        public static final int WEIGHT = 1; // [outCh * C * kH * kW]
+        public static final int WEIGHT = 1; // [outCh * kH * kW * C]
         public static final int BIAS = 2;   // conditional
 
         public static final int LEN_NO_BIAS = 2;
@@ -284,7 +284,7 @@ public final class GraphOpSchema {
     public static final class ConvTranspose2d {
         public static final String TAG = "convTranspose2d";
 
-        public static final int X = 0;      // [inCh * H * W]
+        public static final int X = 0;      // [H * W * inCh]
         public static final int WEIGHT = 1; // [outCh * inCh * kH * kW]
         public static final int BIAS = 2;   // conditional, [outCh]
 
@@ -308,7 +308,7 @@ public final class GraphOpSchema {
     public static final class BatchNorm2d {
         public static final String TAG = "batchNorm2d";
 
-        public static final int X = 0;     // [N * C * H * W]
+        public static final int X = 0;     // [N * H * W * C]
         public static final int GAMMA = 1; // [C]
         public static final int BETA = 2;  // [C]
         public static final int LEN = 3;
@@ -486,7 +486,7 @@ public final class GraphOpSchema {
     public static final class MaxPool2d {
         public static final String TAG = "maxpool2d";
 
-        public static final int X = 0; // [B * C * H * W]
+        public static final int X = 0; // [B * H * W * C]
         public static final int LEN = 1;
 
         // Backward
@@ -500,8 +500,8 @@ public final class GraphOpSchema {
     public static final class DepthwiseConv1d {
         public static final String TAG = "depthwiseConv1d";
 
-        public static final int X = 0;      // [B * C * L]
-        public static final int WEIGHT = 1; // [C * kernelSize]
+        public static final int X = 0;      // [N * L * C] (NHWC-1D flat)
+        public static final int WEIGHT = 1; // [kernelSize * C] (tap order k*C+c)
         public static final int LEN = 2;
 
         // Backward

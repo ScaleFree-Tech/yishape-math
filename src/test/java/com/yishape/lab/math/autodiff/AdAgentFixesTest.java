@@ -99,8 +99,8 @@ public class AdAgentFixesTest {
 
     @Test
     void gridSampleBilinearAccumulatesGridGradient() {
-        // 1x1 image, one output pixel sampling the center — bilinear weights depend on grid
-        RereDiffTensor img = (RereDiffTensor) AD.leafTensor(new double[]{1, 2, 3, 4}, 1, 1, 2, 2);
+        // NHWC 2x2x1 image, one output pixel sampling the center — bilinear weights depend on grid
+        RereDiffTensor img = (RereDiffTensor) AD.leafTensor(new double[]{1, 2, 3, 4}, 1, 2, 2, 1);
         RereDiffTensor grid = (RereDiffTensor) AD.leafTensor(new double[]{0.0, 0.0}, 1, 1, 1, 2);
         IDiffTensor out = img.gridSample(grid, "bilinear", "border");
         out.sum().backward();
@@ -116,7 +116,7 @@ public class AdAgentFixesTest {
 
     @Test
     void gridSampleConstantGridStillWorks() {
-        RereDiffTensor img = (RereDiffTensor) AD.leafTensor(new double[]{1, 2, 3, 4}, 1, 1, 2, 2);
+        RereDiffTensor img = (RereDiffTensor) AD.leafTensor(new double[]{1, 2, 3, 4}, 1, 2, 2, 1);
         IDiffTensor grid = AD.constantTensor(new double[]{0.0, 0.0}, 1, 1, 1, 2);
         IDiffTensor out = img.gridSample(grid, "bilinear", "border");
         out.sum().backward();

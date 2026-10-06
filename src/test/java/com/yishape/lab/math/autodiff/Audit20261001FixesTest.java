@@ -232,7 +232,8 @@ class Audit20261001FixesTest {
 
     @Test
     void instanceNormBackwardFinite() {
-        IDiffTensor x = AD.leafTensor(new double[]{1, 2, 3, 2, 4, 6}, 1, 2, 1, 3);
+        // NHWC [N,H,W,C] = [1,1,3,2] — channel is the LAST dim (C=2 matches gamma/beta)
+        IDiffTensor x = AD.leafTensor(new double[]{1, 2, 3, 2, 4, 6}, 1, 1, 3, 2);
         IDiffTensor gam = AD.leafTensor(new double[]{1.5f, 0.5f}, 2);
         IDiffTensor bet = AD.leafTensor(new double[]{0.1f, -0.1f}, 2);
         x.instanceNorm(gam, bet, 1e-5f).sum().backward();

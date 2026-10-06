@@ -48,7 +48,7 @@ public final class GpuConfig {
      * GPU native call timeout in seconds. Prevents native deadlocks (e.g., wgpu
      * internal hang, worker subprocess hang) from blocking the calling thread
      * indefinitely. On timeout, the native call is cancelled and the fallback
-     * chain (GPU ¡ú HPC ¡ú SIMD ¡ú SISD) continues.
+     * chain (GPU â†’ HPC â†’ SIMD â†’ SISD) continues.
      * <p>
      * Default: 300 seconds (5 minutes). Set via
      * {@code -Dyishape.gpu.executionTimeoutSeconds=N}.

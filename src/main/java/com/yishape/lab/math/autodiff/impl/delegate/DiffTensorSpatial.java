@@ -111,13 +111,18 @@ public static IDiffTensor cross(RereDiffTensor tensor, IDiffTensor other) {
 
 public static IDiffTensor gridSample(RereDiffTensor tensor, IDiffTensor grid, String mode, String paddingMode) {
     int[] s = tensor.shape();
-    if (tensor.rank() != 4) throw new IllegalArgumentException("gridSample input must be [N,C,H,W], got " + Arrays.toString(s));
-    int N = s[0], C = s[1], H = s[2], W = s[3];
+    if (tensor.rank() != 4) throw new IllegalArgumentException("gridSample input must be [N,H,W,C] (NHWC), got " + Arrays.toString(s));
+    // NHWC-native: input [N, H, W, C], output [N, outH, outW, C], channel axis LAST.
+    // The grid keeps its existing convention: [N, outH, outW, 2] with (x, y) normalized
+    // coordinates in [-1, 1]; border/bilinear sampling semantics are unchanged — only
+    // the axis handling of the input/output tensor moved to channel-last.
+    // No layout conversion happens anywhere in this op.
+    int N = s[0], H = s[1], W = s[2], C = s[3];
     int[] gs = grid.shape();
     int outH = gs[1], outW = gs[2];
     float[] xd = tensor.value.toFloatArray();
     float[] gd = grid.toFloatArray();
-    float[] y = new float[N * C * outH * outW];
+    float[] y = new float[N * outH * outW * C];
     boolean bilinear = "bilinear".equals(mode);
     int padModeIdx = switch (paddingMode) {
         case "border" -> 1;
@@ -127,8 +132,8 @@ public static IDiffTensor gridSample(RereDiffTensor tensor, IDiffTensor grid, St
     int modeIdx = bilinear ? 0 : 1;
 
     { // SISD only (HPC DL 裁撤 2026-10-01：HpcGridSample 后端已移除)
-        float[][] savedWeights = bilinear ? new float[N * C * outH * outW][] : null;
-        int[][] savedIndices = new int[N * C * outH * outW][];
+        float[][] savedWeights = bilinear ? new float[N * outH * outW * C][] : null;
+        int[][] savedIndices = new int[N * outH * outW * C][];
         for (int n = 0; n < N; n++) {
             for (int oh = 0; oh < outH; oh++) {
                 for (int ow = 0; ow < outW; ow++) {
@@ -136,6 +141,8 @@ public static IDiffTensor gridSample(RereDiffTensor tensor, IDiffTensor grid, St
                     float gy = gd[((n * outH + oh) * outW + ow) * 2 + 1];
                     float px = (gx + 1.0f) * 0.5f * (W - 1);
                     float py = (gy + 1.0f) * 0.5f * (H - 1);
+                    int outSpatial = (n * outH * outW + oh * outW + ow) * C;
+                    int inSpatial = n * H * W; // input sample spatial offset
 
                     if (bilinear) {
                         int ix0 = (int) Math.floor(px), iy0 = (int) Math.floor(py);
@@ -145,7 +152,7 @@ public static IDiffTensor gridSample(RereDiffTensor tensor, IDiffTensor grid, St
                         int[][] corners = {{iy0, ix0}, {iy0, ix1}, {iy1, ix0}, {iy1, ix1}};
                         float[] weights = {(float)(wx0 * wy0), (float)(wx1 * wy0), (float)(wx0 * wy1), (float)(wx1 * wy1)};
                         for (int c = 0; c < C; c++) {
-                            int outIdx = ((n * C + c) * outH + oh) * outW + ow;
+                            int outIdx = outSpatial + c;
                             float val = 0;
                             int[] idxs = new int[4];
                             float[] wts = new float[4];
@@ -155,7 +162,7 @@ public static IDiffTensor gridSample(RereDiffTensor tensor, IDiffTensor grid, St
                                 idxs[k] = sy * W + sx;
                                 wts[k] = weights[k];
                                 if (sy >= 0 && sy < H && sx >= 0 && sx < W) {
-                                    val += wts[k] * xd[((n * C + c) * H + sy) * W + sx];
+                                    val += wts[k] * xd[(inSpatial + sy * W + sx) * C + c];
                                 }
                             }
                             y[outIdx] = val;
@@ -167,9 +174,9 @@ public static IDiffTensor gridSample(RereDiffTensor tensor, IDiffTensor grid, St
                         ix = clampCoord(ix, W, paddingMode);
                         iy = clampCoord(iy, H, paddingMode);
                         for (int c = 0; c < C; c++) {
-                            int outIdx = ((n * C + c) * outH + oh) * outW + ow;
+                            int outIdx = outSpatial + c;
                             if (iy >= 0 && iy < H && ix >= 0 && ix < W) {
-                                y[outIdx] = xd[((n * C + c) * H + iy) * W + ix];
+                                y[outIdx] = xd[(inSpatial + iy * W + ix) * C + c];
                             }
                             savedIndices[outIdx] = new int[]{iy * W + ix};
                         }
@@ -201,6 +208,8 @@ public static IDiffTensor gridSample(RereDiffTensor tensor, IDiffTensor grid, St
                 for (int oh2 = 0; oh2 < fOutH2; oh2++) {
                     for (int ow2 = 0; ow2 < fOutW2; ow2++) {
                         int gBase = ((n2 * fOutH2 + oh2) * fOutW2 + ow2) * 2;
+                        int outSpatial = (n2 * fOutH2 * fOutW2 + oh2 * fOutW2 + ow2) * fC2;
+                        int inSpatial = n2 * fH2 * fW2;
                         // Recompute sampling position from forward-time grid values
                         float gx = fGd[gBase];
                         float gy = fGd[gBase + 1];
@@ -227,16 +236,16 @@ public static IDiffTensor gridSample(RereDiffTensor tensor, IDiffTensor grid, St
                             float[] dwdPx = {-wy0, wy0, -wy1, wy1};
                             float[] dwdPy = {-wx0, -wx1, wx0, wx1};
                             for (int c2 = 0; c2 < fC2; c2++) {
-                                int outIdx = ((n2 * fC2 + c2) * fOutH2 + oh2) * fOutW2 + ow2;
+                                int outIdx = outSpatial + c2;
                                 float gv = g[outIdx];
                                 if (gv == 0) continue;
-                                int inBase = ((n2 * fC2 + c2) * fH2) * fW2;
                                 float[] xk = new float[4];
                                 for (int k = 0; k < 4; k++) {
                                     int yy = sy[k], xx = sx[k];
                                     if (yy >= 0 && yy < fH2 && xx >= 0 && xx < fW2) {
-                                        xk[k] = fXd[inBase + yy * fW2 + xx];
-                                        dx[inBase + yy * fW2 + xx] += gv * fWeights[outIdx][k];
+                                        int inIdx = (inSpatial + yy * fW2 + xx) * fC2 + c2;
+                                        xk[k] = fXd[inIdx];
+                                        dx[inIdx] += gv * fWeights[outIdx][k];
                                     }
                                     // OOB (zeros padding): xk[k] stays 0 — matches both the
                                     // forward skip and the dval/dp formula (see audit A.6).
@@ -255,14 +264,13 @@ public static IDiffTensor gridSample(RereDiffTensor tensor, IDiffTensor grid, St
                         } else {
                             // nearest: forward is piecewise-constant in grid → dGrid = 0 a.e.
                             for (int c2 = 0; c2 < fC2; c2++) {
-                                int outIdx = ((n2 * fC2 + c2) * fOutH2 + oh2) * fOutW2 + ow2;
+                                int outIdx = outSpatial + c2;
                                 float gv = g[outIdx];
                                 if (gv == 0) continue;
                                 int[] idxs = fIndices[outIdx];
-                                int inBase = ((n2 * fC2 + c2) * fH2) * fW2;
                                 int flat = idxs[0];
                                 if (flat >= 0 && flat < fH2 * fW2)
-                                    dx[inBase + flat] += gv;
+                                    dx[(inSpatial + flat) * fC2 + c2] += gv;
                             }
                             // dGrid entries remain 0 — written below for graph consistency
                         }
@@ -294,7 +302,7 @@ public static IDiffTensor gridSample(RereDiffTensor tensor, IDiffTensor grid, St
             gridCarrier.setRequiresGrad(false);
         }
 
-        RereDiffTensor result = new RereDiffTensor(y, new int[]{N, C, outH, outW},
+        RereDiffTensor result = new RereDiffTensor(y, new int[]{N, outH, outW, C},
             List.of(tensor, gridCarrier), bw, "gridSample");
         result.scalarParam = ScalarParamEncoding.GridSample.packScalarParam(H, W);
         result.scalarParam2 = ScalarParamEncoding.GridSample.packScalarParam2(padModeIdx, modeIdx);

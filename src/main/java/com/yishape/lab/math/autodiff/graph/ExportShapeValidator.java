@@ -99,6 +99,7 @@ public final class ExportShapeValidator {
 
             switch (op) {
                 case "maxpool2d":
+                case "maxpool2d_nhwc":
                 case "avgpool2d":
                     validateMaxPool2d(v, order, i, result);
                     break;
@@ -151,9 +152,10 @@ public final class ExportShapeValidator {
         int pad = ScalarParamEncoding.Pooling.unpackPad(bits2);
 
         if (shape.length >= 6) {
-            // 6D: [B, C, inH, inW, outH, outW] — fully specified, verify consistency
-            int B = shape[0], C = shape[1];
-            int inH = shape[2], inW = shape[3];
+            // 6D: [B, H, W, C, outH, outW] — fully specified, verify consistency
+            int B = shape[0];
+            int inH = shape[1], inW = shape[2];
+            int C = shape[3];
             int outH = shape[4], outW = shape[5];
 
             // Verify derived out dims match the 6D out dims
@@ -174,15 +176,15 @@ public final class ExportShapeValidator {
                 verifyInputBufferSize(node, order, B, C, inH, inW, nodeIdx, result);
             }
         } else {
-            // 4D: [B, C, outH, outW] — backend will derive inH/inW
+            // 4D: [B, outH, outW, C] — backend will derive inH/inW
             if (shape.length < 4) {
                 result.addError(String.format(
-                    "node#%d maxpool2d: shape must be at least 4D [B,C,outH,outW], got %dD: %s",
+                    "node#%d maxpool2d: shape must be at least 4D [B,outH,outW,C], got %dD: %s",
                     nodeIdx, shape.length, Arrays.toString(shape)));
                 return;
             }
-            int B = shape[0], C = shape[1];
-            int outH = shape[2], outW = shape[3];
+            int B = shape[0];
+            int outH = shape[1], outW = shape[2], C = shape[3];
 
             // Derive what the backend WILL compute for input dims
             int derivedInH = (outH - 1) * stride + kh - 2 * pad;
@@ -198,7 +200,7 @@ public final class ExportShapeValidator {
                         "inH=%d inW=%d (via (out-1)*stride+kh-2*pad), but actual input " +
                         "buffer has %d elements (B=%d C=%d). Expected %d from derived dims, got %d. " +
                         "The input dimensions are NOT evenly divisible by stride=%d. " +
-                        "Fix: set exportShape to [B,C,inH,inW,outH,outW] 6D format.%n" +
+                        "Fix: set exportShape to [B,inH,inW,C,outH,outW] 6D format.%n" +
                         "  shape=%s",
                         nodeIdx, derivedInH, derivedInW, actualInputSize,
                         B, C, expectedByDerived, actualInputSize,
@@ -207,7 +209,7 @@ public final class ExportShapeValidator {
                     // Derived matches, but still fragile — suggest 6D
                     result.addWarning(String.format(
                         "node#%d maxpool2d: using 4D shape (derived inH=%d inW=%d matches input). " +
-                        "Consider setting exportShape to 6D [B,C,inH,inW,outH,outW] for robustness.",
+                        "Consider setting exportShape to 6D [B,inH,inW,C,outH,outW] for robustness.",
                         nodeIdx, derivedInH, derivedInW));
                 }
             }
@@ -218,7 +220,7 @@ public final class ExportShapeValidator {
         int[] shape = node.serializationShape();
         if (shape.length < 4) {
             result.addError(String.format(
-                "conv2d: shape must be at least 4D [B,outC,outH,outW], got %dD: %s",
+                "conv2d: shape must be at least 4D [B,outH,outW,outC], got %dD: %s",
                 shape.length, Arrays.toString(shape)));
         }
     }

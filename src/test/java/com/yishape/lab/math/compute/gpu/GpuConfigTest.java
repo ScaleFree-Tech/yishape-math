@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Tests for {@link GpuConfig} and {@link GpuSwitch} ¡ª configuration and runtime switching.
+ * Tests for {@link GpuConfig} and {@link GpuSwitch} â€” configuration and runtime switching.
  */
 public class GpuConfigTest {
 

@@ -505,14 +505,15 @@ public class TangentDiffTensorTest {
     @Test
     void testAvgPool2dJvpNonZero() {
         // avgPool2d is linear: JVP = avgPool2d(tangent). Verify tangent ≠ 0.
+        // NHWC input [1, H=2, W=4, C=1].
         double[] data = new double[]{1, 2, 3, 4, 5, 6, 7, 8};
         double[] tang = new double[]{0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8};
-        RereDiffTensor primal = new RereDiffTensor(data, 1, 1, 2, 4);
-        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 1, 1, 2, 4);
+        RereDiffTensor primal = new RereDiffTensor(data, 1, 2, 4, 1);
+        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 1, 2, 4, 1);
         TangentDiffTensor x = TangentDiffTensor.seed(primal, tan);
         IDiffTensor y = x.avgPool2d(1, 3, 1, 0);
         float[] jvp = ((TangentDiffTensor) y).getTangent().toFloatArray();
-        // avgPool2d kernel 1x3 on [1,1,2,4] → [1,1,2,2] output
+        // avgPool2d kernel 1x3 on NHWC [1,2,4,1] → [1,2,2,1] output
         assertEquals(4, jvp.length);
         boolean allZero = true;
         for (double v : jvp) { if (v != 0) { allZero = false; break; } }
@@ -521,10 +522,11 @@ public class TangentDiffTensorTest {
 
     @Test
     void testMaxPool2dJvpNonZero() {
+        // NHWC input [1, H=2, W=4, C=1].
         double[] data = new double[]{1, 3, 2, 4, 5, 7, 6, 8};
         double[] tang = new double[]{0.1, 0.3, 0.2, 0.4, 0.5, 0.7, 0.6, 0.8};
-        RereDiffTensor primal = new RereDiffTensor(data, 1, 1, 2, 4);
-        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 1, 1, 2, 4);
+        RereDiffTensor primal = new RereDiffTensor(data, 1, 2, 4, 1);
+        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 1, 2, 4, 1);
         TangentDiffTensor x = TangentDiffTensor.seed(primal, tan);
         IDiffTensor y = x.maxPool2d(1, 3, 1, 0);
         float[] jvp = ((TangentDiffTensor) y).getTangent().toFloatArray();
@@ -560,7 +562,7 @@ public class TangentDiffTensorTest {
 
     @Test
     void testInstanceNormJvpNonZero() {
-        // [batch=1, C=2, H=2, W=2]
+        // NHWC [N=1, H=2, W=2, C=2] — channel is the LAST dim (C=2 matches gamma)
         double[] data = new double[]{1, 2, 3, 4, 5, 6, 7, 8};
         double[] tang = new double[]{0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8};
         double[] gamma = new double[]{1, 1};
@@ -580,12 +582,13 @@ public class TangentDiffTensorTest {
 
     @Test
     void testGroupNormJvpNonZero() {
-        // [batch=1, C=4, H=2, W=1] with numGroups=2 → 2 groups of 2 channels each
+        // NHWC [N=1, H=2, W=1, C=4] with numGroups=2 → 2 groups of 2 channels each
+        // (channel = LAST dim: C=4 matches the size-4 gamma)
         double[] data = new double[]{1, 2, 3, 4, 5, 6, 7, 8};
         double[] tang = new double[]{0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8};
         double[] gamma = new double[]{1, 1, 1, 1};
-        RereDiffTensor primal = new RereDiffTensor(data, 1, 4, 2, 1);
-        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 1, 4, 2, 1);
+        RereDiffTensor primal = new RereDiffTensor(data, 1, 2, 1, 4);
+        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 1, 2, 1, 4);
         IFloatTensor gTan = IFloatTensor.tensor(new float[]{0f, 0f, 0f, 0f}, 4);
         RereDiffTensor gPrimal = new RereDiffTensor(gamma, 4);
         TangentDiffTensor x = TangentDiffTensor.seed(primal, tan);
@@ -601,7 +604,7 @@ public class TangentDiffTensorTest {
     @Test
     void testInterpolateBilinearJvpNonZero() {
         // interpolate is linear: JVP = interpolate(tangent). Verify bilinear mode.
-        // Input [1,1,4,4] -> scaleFactor=0.5 -> output [1,1,2,2]
+        // NHWC input [1,4,4,1] -> scaleFactor=0.5 -> output [1,2,2,1]
         double[] data = new double[]{
              1,  2,  3,  4,
              5,  6,  7,  8,
@@ -614,12 +617,12 @@ public class TangentDiffTensorTest {
             0.9, 1.0, 1.1, 1.2,
             1.3, 1.4, 1.5, 1.6
         };
-        RereDiffTensor primal = new RereDiffTensor(data, 1, 1, 4, 4);
-        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 1, 1, 4, 4);
+        RereDiffTensor primal = new RereDiffTensor(data, 1, 4, 4, 1);
+        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 1, 4, 4, 1);
         TangentDiffTensor x = TangentDiffTensor.seed(primal, tan);
         IDiffTensor y = x.interpolate(0.5f, "bilinear");
         float[] jvp = ((TangentDiffTensor) y).getTangent().toFloatArray();
-        assertEquals(4, jvp.length, "output should be [1,1,2,2] = 4 elements");
+        assertEquals(4, jvp.length, "output should be [1,2,2,1] = 4 elements");
         // Each output pixel averages 4 tangent elements with equal weight (0.25 each)
         // JVP[0,0] = 0.25*(0.1+0.2+0.5+0.6) = 0.35
         // JVP[0,1] = 0.25*(0.3+0.4+0.7+0.8) = 0.55
@@ -633,15 +636,15 @@ public class TangentDiffTensorTest {
 
     @Test
     void testInterpolateNearestJvpNonZero() {
-        // nearest mode: JVP = nearest(tangent). scaleFactor=2.0 on [1,1,2,2] -> [1,1,4,4]
+        // nearest mode: JVP = nearest(tangent). scaleFactor=2.0 on NHWC [1,2,2,1] -> [1,4,4,1]
         double[] data = new double[]{1, 2, 3, 4};
         double[] tang = new double[]{0.1, 0.2, 0.3, 0.4};
-        RereDiffTensor primal = new RereDiffTensor(data, 1, 1, 2, 2);
-        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 1, 1, 2, 2);
+        RereDiffTensor primal = new RereDiffTensor(data, 1, 2, 2, 1);
+        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 1, 2, 2, 1);
         TangentDiffTensor x = TangentDiffTensor.seed(primal, tan);
         IDiffTensor y = x.interpolate(2.0f, "nearest");
         float[] jvp = ((TangentDiffTensor) y).getTangent().toFloatArray();
-        assertEquals(16, jvp.length, "output should be [1,1,4,4] = 16 elements");
+        assertEquals(16, jvp.length, "output should be [1,4,4,1] = 16 elements");
         boolean allZero = true;
         for (double v : jvp) { if (v != 0) { allZero = false; break; } }
         assertFalse(allZero, "interpolate nearest JVP must not be all-zeros");
@@ -714,32 +717,40 @@ public class TangentDiffTensorTest {
     @Test
     void testDepthwiseConv1dJvpNonZero() {
         // depthwiseConv1d is bilinear: JVP = conv1d(tangent_input, weight) + conv1d(input, tangent_weight)
-        // Input [N=1, C=2, L=5], kernel size 3, stride=1, pad=0
+        // NHWC-1D input [N=1, L=5, C=2], weight [K=3, C=2] (tap order k*C+c)
         double[] data = new double[]{
-            1, 2, 3, 4, 5,  // channel 0
-            2, 3, 4, 5, 6   // channel 1
+            1, 2,  // (t0,c0) (t0,c1)
+            2, 3,
+            3, 4,
+            4, 5,
+            5, 6
         };
         double[] tang = new double[]{
-            0.1, 0.2, 0.3, 0.4, 0.5,
-            0.6, 0.7, 0.8, 0.9, 1.0
+            0.1, 0.6,
+            0.2, 0.7,
+            0.3, 0.8,
+            0.4, 0.9,
+            0.5, 1.0
         };
         double[] weightData = new double[]{
-            1, 0, -1,  // channel 0 kernel
-            0, 1, 0    // channel 1 kernel
+            1, 0,   // k0: c0, c1
+            0, 1,   // k1
+            -1, 0   // k2
         };
         double[] weightTang = new double[]{
-            0.1, 0.2, 0.3,
-            0.4, 0.5, 0.6
+            0.1, 0.4,
+            0.2, 0.5,
+            0.3, 0.6
         };
-        RereDiffTensor primal = new RereDiffTensor(data, 1, 2, 5);
-        RereDiffTensor weightPrimal = new RereDiffTensor(weightData, 2, 3);
-        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 1, 2, 5);
-        IFloatTensor wTan = IFloatTensor.tensor(toF(weightTang), 2, 3);
+        RereDiffTensor primal = new RereDiffTensor(data, 1, 5, 2);
+        RereDiffTensor weightPrimal = new RereDiffTensor(weightData, 3, 2);
+        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 1, 5, 2);
+        IFloatTensor wTan = IFloatTensor.tensor(toF(weightTang), 3, 2);
         TangentDiffTensor x = TangentDiffTensor.seed(primal, tan);
         TangentDiffTensor w = TangentDiffTensor.seed(weightPrimal, wTan);
         IDiffTensor y = x.depthwiseConv1d(w, 1, 0);
         float[] jvp = ((TangentDiffTensor) y).getTangent().toFloatArray();
-        assertEquals(6, jvp.length, "output [1,2,3] = 6 elements");
+        assertEquals(6, jvp.length, "output [1,3,2] = 6 elements");
         boolean allZero = true;
         for (double v : jvp) { if (v != 0) { allZero = false; break; } }
         assertFalse(allZero, "depthwiseConv1d JVP must not be all-zeros");
@@ -748,7 +759,7 @@ public class TangentDiffTensorTest {
     @Test
     void testGridSampleJvpNonZero() {
         // gridSample is linear in input: JVP = gridSample(tangent, grid). bilinear mode.
-        // Input [1,1,4,4], grid [1,2,2,2] (identity + offset)
+        // NHWC input [1,4,4,1], grid [1,2,2,2] (identity + offset)
         double[] data = new double[]{
              1,  2,  3,  4,
              5,  6,  7,  8,
@@ -770,13 +781,13 @@ public class TangentDiffTensorTest {
             -1, -1,   1, -1,
             -1,  1,   1,  1,
         };
-        RereDiffTensor primal = new RereDiffTensor(data, 1, 1, 4, 4);
+        RereDiffTensor primal = new RereDiffTensor(data, 1, 4, 4, 1);
         RereDiffTensor gridPrimal = new RereDiffTensor(gridData, 1, 2, 2, 2);
-        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 1, 1, 4, 4);
+        IFloatTensor tan = IFloatTensor.tensor(toF(tang), 1, 4, 4, 1);
         TangentDiffTensor x = TangentDiffTensor.seed(primal, tan);
         IDiffTensor y = x.gridSample(gridPrimal, "bilinear", "zeros");
         float[] jvp = ((TangentDiffTensor) y).getTangent().toFloatArray();
-        assertEquals(4, jvp.length, "output [1,1,2,2] = 4 elements");
+        assertEquals(4, jvp.length, "output [1,2,2,1] = 4 elements");
         boolean allZero = true;
         for (double v : jvp) { if (v != 0) { allZero = false; break; } }
         assertFalse(allZero, "gridSample JVP must not be all-zeros");
@@ -785,25 +796,26 @@ public class TangentDiffTensorTest {
     @Test
     void testConv2dJvpNonZero() {
         // conv2d is bilinear: JVP = conv2d(tangent_input, weight) + conv2d(input, tangent_weight) + tangent_bias
-        // Weight [outC=2, inC=2, kH=1, kW=1] = 1x1 conv with 2→2 channels
+        // NHWC contract: input [N,H,W,C]=[1,2,2,2], weight [M,kH,kW,C]=[2,1,1,2]
+        // = 1x1 conv with 2→2 channels
         double[] data = new double[]{
-            1, 2,   3, 4,     // ch0: 2x2 input
-            5, 6,   7, 8      // ch1: 2x2 input
+            1, 2,   3, 4,     // row h=0: (w0,c0/c1)=1/2, (w1,c0/c1)=3/4
+            5, 6,   7, 8      // row h=1: (w0,c0/c1)=5/6, (w1,c0/c1)=7/8
         };
         double[] tang = new double[]{
             0.1, 0.2,  0.3, 0.4,
             0.5, 0.6,  0.7, 0.8
         };
-        // weight [2,2,1,1] = 4 elements
+        // weight [2,1,1,2] (NHWC: [M,kH,kW,C]) = 4 elements, flat (m,c)
         double[] weightData = new double[]{1, 0,  0, 1};
         double[] weightTang = new double[]{0.1, 0.2,  0.3, 0.4};
         double[] biasData = new double[]{0.5, -0.5};
         double[] biasTang = new double[]{0.1, 0.2};
         RereDiffTensor primal = new RereDiffTensor(data, 1, 2, 2, 2);
-        RereDiffTensor weightPrimal = new RereDiffTensor(weightData, 2, 2, 1, 1);
+        RereDiffTensor weightPrimal = new RereDiffTensor(weightData, 2, 1, 1, 2);
         RereDiffTensor biasPrimal = new RereDiffTensor(biasData, 2);
         IFloatTensor tan = IFloatTensor.tensor(toF(tang), 1, 2, 2, 2);
-        IFloatTensor wTan = IFloatTensor.tensor(toF(weightTang), 2, 2, 1, 1);
+        IFloatTensor wTan = IFloatTensor.tensor(toF(weightTang), 2, 1, 1, 2);
         IFloatTensor bTan = IFloatTensor.tensor(toF(biasTang), 2);
         TangentDiffTensor x = TangentDiffTensor.seed(primal, tan);
         TangentDiffTensor w = TangentDiffTensor.seed(weightPrimal, wTan);

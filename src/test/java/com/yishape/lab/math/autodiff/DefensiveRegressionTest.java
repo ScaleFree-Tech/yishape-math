@@ -614,15 +614,15 @@ public class DefensiveRegressionTest {
      */
     @Test
     public void testConv2dBackwardCorrectness() {
-        // Small conv2d: input [1,1,3,3], weight [1,1,2,2], bias [1]
+        // Small conv2d (NHWC): input [1,3,3,1], weight [1,2,2,1], bias [1]
         // Using fixed values to verify gradients are non-zero
         var input = AD.tensor(new double[]{
             1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0
-        }, 1, 1, 3, 3);
+        }, 1, 3, 3, 1);
         input.setRequiresGrad(true);
         var weight = AD.tensor(new double[]{
             0.1, 0.2, 0.3, 0.4
-        }, 1, 1, 2, 2);
+        }, 1, 2, 2, 1);
         weight.setRequiresGrad(true);
         var bias = AD.tensor(new double[]{0.5}, 1);
         bias.setRequiresGrad(true);

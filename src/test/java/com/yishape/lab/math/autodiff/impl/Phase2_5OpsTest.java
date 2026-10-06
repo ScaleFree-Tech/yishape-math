@@ -96,19 +96,21 @@ public class Phase2_5OpsTest {
     // ==================== Phase 2: groupNorm ====================
 
     @Test public void testGroupNormForward() {
+        // NHWC rank-3: [N, L, C] — channel is the LAST dim (C = 4 matches gamma)
         IDiffTensor x = AD.leafTensor(new double[]{
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12
-        }, 1, 4, 3);
+        }, 1, 3, 4);
         IDiffTensor gamma = AD.leafTensor(new double[]{1, 1, 1, 1}, 4);
         IDiffTensor y = x.groupNorm(2, gamma, null, 1e-5f);
-        assertArrayEquals(new int[]{1, 4, 3}, y.shape());
+        assertArrayEquals(new int[]{1, 3, 4}, y.shape());
         assertFalse(Double.isNaN(y.toFloatArray()[0]));
     }
 
     @Test public void testGroupNormGammaScale() {
+        // NHWC rank-3: [N, L, C] — C = 4 (last dim) matches the gamma of size 4
         IDiffTensor x = AD.leafTensor(new double[]{
             1, 1, 1, 1, 2, 2, 2, 2
-        }, 1, 4, 2);
+        }, 1, 2, 4);
         IDiffTensor gamma = AD.leafTensor(new double[]{2, 2, 2, 2}, 4);
         IDiffTensor y = x.groupNorm(2, gamma, null, 1e-5f);
         // With uniform inputs, output should be near zero (zero-mean) after norm
@@ -117,9 +119,10 @@ public class Phase2_5OpsTest {
     }
 
     @Test public void testGroupNormBackward() {
+        // NHWC rank-3: [N, L, C] — channel is the LAST dim
         IDiffTensor x = AD.leafTensor(new double[]{
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12
-        }, 1, 4, 3);
+        }, 1, 3, 4);
         IDiffTensor gamma = AD.leafTensor(new double[]{1, 1, 1, 1}, 4);
         IDiffTensor y = x.groupNorm(2, gamma, null, 1e-5f);
         y.sum().backward();
@@ -128,13 +131,14 @@ public class Phase2_5OpsTest {
     }
 
     @Test public void testGroupNormWithBias() {
+        // NHWC rank-3: [N, L, C] — channel is the LAST dim
         IDiffTensor x = AD.leafTensor(new double[]{
             1, 2, 3, 4, 5, 6, 7, 8
-        }, 1, 4, 2);
+        }, 1, 2, 4);
         IDiffTensor gamma = AD.leafTensor(new double[]{1, 1, 1, 1}, 4);
         IDiffTensor beta = AD.leafTensor(new double[]{0, 0, 0, 0}, 4);
         IDiffTensor y = x.groupNorm(2, gamma, beta, 1e-5f);
-        assertArrayEquals(new int[]{1, 4, 2}, y.shape());
+        assertArrayEquals(new int[]{1, 2, 4}, y.shape());
         y.sum().backward();
         assertNotNull(beta.grad());
     }
@@ -243,9 +247,9 @@ public class Phase2_5OpsTest {
             5, 6, 7, 8,
             9, 10, 11, 12,
             13, 14, 15, 16
-        }, 1, 1, 4, 4);
+        }, 1, 4, 4, 1);
         IDiffTensor y = x.maxPool2d(2, 2, 2, 0);
-        assertArrayEquals(new int[]{1, 1, 2, 2}, y.shape());
+        assertArrayEquals(new int[]{1, 2, 2, 1}, y.shape());
         assertEquals(6, y.toFloatArray()[0], 1e-10);
         assertEquals(8, y.toFloatArray()[1], 1e-10);
         assertEquals(14, y.toFloatArray()[2], 1e-10);
@@ -258,7 +262,7 @@ public class Phase2_5OpsTest {
             5, 6, 7, 8,
             9, 10, 11, 12,
             13, 14, 15, 16
-        }, 1, 1, 4, 4);
+        }, 1, 4, 4, 1);
         IDiffTensor y = x.maxPool2d(2, 2, 2, 0);
         y.sum().backward();
         assertNotNull(x.grad());
@@ -275,9 +279,9 @@ public class Phase2_5OpsTest {
             5, 6, 7, 8,
             9, 10, 11, 12,
             13, 14, 15, 16
-        }, 1, 1, 4, 4);
+        }, 1, 4, 4, 1);
         IDiffTensor y = x.avgPool2d(2, 2, 2, 0);
-        assertArrayEquals(new int[]{1, 1, 2, 2}, y.shape());
+        assertArrayEquals(new int[]{1, 2, 2, 1}, y.shape());
         assertEquals(3.5, y.toFloatArray()[0], 1e-10);
         assertEquals(5.5, y.toFloatArray()[1], 1e-10);
     }
@@ -288,7 +292,7 @@ public class Phase2_5OpsTest {
             5, 6, 7, 8,
             9, 10, 11, 12,
             13, 14, 15, 16
-        }, 1, 1, 4, 4);
+        }, 1, 4, 4, 1);
         IDiffTensor y = x.avgPool2d(2, 2, 2, 0);
         y.sum().backward();
         assertNotNull(x.grad());
@@ -302,9 +306,9 @@ public class Phase2_5OpsTest {
             5, 6, 7, 8,
             9, 10, 11, 12,
             13, 14, 15, 16
-        }, 1, 1, 4, 4);
+        }, 1, 4, 4, 1);
         IDiffTensor y = x.adaptiveAvgPool2d(2, 2);
-        assertArrayEquals(new int[]{1, 1, 2, 2}, y.shape());
+        assertArrayEquals(new int[]{1, 2, 2, 1}, y.shape());
     }
 
     @Test public void testAdaptiveAvgPool2dBackward() {
@@ -313,7 +317,7 @@ public class Phase2_5OpsTest {
             5, 6, 7, 8,
             9, 10, 11, 12,
             13, 14, 15, 16
-        }, 1, 1, 4, 4);
+        }, 1, 4, 4, 1);
         IDiffTensor y = x.adaptiveAvgPool2d(2, 2);
         y.sum().backward();
         assertNotNull(x.grad());
@@ -405,9 +409,10 @@ public class Phase2_5OpsTest {
     }
 
     @Test public void testInstanceNormWithBias() {
+        // NHWC [N,H,W,C]: C = 1 (last dim) matches the size-1 gamma/beta
         IDiffTensor x = AD.leafTensor(new double[]{
             1, 2, 3, 4, 5, 6, 7, 8
-        }, 2, 1, 2, 2);
+        }, 2, 2, 2, 1);
         IDiffTensor gamma = AD.leafTensor(new double[]{1}, 1);
         IDiffTensor beta = AD.leafTensor(new double[]{0}, 1);
         IDiffTensor y = x.instanceNorm(gamma, beta, 1e-5f);
@@ -454,21 +459,36 @@ public class Phase2_5OpsTest {
     // ==================== Phase 5: depthwiseConv1d ====================
 
     @Test public void testDepthwiseConv1dForward() {
+        // NHWC-1D [N,L,C]; weight [K,C] tap order k*C+c
         IDiffTensor x = AD.leafTensor(new double[]{
-            1, 2, 3, 4, 5,
-            6, 7, 8, 9, 10
-        }, 1, 2, 5);
-        IDiffTensor w = AD.leafTensor(new double[]{1, 0, 0, 0, 0, 1}, 2, 3);
+            1, 6,
+            2, 7,
+            3, 8,
+            4, 9,
+            5, 10
+        }, 1, 5, 2);
+        IDiffTensor w = AD.leafTensor(new double[]{
+            1, 0,
+            0, 0,
+            0, 1
+        }, 3, 2);
         IDiffTensor y = x.depthwiseConv1d(w, 1, 0);
-        assertArrayEquals(new int[]{1, 2, 3}, y.shape());
+        assertArrayEquals(new int[]{1, 3, 2}, y.shape());
     }
 
     @Test public void testDepthwiseConv1dBackward() {
         IDiffTensor x = AD.leafTensor(new double[]{
-            1, 2, 3, 4, 5,
-            6, 7, 8, 9, 10
-        }, 1, 2, 5);
-        IDiffTensor w = AD.leafTensor(new double[]{1, 0, 0, 0, 0, 1}, 2, 3);
+            1, 6,
+            2, 7,
+            3, 8,
+            4, 9,
+            5, 10
+        }, 1, 5, 2);
+        IDiffTensor w = AD.leafTensor(new double[]{
+            1, 0,
+            0, 0,
+            0, 1
+        }, 3, 2);
         IDiffTensor y = x.depthwiseConv1d(w, 1, 0);
         y.sum().backward();
         assertNotNull(x.grad());
@@ -478,28 +498,32 @@ public class Phase2_5OpsTest {
     // --- Defensive: N>1 batch, padding>0, numerical gradient checks ---
 
     @Test public void testDepthwiseConv1dN2Forward() {
-        // N=2, C=2, L=5, kernelSize=3, stride=1, padding=0
+        // N=2, L=5, C=2, kernelSize=3, stride=1, padding=0
         IDiffTensor x = AD.leafTensor(new double[]{
-            // sample 0
-            1, 2, 3, 4, 5,
-            6, 7, 8, 9, 10,
+            // sample 0 (per-pixel interleaved channels)
+            1, 6, 2, 7, 3, 8, 4, 9, 5, 10,
             // sample 1
-            11, 12, 13, 14, 15,
-            16, 17, 18, 19, 20
-        }, 2, 2, 5);
-        IDiffTensor w = AD.leafTensor(new double[]{1, 1, 1, 2, 2, 2}, 2, 3);
+            11, 16, 12, 17, 13, 18, 14, 19, 15, 20
+        }, 2, 5, 2);
+        IDiffTensor w = AD.leafTensor(new double[]{
+            1, 2,
+            1, 2,
+            1, 2
+        }, 3, 2);
         IDiffTensor y = x.depthwiseConv1d(w, 1, 0);
-        assertArrayEquals(new int[]{2, 2, 3}, y.shape());
+        assertArrayEquals(new int[]{2, 3, 2}, y.shape());
     }
 
     @Test public void testDepthwiseConv1dN2Backward() {
         IDiffTensor x = AD.leafTensor(new double[]{
-            1, 2, 3, 4, 5,
-            6, 7, 8, 9, 10,
-            11, 12, 13, 14, 15,
-            16, 17, 18, 19, 20
-        }, 2, 2, 5);
-        IDiffTensor w = AD.leafTensor(new double[]{1, 1, 1, 2, 2, 2}, 2, 3);
+            1, 6, 2, 7, 3, 8, 4, 9, 5, 10,
+            11, 16, 12, 17, 13, 18, 14, 19, 15, 20
+        }, 2, 5, 2);
+        IDiffTensor w = AD.leafTensor(new double[]{
+            1, 2,
+            1, 2,
+            1, 2
+        }, 3, 2);
         IDiffTensor y = x.depthwiseConv1d(w, 1, 0);
         y.sum().backward();
         assertNotNull(x.grad());
@@ -510,12 +534,12 @@ public class Phase2_5OpsTest {
     }
 
     @Test public void testDepthwiseConv1dPadding1Forward() {
-        // N=1, C=1, L=3, kernelSize=3, stride=1, padding=1
-        IDiffTensor x = AD.leafTensor(new double[]{1, 2, 3}, 1, 1, 3);
-        IDiffTensor w = AD.leafTensor(new double[]{1, 2, 3}, 1, 3);
+        // N=1, L=3, C=1, kernelSize=3, stride=1, padding=1
+        IDiffTensor x = AD.leafTensor(new double[]{1, 2, 3}, 1, 3, 1);
+        IDiffTensor w = AD.leafTensor(new double[]{1, 2, 3}, 3, 1);
         IDiffTensor y = x.depthwiseConv1d(w, 1, 1);
         // outL = (3 + 2*1 - 3) / 1 + 1 = 3
-        assertArrayEquals(new int[]{1, 1, 3}, y.shape());
+        assertArrayEquals(new int[]{1, 3, 1}, y.shape());
         // Manual: out[0] = 0*1 + 1*2 + 2*3 = 8
         //         out[1] = 1*1 + 2*2 + 3*3 = 14
         //         out[2] = 2*1 + 3*2 + 0*3 = 8
@@ -526,8 +550,8 @@ public class Phase2_5OpsTest {
     }
 
     @Test public void testDepthwiseConv1dPadding1Backward() {
-        IDiffTensor x = AD.leafTensor(new double[]{1, 2, 3}, 1, 1, 3);
-        IDiffTensor w = AD.leafTensor(new double[]{1, 2, 3}, 1, 3);
+        IDiffTensor x = AD.leafTensor(new double[]{1, 2, 3}, 1, 3, 1);
+        IDiffTensor w = AD.leafTensor(new double[]{1, 2, 3}, 3, 1);
         IDiffTensor y = x.depthwiseConv1d(w, 1, 1);
         y.sum().backward();
         assertNotNull(x.grad());
@@ -535,27 +559,31 @@ public class Phase2_5OpsTest {
     }
 
     @Test public void testDepthwiseConv1dN2Padding1Forward() {
-        // N=2, C=2, L=4, kernelSize=3, stride=1, padding=1
+        // N=2, L=4, C=2, kernelSize=3, stride=1, padding=1
         IDiffTensor x = AD.leafTensor(new double[]{
-            1, 2, 3, 4,
-            5, 6, 7, 8,
-            9, 10, 11, 12,
-            13, 14, 15, 16
-        }, 2, 2, 4);
-        IDiffTensor w = AD.leafTensor(new double[]{0, 1, 0, 1, 0, 1}, 2, 3);
+            1, 5, 2, 6, 3, 7, 4, 8,
+            9, 13, 10, 14, 11, 15, 12, 16
+        }, 2, 4, 2);
+        IDiffTensor w = AD.leafTensor(new double[]{
+            0, 1,
+            1, 0,
+            0, 1
+        }, 3, 2);
         IDiffTensor y = x.depthwiseConv1d(w, 1, 1);
         // outL = (4 + 2*1 - 3) / 1 + 1 = 4
-        assertArrayEquals(new int[]{2, 2, 4}, y.shape());
+        assertArrayEquals(new int[]{2, 4, 2}, y.shape());
     }
 
     @Test public void testDepthwiseConv1dN2Padding1Backward() {
         IDiffTensor x = AD.leafTensor(new double[]{
-            1, 2, 3, 4,
-            5, 6, 7, 8,
-            9, 10, 11, 12,
-            13, 14, 15, 16
-        }, 2, 2, 4);
-        IDiffTensor w = AD.leafTensor(new double[]{0, 1, 0, 1, 0, 1}, 2, 3);
+            1, 5, 2, 6, 3, 7, 4, 8,
+            9, 13, 10, 14, 11, 15, 12, 16
+        }, 2, 4, 2);
+        IDiffTensor w = AD.leafTensor(new double[]{
+            0, 1,
+            1, 0,
+            0, 1
+        }, 3, 2);
         IDiffTensor y = x.depthwiseConv1d(w, 1, 1);
         y.sum().backward();
         assertNotNull(x.grad());
@@ -567,18 +595,18 @@ public class Phase2_5OpsTest {
     @Test public void testDepthwiseConv1dNumericalGradient() {
         // Finite-difference verification of weight gradient.
         double eps = 1e-3; // f32 finite-difference: 1e-5 is at float32 resolution limits
-        IDiffTensor x = AD.leafTensor(new double[]{1, 2, 3, 4, 5}, 1, 1, 5);
-        IDiffTensor w = AD.leafTensor(new double[]{0.5, 1.0, 0.5}, 1, 3);
+        IDiffTensor x = AD.leafTensor(new double[]{1, 2, 3, 4, 5}, 1, 5, 1);
+        IDiffTensor w = AD.leafTensor(new double[]{0.5, 1.0, 0.5}, 3, 1);
         IDiffTensor y = x.depthwiseConv1d(w, 1, 0);
         y.sum().backward();
         float[] analyticalDw = w.grad().toFloatArray().clone();
 
         // Finite difference for w[1] (the middle weight)
-        IDiffTensor wPlus = AD.leafTensor(new double[]{0.5, 1.0 + eps, 0.5}, 1, 3);
+        IDiffTensor wPlus = AD.leafTensor(new double[]{0.5, 1.0 + eps, 0.5}, 3, 1);
         IDiffTensor yPlus = x.depthwiseConv1d(wPlus, 1, 0);
         double fPlus = yPlus.sum().get(0);
 
-        IDiffTensor wMinus = AD.leafTensor(new double[]{0.5, 1.0 - eps, 0.5}, 1, 3);
+        IDiffTensor wMinus = AD.leafTensor(new double[]{0.5, 1.0 - eps, 0.5}, 3, 1);
         IDiffTensor yMinus = x.depthwiseConv1d(wMinus, 1, 0);
         double fMinus = yMinus.sum().get(0);
 
@@ -589,31 +617,34 @@ public class Phase2_5OpsTest {
     // ==================== Phase 5: interpolate ====================
 
     @Test public void testInterpolateBilinear() {
+        // NHWC [N,H,W,C] = [1,2,2,1] — a 2x2 single-channel image
         IDiffTensor x = AD.leafTensor(new double[]{
             1, 2,
             3, 4
-        }, 1, 1, 2, 2);
+        }, 1, 2, 2, 1);
         IDiffTensor y = x.interpolate(2.0f, "bilinear");
-        assertArrayEquals(new int[]{1, 1, 4, 4}, y.shape());
+        assertArrayEquals(new int[]{1, 4, 4, 1}, y.shape());
     }
 
     @Test public void testInterpolateBilinearBackward() {
+        // NHWC [N,H,W,C] = [1,2,2,1]
         IDiffTensor x = AD.leafTensor(new double[]{
             1, 2,
             3, 4
-        }, 1, 1, 2, 2);
+        }, 1, 2, 2, 1);
         IDiffTensor y = x.interpolate(2.0f, "bilinear");
         y.sum().backward();
         assertNotNull(x.grad());
     }
 
     @Test public void testInterpolateNearest() {
+        // NHWC [N,H,W,C] = [1,2,2,1]
         IDiffTensor x = AD.leafTensor(new double[]{
             1, 2,
             3, 4
-        }, 1, 1, 2, 2);
+        }, 1, 2, 2, 1);
         IDiffTensor y = x.interpolate(2.0f, "nearest");
-        assertArrayEquals(new int[]{1, 1, 4, 4}, y.shape());
+        assertArrayEquals(new int[]{1, 4, 4, 1}, y.shape());
         y.sum().backward();
         assertNotNull(x.grad());
     }
@@ -954,11 +985,11 @@ public class Phase2_5OpsTest {
     // ==================== gridSample (differentiable image warp) ====================
 
     @Test public void testGridSampleBilinearIdentity() {
-        // 1×1×2×2 image, grid at identity positions → bilinear should reproduce image
+        // NHWC 1×2×2×1 image, grid at identity positions → bilinear should reproduce image
         IDiffTensor img = AD.leafTensor(new double[]{
             1, 2,
             3, 4
-        }, 1, 1, 2, 2);
+        }, 1, 2, 2, 1);
         // Grid: sample at pixel centers: for a 2×2 image, (0,0)→(-1,-1), (1,1)→(1,1)
         // Identity grid: each output pixel samples the corresponding input pixel
         IDiffTensor grid = AD.constantTensor(new double[]{
@@ -970,7 +1001,8 @@ public class Phase2_5OpsTest {
         // With align_corners=False convention used in impl, corners map to edges
         // pixel 0,0 maps to gx=-0.5,gy=-0.5 → px=0,py=0
         // We use a simpler check: bilinear identity with specific grid values
-        assertArrayEquals(new int[]{1, 1, 2, 2}, out.shape());
+        // NHWC output: [N, outH, outW, C] = [1, 2, 2, 1]
+        assertArrayEquals(new int[]{1, 2, 2, 1}, out.shape());
         // Check values are non-NaN and within reasonable range
         for (float v : od) {
             assertTrue(v >= 0, "Value should be non-negative: " + v);
@@ -984,7 +1016,7 @@ public class Phase2_5OpsTest {
             10, 20, 30,
             40, 50, 60,
             70, 80, 90
-        }, 1, 1, 3, 3);
+        }, 1, 3, 3, 1);
         // (-1,-1) = top-left corner, maps to (0,0) → value 10
         IDiffTensor grid = AD.constantTensor(new double[]{-1, -1}, 1, 1, 1, 2);
         IDiffTensor out = img.gridSample(grid, "bilinear", "zeros");
@@ -997,7 +1029,7 @@ public class Phase2_5OpsTest {
             1, 2, 3,
             4, 5, 6,
             7, 8, 9
-        }, 1, 1, 3, 3);
+        }, 1, 3, 3, 1);
         // (1,1) = bottom-right, maps near (2,2) → value 9
         IDiffTensor grid = AD.constantTensor(new double[]{0.9, 0.9}, 1, 1, 1, 2);
         IDiffTensor out = img.gridSample(grid, "nearest", "zeros");
@@ -1018,7 +1050,7 @@ public class Phase2_5OpsTest {
         IDiffTensor img = AD.leafTensor(new double[]{
             1, 2,
             3, 4
-        }, 1, 1, 2, 2);
+        }, 1, 2, 2, 1);
         img.setRequiresGrad(true);
         // Grid at top-left corner: should sample only from pixel (0,0)
         IDiffTensor grid = AD.constantTensor(new double[]{-1, -1}, 1, 1, 1, 2);
@@ -1033,7 +1065,7 @@ public class Phase2_5OpsTest {
     }
 
     @Test public void testGridSampleConstant() {
-        IDiffTensor img = AD.constantTensor(new double[]{1, 2, 3, 4}, 1, 1, 2, 2);
+        IDiffTensor img = AD.constantTensor(new double[]{1, 2, 3, 4}, 1, 2, 2, 1);
         IDiffTensor grid = AD.constantTensor(new double[]{-1, -1}, 1, 1, 1, 2);
         IDiffTensor out = img.gridSample(grid, "bilinear", "zeros");
         float[] od = out.toFloatArray();

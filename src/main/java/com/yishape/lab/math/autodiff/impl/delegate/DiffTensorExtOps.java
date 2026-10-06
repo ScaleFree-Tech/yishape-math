@@ -60,14 +60,18 @@ public static IDiffTensor instanceNorm(RereDiffTensor tensor, IDiffTensor gamma,
     int[] s = tensor.shape();
     int rank = tensor.rank();
     if (rank < 2) throw new IllegalArgumentException("instanceNorm requires rank >= 2, got " + rank);
-    // instanceNorm currently supports rank-4 [N, C, H, W].
-    // rank-3 [N, C, L] and rank-5+ [N, C, D, H, W] need generalized spatial computation.
+    // instanceNorm computes natively in NHWC: rank-4 input is [N, H, W, C] with the
+    // channel axis LAST (s[rank-1]). No layout conversion happens anywhere in this op —
+    // per-(sample, channel) stats are gathered over the spatial dims with NHWC indexing
+    // (channel-c element = base + ((n*H+h)*W+w)*C + c).
+    // rank-3 [H, W, C] / rank-5+ inputs are not supported yet (need generalized spatial
+    // handling for the batch/channel split).
     if (rank != 4) {
         throw new IllegalArgumentException(
-            "instanceNorm requires rank=4 [N,C,H,W], got rank=" + rank
+            "instanceNorm requires rank=4 [N,H,W,C] (NHWC), got rank=" + rank
             + ", shape=" + java.util.Arrays.toString(s));
     }
-    int N = s[0], C = s[1], H = s[2], W = s[3];
+    int N = s[0], H = s[1], W = s[2], C = s[3];
     int spatial = H * W;
 
     // AD-HIGH-9: route affines through carrier resolution — hard cast CCE'd on null γ
@@ -91,7 +95,11 @@ public static IDiffTensor instanceNorm(RereDiffTensor tensor, IDiffTensor gamma,
     for (int n = 0; n < N; n++) {
         for (int c = 0; c < C; c++) {
             int instIdx = n * C + c;
-            System.arraycopy(xd, instIdx * spatial, instSlice, 0, spatial);
+            // Gather channel c of sample n (stride-C elements under NHWC) into a
+            // contiguous slice, then reduce through FloatVectorComputer.
+            for (int sp = 0; sp < spatial; sp++) {
+                instSlice[sp] = xd[(n * spatial + sp) * C + c];
+            }
             float mean = statsVc.reduceOperate(instSlice, ReduceOperation.SUM) / spatial;
             means[instIdx] = mean;
             float[] centered = statsVc.binaryOperate(instSlice, mean, BinaryOperation.SUBTRACT);
@@ -102,13 +110,13 @@ public static IDiffTensor instanceNorm(RereDiffTensor tensor, IDiffTensor gamma,
     }
 
     {
-        // SISD forward using the stats above
+        // SISD forward using the stats above (NHWC: idx = ((n*H+h)*W+w)*C + c)
         for (int n = 0; n < N; n++) {
             for (int c = 0; c < C; c++) {
                 int instIdx = n * C + c;
                 float inv = 1.0f / sigmas[instIdx];
                 for (int sp = 0; sp < spatial; sp++) {
-                    int idx = (n * C + c) * spatial + sp;
+                    int idx = (n * spatial + sp) * C + c;
                     y[idx] = (xd[idx] - means[instIdx]) * inv * gd[c] + (bd != null ? bd[c] : 0f);
                 }
             }
@@ -132,7 +140,7 @@ public static IDiffTensor instanceNorm(RereDiffTensor tensor, IDiffTensor gamma,
         float[] lGd = gd.clone();
 
         {
-            // SISD backward - compute in float directly (HPC DL 裁撤)
+            // SISD backward - compute in float directly (HPC DL 裁撤), NHWC indexing
             for (int n2 = 0; n2 < fN; n2++) {
                 for (int c2 = 0; c2 < fC; c2++) {
                     int instIdx = n2 * fC + c2;
@@ -140,13 +148,13 @@ public static IDiffTensor instanceNorm(RereDiffTensor tensor, IDiffTensor gamma,
                     float invSigma = 1.0f / sigma;
                     float sumG = 0f, sumGXH = 0f;
                     for (int sp2 = 0; sp2 < fSpatial; sp2++) {
-                        int idx2 = (n2 * fC + c2) * fSpatial + sp2;
+                        int idx2 = (n2 * fSpatial + sp2) * fC + c2;
                         float gScaled = g[idx2] * lGd[c2];
                         sumG += gScaled;
                         sumGXH += gScaled * (lXd[idx2] - lMeans[instIdx]) / sigma;
                     }
                     for (int sp2 = 0; sp2 < fSpatial; sp2++) {
-                        int idx2 = (n2 * fC + c2) * fSpatial + sp2;
+                        int idx2 = (n2 * fSpatial + sp2) * fC + c2;
                         dx[idx2] = (g[idx2] * lGd[c2] - sumG / fSpatial - (lXd[idx2] - lMeans[instIdx]) / sigma * sumGXH / fSpatial) * invSigma;
                         dGamma[c2] += g[idx2] * (lXd[idx2] - lMeans[instIdx]) / sigma;
                         if (dBeta != null) dBeta[c2] += g[idx2];
@@ -242,27 +250,35 @@ public static IDiffTensor dropout2d(RereDiffTensor tensor, double p) {
     int[] s = tensor.shape();
     if (s.length < 3) throw new IllegalArgumentException("dropout2d requires rank >= 3, got " + s.length);
     int rankLocal = s.length;
-    int nn = 1;
-    for (int i = 0; i < rankLocal - 2; i++) nn *= s[i];
-    final int N = nn;
-    final int C = s[rankLocal - 2];
+    // NHWC mask-axis decision: the op's documented intent is a CHANNEL-wise mask
+    // ("randomly zeroes entire channels", PyTorch Dropout2d contract: drop whole
+    // channels across all their spatial positions). Under NHWC the channel axis is
+    // the LAST dim, so one Bernoulli draw per (batch, channel) covers every spatial
+    // cell of that channel: batch = s[0], C = s[rank-1], spatial = middle dims.
+    // NO layout conversion — mask is expanded with NHWC indexing
+    // (channel-c cell = ((n*H+h)*W+w)*C + c).
+    final int N = s[0];                 // batch dim (always first)
+    final int C = s[rankLocal - 1];      // channel dim (always last)
 
     float[] xd = tensor.value.toFloatArray();
     final int total = xd.length;
     float[] y = new float[total];
-    // Create channel-wise mask: same for all spatial positions
+    // Create channel-wise mask: same value for ALL spatial cells of a (batch, channel)
     float scale = (float) (1.0 / (1.0 - p));
+    final int spatial = total / (N * C);
     float[] chMask = new float[N * C];
     java.util.Random rng = new java.util.Random();
     for (int i = 0; i < N * C; i++) {
         chMask[i] = (rng.nextDouble() >= p) ? scale : 0;
     }
 
-    final int spatial = total / (N * C);
-    for (int nc = 0; nc < N * C; nc++) {
-        float m = chMask[nc];
-        for (int sp = 0; sp < spatial; sp++) {
-            y[nc * spatial + sp] = xd[nc * spatial + sp] * m;
+    for (int n = 0; n < N; n++) {
+        for (int c = 0; c < C; c++) {
+            float m = chMask[n * C + c];
+            for (int sp = 0; sp < spatial; sp++) {
+                int idx = (n * spatial + sp) * C + c;
+                y[idx] = xd[idx] * m;
+            }
         }
     }
 
@@ -270,10 +286,13 @@ public static IDiffTensor dropout2d(RereDiffTensor tensor, double p) {
         RereDiffTensor inp = self.inputs.get(0);
         float[] g = self.grad;
         float[] dx = new float[total];
-        for (int nc2 = 0; nc2 < N * C; nc2++) {
-            float m = chMask[nc2];
-            for (int sp2 = 0; sp2 < spatial; sp2++) {
-                dx[nc2 * spatial + sp2] = g[nc2 * spatial + sp2] * m;
+        for (int n2 = 0; n2 < N; n2++) {
+            for (int c2 = 0; c2 < C; c2++) {
+                float m = chMask[n2 * C + c2];
+                for (int sp2 = 0; sp2 < spatial; sp2++) {
+                    int idx = (n2 * spatial + sp2) * C + c2;
+                    dx[idx] = g[idx] * m;
+                }
             }
         }
         inp.accGrad(dx);
@@ -288,36 +307,40 @@ public static IDiffTensor dropout2d(RereDiffTensor tensor, double p) {
 public static IDiffTensor depthwiseConv1d(RereDiffTensor tensor, IDiffTensor weight, int stride, int padding) {
     RereDiffTensor w = (RereDiffTensor) weight;
     int[] s = tensor.shape();
-    if (s.length != 3) throw new IllegalArgumentException("depthwiseConv1d requires 3D input [N,C,L], got rank " + s.length);
-    int N = s[0], C = s[1], L = s[2];
-    int kSize = w.dim(w.rank() - 1);
+    // NHWC-1D contract: input [N, L, C], weight [K, C] (tap order k*C+c), output [N, outL, C].
+    if (s.length != 3) throw new IllegalArgumentException("depthwiseConv1d requires 3D input [N,L,C], got rank " + s.length);
+    int N = s[0], L = s[1], C = s[2];
+    int[] ws = w.shape();
+    if (ws.length != 2) throw new IllegalArgumentException("depthwiseConv1d requires 2D weight [K,C], got rank " + ws.length);
+    if (ws[1] != C) throw new IllegalArgumentException("depthwiseConv1d weight C=" + ws[1] + " != input C=" + C);
+    int kSize = ws[0]; // [K,C]: kernel taps along the first dim
     int effStride = (stride <= 0) ? 1 : stride;
     int outL = (L + 2 * padding - kSize) / effStride + 1;
 
     float[] xd = tensor.value.toFloatArray();
     float[] wd = w.value.toFloatArray();
-    float[] y = new float[N * C * outL];
+    float[] y = new float[N * outL * C];
 
     { // SISD forward only (HPC DL 裁撤 2026-10-01：HPC depthwise/interpolate 后端已移除)
         {
             for (int n = 0; n < N; n++) {
-                for (int c = 0; c < C; c++) {
-                    for (int ol = 0; ol < outL; ol++) {
+                for (int ol = 0; ol < outL; ol++) {
+                    for (int c = 0; c < C; c++) {
                         float sum = 0f;
                         for (int k = 0; k < kSize; k++) {
                             int inIdx = ol * effStride + k - padding;
                             if (inIdx >= 0 && inIdx < L) {
-                                sum += xd[(n * C + c) * L + inIdx] * wd[c * kSize + k];
+                                sum += xd[(n * L + inIdx) * C + c] * wd[k * C + c];
                             }
                         }
-                        y[(n * C + c) * outL + ol] = sum;
+                        y[(n * outL + ol) * C + c] = sum;
                     }
                 }
             }
         }
     }
 
-    int[] outShape = new int[]{N, C, outL};
+    int[] outShape = new int[]{N, outL, C};
     final int fN = N, fC = C, fL = L, fOutL = outL, fK = kSize, fStride = effStride, fPad = padding;
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor inpX = self.inputs.get(0);
@@ -326,27 +349,26 @@ public static IDiffTensor depthwiseConv1d(RereDiffTensor tensor, IDiffTensor wei
         float[] dx = new float[(int) inpX.value.totalSize()];
         float[] dw = new float[(int) inpW.value.totalSize()];
 
-        // Try HPC backward first (the HPC forward is causal-only, so forward stays SISD)
-        int perSampleIn = fC * fL;
-        int perSampleOut = fC * fOutL;
+        int perSampleIn = fL * fC;
+        int perSampleOut = fOutL * fC;
         for (int n2 = 0; n2 < fN; n2++) {
             float[] xSlice = new float[perSampleIn];
             float[] gSlice = new float[perSampleOut];
             float[] dxSlice = new float[perSampleIn];
-            float[] dwSlice = new float[(int) fC * fK];
+            float[] dwSlice = new float[fK * fC];
             System.arraycopy(xd, n2 * perSampleIn, xSlice, 0, perSampleIn);
             System.arraycopy(g, n2 * perSampleOut, gSlice, 0, perSampleOut);
 
-            { // SISD fallback for this sample (HPC DL 裁撤)
-                    for (int c2 = 0; c2 < fC; c2++) {
-                        for (int ol2 = 0; ol2 < fOutL; ol2++) {
-                            float gradVal = gSlice[(c2) * fOutL + ol2];
+            { // SISD backward (HPC DL 裁撤)
+                    for (int ol2 = 0; ol2 < fOutL; ol2++) {
+                        for (int c2 = 0; c2 < fC; c2++) {
+                            float gradVal = gSlice[ol2 * fC + c2];
                             for (int k2 = 0; k2 < fK; k2++) {
                                 int inIdx2 = ol2 * fStride + k2 - fPad;
                                 if (inIdx2 >= 0 && inIdx2 < fL) {
-                                    int xIdx = c2 * fL + inIdx2;
-                                    dxSlice[xIdx] += gradVal * wd[c2 * fK + k2];
-                                    dwSlice[c2 * fK + k2] += gradVal * xSlice[xIdx];
+                                    int xIdx = inIdx2 * fC + c2;
+                                    dxSlice[xIdx] += gradVal * wd[k2 * fC + c2];
+                                    dwSlice[k2 * fC + c2] += gradVal * xSlice[xIdx];
                                 }
                             }
                         }
@@ -354,7 +376,7 @@ public static IDiffTensor depthwiseConv1d(RereDiffTensor tensor, IDiffTensor wei
             }
             // Accumulate back
             for (int i = 0; i < perSampleIn; i++) dx[n2 * perSampleIn + i] += dxSlice[i];
-            for (int i = 0; i < fC * fK; i++) dw[i] += dwSlice[i];
+            for (int i = 0; i < fK * fC; i++) dw[i] += dwSlice[i];
         }
         inpX.accGrad(dx);
         inpW.accGrad(dw);
@@ -370,15 +392,21 @@ public static IDiffTensor depthwiseConv1d(RereDiffTensor tensor, IDiffTensor wei
 	public static IDiffTensor interpolate(RereDiffTensor tensor, double scaleFactor, String mode) {
 	    int[] s = tensor.shape();
 	    if (s.length < 3) throw new IllegalArgumentException("interpolate requires rank >= 3, got " + s.length);
+	    // NHWC parse: channel is ALWAYS the last dim, H/W are the two dims before it,
+	    // and everything ahead of them is the (possibly flattened) batch.
+	    //   rank-3   [H, W, C]
+	    //   rank-4   [N, H, W, C]
+	    //   rank-5+  [B1, ..., Bk, H, W, C]
+	    // No layout conversion happens anywhere in this op.
 	    int N, C, H, W;
-	    if (s.length == 3) { N = 1; C = s[0]; H = s[1]; W = s[2]; }
-	    else if (s.length == 4) { N = s[0]; C = s[1]; H = s[2]; W = s[3]; }
-	    else { N = 1; for (int i = 0; i < s.length - 3; i++) N *= s[i]; C = s[s.length - 3]; H = s[s.length - 2]; W = s[s.length - 1]; }
+	    if (s.length == 3) { N = 1; H = s[0]; W = s[1]; C = s[2]; }
+	    else if (s.length == 4) { N = s[0]; H = s[1]; W = s[2]; C = s[3]; }
+	    else { N = 1; for (int i = 0; i < s.length - 3; i++) N *= s[i]; H = s[s.length - 3]; W = s[s.length - 2]; C = s[s.length - 1]; }
 
 	    int outH = (int) Math.floor(H * scaleFactor);
 	    int outW = (int) Math.floor(W * scaleFactor);
 	    boolean bilinear = "bilinear".equals(mode);
-	    int totalOut = N * C * outH * outW;
+	    int totalOut = N * outH * outW * C;
 
 	    float[] xd = tensor.value.toFloatArray();
 	    float[] y = new float[totalOut];
@@ -394,7 +422,9 @@ public static IDiffTensor depthwiseConv1d(RereDiffTensor tensor, IDiffTensor wei
 	        savedWeightsFlat = bilinear ? new float[totalOut * 4] : null;
 	        savedIndicesFlat = new int[totalOut * savedStride];
 
-	        // Structural loops: per-pixel coordinate transform + index computation — not element-wise arithmetic
+	        // Structural loops: per-pixel coordinate transform + index computation — not element-wise arithmetic.
+	        // NHWC indexing: outIdx = ((n*outH+oh)*outW+ow)*C + c, inIdx = ((n*H+h)*W+w)*C + c.
+	        // savedIndices store the channel-free spatial offset h*W + w within the sample.
 	        for (int n = 0; n < N; n++) {
 	            for (int c = 0; c < C; c++) {
 	                for (int oh = 0; oh < outH; oh++) {
@@ -409,13 +439,14 @@ public static IDiffTensor depthwiseConv1d(RereDiffTensor tensor, IDiffTensor wei
 	                        int w1 = Math.min(w0 + 1, W - 1);
 	                        w0 = Math.max(w0, 0);
 	                        float dw = srcW - w0;
-	                        int outIdx = ((n * C + c) * outH + oh) * outW + ow;
+	                        int outIdx = ((n * outH + oh) * outW + ow) * C + c;
+	                        int inBase = n * H * W; // sample spatial offset (flattened H*W)
 
 	                        if (bilinear) {
-	                            float v00 = xd[((n * C + c) * H + h0) * W + w0];
-	                            float v01 = xd[((n * C + c) * H + h0) * W + w1];
-	                            float v10 = xd[((n * C + c) * H + h1) * W + w0];
-	                            float v11 = xd[((n * C + c) * H + h1) * W + w1];
+	                            float v00 = xd[(inBase + h0 * W + w0) * C + c];
+	                            float v01 = xd[(inBase + h0 * W + w1) * C + c];
+	                            float v10 = xd[(inBase + h1 * W + w0) * C + c];
+	                            float v11 = xd[(inBase + h1 * W + w1) * C + c];
 								y[outIdx] = (1f - dh) * (1f - dw) * v00 + (1f - dh) * dw * v01
 											   + dh * (1f - dw) * v10 + dh * dw * v11;
 	                            int base = outIdx * 4;
@@ -432,7 +463,7 @@ public static IDiffTensor depthwiseConv1d(RereDiffTensor tensor, IDiffTensor wei
 	                            int wNear = (int) Math.round(srcW);
 	                            hNear = Math.max(0, Math.min(H - 1, hNear));
 	                            wNear = Math.max(0, Math.min(W - 1, wNear));
-	                            y[outIdx] = xd[((n * C + c) * H + hNear) * W + wNear];
+	                            y[outIdx] = xd[(inBase + hNear * W + wNear) * C + c];
 	                            savedIndicesFlat[outIdx] = hNear * W + wNear;
 	                        }
 	                    }
@@ -441,8 +472,10 @@ public static IDiffTensor depthwiseConv1d(RereDiffTensor tensor, IDiffTensor wei
 	        }
 	    }
 
-	    int[] outShape = (s.length == 4) ? new int[]{N, C, outH, outW}
-	        : (s.length == 3) ? new int[]{C, outH, outW} : RereDiffTensor.buildOutShape(s, N, C, outH, outW);
+	    // NHWC output shapes: rank-3 [H,W,C] → [outH,outW,C]; rank-4 [N,H,W,C] →
+	    // [N,outH,outW,C]; rank-5+ keeps leading batch dims, tail [H,W,C] → [outH,outW,C].
+	    int[] outShape = (s.length == 4) ? new int[]{N, outH, outW, C}
+	        : (s.length == 3) ? new int[]{outH, outW, C} : RereDiffTensor.buildOutShape(s, N, C, outH, outW);
 	    final int fH = H, fW = W, fOutH = outH, fOutW = outW, fN = N, fC = C;
 	    final boolean fBilinear = bilinear;
 	    Consumer<RereDiffTensor> bw = self -> {
@@ -451,24 +484,25 @@ public static IDiffTensor depthwiseConv1d(RereDiffTensor tensor, IDiffTensor wei
 	        float[] dx = new float[(int) inp.value.totalSize()];
 
 	        { // SISD backward only (HPC DL 裁撤)
-	            // SISD fallback — structural loops reading from flat arrays
+	            // SISD fallback — structural loops reading from flat arrays (NHWC):
+	            // input cell = ((n*H + h)*W + w)*C + c, saved spatial index = h*W + w.
 	            final float[] swf = savedWeightsFlat;
 	            final int[] sif = savedIndicesFlat;
 	            for (int n2 = 0; n2 < fN; n2++) {
 	                for (int c2 = 0; c2 < fC; c2++) {
 	                    for (int oh2 = 0; oh2 < fOutH; oh2++) {
 	                        for (int ow2 = 0; ow2 < fOutW; ow2++) {
-	                            int outIdx2 = ((n2 * fC + c2) * fOutH + oh2) * fOutW + ow2;
+	                            int outIdx2 = ((n2 * fOutH + oh2) * fOutW + ow2) * fC + c2;
 	                            float gradVal = g[outIdx2];
-	                            int baseIn = ((n2 * fC + c2) * fH);
+	                            int batchSpatial = n2 * fH * fW;
 	                            if (fBilinear && swf != null) {
 	                                int base = outIdx2 * 4;
-	                                dx[baseIn * fW + sif[base]]     += gradVal * swf[base];
-	                                dx[baseIn * fW + sif[base + 1]] += gradVal * swf[base + 1];
-	                                dx[baseIn * fW + sif[base + 2]] += gradVal * swf[base + 2];
-	                                dx[baseIn * fW + sif[base + 3]] += gradVal * swf[base + 3];
+	                                dx[(batchSpatial + sif[base]) * fC + c2]     += gradVal * swf[base];
+	                                dx[(batchSpatial + sif[base + 1]) * fC + c2] += gradVal * swf[base + 1];
+	                                dx[(batchSpatial + sif[base + 2]) * fC + c2] += gradVal * swf[base + 2];
+	                                dx[(batchSpatial + sif[base + 3]) * fC + c2] += gradVal * swf[base + 3];
 	                            } else {
-	                                dx[baseIn * fW + sif[outIdx2]] += gradVal;
+	                                dx[(batchSpatial + sif[outIdx2]) * fC + c2] += gradVal;
 	                            }
 	                        }
 	                    }

@@ -1093,30 +1093,61 @@ public class TangentDiffTensor implements IDiffTensor {
         RereDiffTensor p = (RereDiffTensor) primal.groupNorm(numGroups, g.primal,
             b != null ? b.primal : null, eps);
         // groupNorm JVP via tensor ops: normalize per (N, group) over (groupCh * spatial).
+        // NHWC: channel = LAST dim (s[rank-1]), batch = first dim (s[0]), spatial =
+        // middle dims. (The old code used C = s[rank-2] and spatial = s[rank-1] only,
+        // which was wrong under both NCHW and NHWC conventions for rank-4.)
         int[] s = primal.shape();
         int rank = s.length;
-        int C = s[rank - 2];
-        int outer = 1;
-        for (int i = 0; i < rank - 2; i++) outer *= s[i];
-        int spatial = 1;
-        for (int i = rank - 1; i < rank; i++) spatial *= s[i];
+        int C = s[rank - 1];
+        int batch = s[0];
+        int spatial = (int) (primal.totalSize() / ((long) batch * C));
         if (C % numGroups != 0) return new TangentDiffTensor(p, new RereFloatTensor(new float[(int)p.totalSize()], p.shape()).fill_(0f),
             b != null ? List.of(this, g, b) : List.of(this, g), p);
         int groupCh = C / numGroups;
         int groupSize = groupCh * spatial;
         float[] xd = primal.value().toFloatArray();
         float[] td = this.tangent.toFloatArray();
-        float[] gd = g.primal.value().toFloatArray();
-        int nGroups = outer * numGroups;
-        RereFloatTensor xr = new RereFloatTensor(xd, new int[]{nGroups, groupSize});
-        RereFloatTensor tr = new RereFloatTensor(td, new int[]{nGroups, groupSize});
+        int nGroups = batch * numGroups;
+        // Under NHWC a group's elements are stride-C apart, so gather each
+        // (batch, group) row into a contiguous [nGroups, groupSize] buffer before
+        // running the tensor-op math; scatter the JVP back with the same mapping.
+        float[] xg = new float[nGroups * groupSize];
+        float[] tg = new float[nGroups * groupSize];
+        for (int n = 0; n < batch; n++) {
+            for (int gi = 0; gi < numGroups; gi++) {
+                for (int gc = 0; gc < groupCh; gc++) {
+                    int c = gi * groupCh + gc;
+                    for (int sp = 0; sp < spatial; sp++) {
+                        int src = (n * spatial + sp) * C + c;
+                        int dst = (n * numGroups + gi) * groupSize + gc * spatial + sp;
+                        xg[dst] = xd[src];
+                        tg[dst] = td[src];
+                    }
+                }
+            }
+        }
+        RereFloatTensor xr = new RereFloatTensor(xg, new int[]{nGroups, groupSize});
+        RereFloatTensor tr = new RereFloatTensor(tg, new int[]{nGroups, groupSize});
         IFloatTensor mx = xr.mean(0, true);
         IFloatTensor centered = xr.sub(mx);
         IFloatTensor is = centered.pow(2).sum(0, true).div(groupSize).add(eps).sqrt().pow(-1.0f);
         IFloatTensor xh = centered.mul(is);
         IFloatTensor mt = tr.mean(0, true);
         IFloatTensor mxh = tr.mul(xh).mean(0, true);
-        float[] jvp = tr.sub(mt).sub(xh.mul(mxh)).mul(is).toFloatArray();
+        float[] jvpG = tr.sub(mt).sub(xh.mul(mxh)).mul(is).toFloatArray();
+        float[] jvp = new float[jvpG.length];
+        for (int n = 0; n < batch; n++) {
+            for (int gi = 0; gi < numGroups; gi++) {
+                for (int gc = 0; gc < groupCh; gc++) {
+                    int c = gi * groupCh + gc;
+                    for (int sp = 0; sp < spatial; sp++) {
+                        int src = (n * spatial + sp) * C + c;
+                        int dst = (n * numGroups + gi) * groupSize + gc * spatial + sp;
+                        jvp[src] = jvpG[dst];
+                    }
+                }
+            }
+        }
         return new TangentDiffTensor(p, new RereFloatTensor(jvp, p.shape()),
             b != null ? List.of(this, g, b) : List.of(this, g), p);
     }
@@ -1251,33 +1282,40 @@ public class TangentDiffTensor implements IDiffTensor {
 
     @Override public IDiffTensor maxPool2d(int kH, int kW, int stride, int padding) {
         RereDiffTensor p = (RereDiffTensor) primal.maxPool2d(kH, kW, stride, padding);
-        // maxPool2d JVP: scatter tangent values using argmax indices from primal input
+        // maxPool2d JVP (NHWC): scatter tangent values using argmax indices from primal input
         float[] xd = primal.value().toFloatArray();
         float[] td = this.tangent.toFloatArray();
         int[] s = primal.shape();
-        int N = s[0], C = s[1], H = s[2], W = s[3];
-        int outH = (H + 2 * padding - kH) / stride + 1;
-        int outW = (W + 2 * padding - kW) / stride + 1;
-        float[] jvp = new float[N * C * outH * outW];
+        int N = s[0], H = s[1], W = s[2], C = s[3];
+        int effStride = (stride <= 0) ? kH : stride;
+        int outH = (H + 2 * padding - kH) / effStride + 1;
+        int outW = (W + 2 * padding - kW) / effStride + 1;
+        float[] jvp = new float[N * outH * outW * C];
+        int inWc = W * C; // NHWC row stride
         // Structural loop: window-based pooling (not element-wise, cannot use vector computer)
         for (int n = 0; n < N; n++) {
-            for (int c = 0; c < C; c++) {
-                for (int oh = 0; oh < outH; oh++) {
-                    for (int ow = 0; ow < outW; ow++) {
-                        int outIdx = ((n * C + c) * outH + oh) * outW + ow;
+            int inOff = n * H * W * C;
+            int outOff = n * outH * outW * C;
+            for (int oh = 0; oh < outH; oh++) {
+                int inRowStart = oh * effStride - padding;
+                for (int ow = 0; ow < outW; ow++) {
+                    int inColStart = ow * effStride - padding;
+                    int outSpatial = (oh * outW + ow) * C;
+                    for (int c = 0; c < C; c++) {
                         float maxVal = Float.NEGATIVE_INFINITY;
                         int maxPos = -1;
                         for (int kh = 0; kh < kH; kh++) {
-                            int ih = oh * stride + kh - padding;
-                            if (ih < 0 || ih >= H) continue;
+                            int inRow = inRowStart + kh;
+                            if (inRow < 0 || inRow >= H) continue;
+                            int inRowOff = inOff + inRow * inWc;
                             for (int kw = 0; kw < kW; kw++) {
-                                int iw = ow * stride + kw - padding;
-                                if (iw < 0 || iw >= W) continue;
-                                int inIdx = ((n * C + c) * H + ih) * W + iw;
-                                if (xd[inIdx] > maxVal) { maxVal = xd[inIdx]; maxPos = inIdx; }
+                                int inCol = inColStart + kw;
+                                if (inCol < 0 || inCol >= W) continue;
+                                int flatIdx = inRowOff + inCol * C + c;
+                                if (xd[flatIdx] > maxVal) { maxVal = xd[flatIdx]; maxPos = flatIdx; }
                             }
                         }
-                        jvp[outIdx] = (maxPos >= 0) ? td[maxPos] : 0;
+                        jvp[outOff + outSpatial + c] = (maxPos >= 0) ? td[maxPos] : 0;
                     }
                 }
             }
@@ -1285,37 +1323,49 @@ public class TangentDiffTensor implements IDiffTensor {
         return new TangentDiffTensor(p, new RereFloatTensor(jvp, p.shape()), List.of(this), p);
     }
 
+    /**
+     * @deprecated {@link #maxPool2d} is NHWC-native now; this alias delegates to it.
+     */
+    @Deprecated
     @Override public IDiffTensor maxPool2dNhwc(int kH, int kW, int stride, int padding) {
-        throw new UnsupportedOperationException("maxPool2dNhwc JVP not yet implemented for TangentDiffTensor");
+        return maxPool2d(kH, kW, stride, padding);
     }
 
     @Override public IDiffTensor avgPool2d(int kH, int kW, int stride, int padding) {
         RereDiffTensor p = (RereDiffTensor) primal.avgPool2d(kH, kW, stride, padding);
-        // avgPool2d is linear: JVP = avgPool2d(tangent) — same averaging applied to tangent
+        // avgPool2d is linear (NHWC): JVP = avgPool2d(tangent) — same averaging applied to tangent
         float[] td = this.tangent.toFloatArray();
         int[] s = primal.shape();
-        int N = s[0], C = s[1], H = s[2], W = s[3];
-        int outH = (H + 2 * padding - kH) / stride + 1;
-        int outW = (W + 2 * padding - kW) / stride + 1;
-        float[] jvp = new float[N * C * outH * outW];
+        int N = s[0], H = s[1], W = s[2], C = s[3];
+        int effStride = (stride <= 0) ? kH : stride;
+        int outH = (H + 2 * padding - kH) / effStride + 1;
+        int outW = (W + 2 * padding - kW) / effStride + 1;
+        float[] jvp = new float[N * outH * outW * C];
+        int inWc = W * C; // NHWC row stride
         // Structural loop: window-based pooling (not element-wise, cannot use vector computer)
         for (int n = 0; n < N; n++) {
-            for (int c = 0; c < C; c++) {
-                for (int oh = 0; oh < outH; oh++) {
-                    for (int ow = 0; ow < outW; ow++) {
+            int inOff = n * H * W * C;
+            int outOff = n * outH * outW * C;
+            for (int oh = 0; oh < outH; oh++) {
+                int inRowStart = oh * effStride - padding;
+                for (int ow = 0; ow < outW; ow++) {
+                    int inColStart = ow * effStride - padding;
+                    int outSpatial = (oh * outW + ow) * C;
+                    for (int c = 0; c < C; c++) {
                         float sum = 0;
                         int count = 0;
                         for (int kh = 0; kh < kH; kh++) {
-                            int ih = oh * stride + kh - padding;
-                            if (ih < 0 || ih >= H) continue;
+                            int inRow = inRowStart + kh;
+                            if (inRow < 0 || inRow >= H) continue;
+                            int inRowOff = inOff + inRow * inWc;
                             for (int kw = 0; kw < kW; kw++) {
-                                int iw = ow * stride + kw - padding;
-                                if (iw < 0 || iw >= W) continue;
-                                sum += td[((n * C + c) * H + ih) * W + iw];
+                                int inCol = inColStart + kw;
+                                if (inCol < 0 || inCol >= W) continue;
+                                sum += td[inRowOff + inCol * C + c];
                                 count++;
                             }
                         }
-                        jvp[((n * C + c) * outH + oh) * outW + ow] = sum / count;
+                        jvp[outOff + outSpatial + c] = (count > 0) ? sum / count : 0;
                     }
                 }
             }
@@ -1325,29 +1375,31 @@ public class TangentDiffTensor implements IDiffTensor {
 
     @Override public IDiffTensor adaptiveAvgPool2d(int outH, int outW) {
         RereDiffTensor p = (RereDiffTensor) primal.adaptiveAvgPool2d(outH, outW);
-        // adaptiveAvgPool2d is linear: JVP = adaptiveAvgPool2d(tangent)
+        // adaptiveAvgPool2d is linear (NHWC): JVP = adaptiveAvgPool2d(tangent)
         float[] td = this.tangent.toFloatArray();
         int[] s = primal.shape();
-        int N = s[0], C = s[1], H = s[2], W = s[3];
-        float[] jvp = new float[N * C * outH * outW];
+        int N = s[0], H = s[1], W = s[2], C = s[3];
+        float[] jvp = new float[N * outH * outW * C];
         // Structural loop: adaptive pooling (not element-wise, cannot use vector computer)
         for (int n = 0; n < N; n++) {
-            for (int c = 0; c < C; c++) {
-                for (int oh = 0; oh < outH; oh++) {
-                    int hStart = (int) Math.floor((double) oh * H / outH);
-                    int hEnd = (int) Math.ceil((double) (oh + 1) * H / outH);
-                    for (int ow = 0; ow < outW; ow++) {
-                        int wStart = (int) Math.floor((double) ow * W / outW);
-                        int wEnd = (int) Math.ceil((double) (ow + 1) * W / outW);
+            for (int oh = 0; oh < outH; oh++) {
+                int hStart = (int) Math.floor((double) oh * H / outH);
+                int hEnd = (int) Math.ceil((double) (oh + 1) * H / outH);
+                for (int ow = 0; ow < outW; ow++) {
+                    int wStart = (int) Math.floor((double) ow * W / outW);
+                    int wEnd = (int) Math.ceil((double) (ow + 1) * W / outW);
+                    int outSpatial = ((n * outH + oh) * outW + ow) * C;
+                    for (int c = 0; c < C; c++) {
                         float sum = 0;
                         int count = 0;
                         for (int ih = hStart; ih < hEnd; ih++) {
+                            int rowOff = (n * H + ih) * W * C;
                             for (int iw = wStart; iw < wEnd; iw++) {
-                                sum += td[((n * C + c) * H + ih) * W + iw];
+                                sum += td[rowOff + iw * C + c];
                                 count++;
                             }
                         }
-                        jvp[((n * C + c) * outH + oh) * outW + ow] = sum / count;
+                        jvp[outSpatial + c] = (count > 0) ? sum / count : 0;
                     }
                 }
             }
@@ -1369,21 +1421,35 @@ public class TangentDiffTensor implements IDiffTensor {
         RereDiffTensor p = (RereDiffTensor) primal.instanceNorm(g.primal,
             b != null ? b.primal : null, eps);
         // instanceNorm JVP via tensor ops: normalize per (N, C) over spatial dims.
-        // Layout: reshape [N, C, H, W] → [N*C, H*W], then use dim-0 reduction.
+        // NHWC: channel = LAST dim (s[rank-1]), batch = first dim (s[0]), spatial =
+        // middle dims. Each (batch, channel) instance's spatial elements are stride-C
+        // apart under NHWC, so gather them into a contiguous [nInst, spatial] buffer
+        // before the tensor-op math, then scatter the JVP back with the same mapping.
+        // (No layout conversion of the primal — gather/scatter is index movement only.)
         int[] s = primal.shape();
         int rank = s.length;
         if (rank < 2) return new TangentDiffTensor(p, new RereFloatTensor(new float[(int)p.totalSize()], p.shape()).fill_(0f),
             b != null ? List.of(this, g, b) : List.of(this, g), p);
-        int N = 1;
-        for (int i = 0; i < rank - 2; i++) N *= s[i];
-        int C = s[rank - 2];
-        int spatial = 1;
-        for (int i = rank - 1; i < rank; i++) spatial *= s[i];
-        int nInst = N * C;
+        int batch = s[0];
+        int C = s[rank - 1];
+        int spatial = (int) (primal.totalSize() / ((long) batch * C));
+        int nInst = batch * C;
         float[] xd = primal.value().toFloatArray();
         float[] td = this.tangent.toFloatArray();
-        RereFloatTensor xr = new RereFloatTensor(xd, new int[]{nInst, spatial});
-        RereFloatTensor tr = new RereFloatTensor(td, new int[]{nInst, spatial});
+        float[] xg = new float[nInst * spatial];
+        float[] tg = new float[nInst * spatial];
+        for (int n = 0; n < batch; n++) {
+            for (int c = 0; c < C; c++) {
+                for (int sp = 0; sp < spatial; sp++) {
+                    int src = (n * spatial + sp) * C + c;
+                    int dst = (n * C + c) * spatial + sp;
+                    xg[dst] = xd[src];
+                    tg[dst] = td[src];
+                }
+            }
+        }
+        RereFloatTensor xr = new RereFloatTensor(xg, new int[]{nInst, spatial});
+        RereFloatTensor tr = new RereFloatTensor(tg, new int[]{nInst, spatial});
         IFloatTensor mx = xr.mean(0, true);
         IFloatTensor centered = xr.sub(mx);
         IFloatTensor is = centered.pow(2).sum(0, true).div(spatial).add(eps).sqrt().pow(-1.0f);
@@ -1391,7 +1457,17 @@ public class TangentDiffTensor implements IDiffTensor {
         IFloatTensor mt = tr.mean(0, true);
         IFloatTensor mxh = tr.mul(xh).mean(0, true);
         // JVP = sigma⁻¹ * (t - meanT - xH * meanTXH) per (N,C) instance
-        float[] jvp = tr.sub(mt).sub(xh.mul(mxh)).mul(is).toFloatArray();
+        float[] jvpG = tr.sub(mt).sub(xh.mul(mxh)).mul(is).toFloatArray();
+        float[] jvp = new float[jvpG.length];
+        for (int n = 0; n < batch; n++) {
+            for (int c = 0; c < C; c++) {
+                for (int sp = 0; sp < spatial; sp++) {
+                    int src = (n * spatial + sp) * C + c;
+                    int dst = (n * C + c) * spatial + sp;
+                    jvp[src] = jvpG[dst];
+                }
+            }
+        }
         return new TangentDiffTensor(p, new RereFloatTensor(jvp, p.shape()),
             b != null ? List.of(this, g, b) : List.of(this, g), p);
     }
@@ -1406,19 +1482,31 @@ public class TangentDiffTensor implements IDiffTensor {
         RereDiffTensor pt = (RereDiffTensor) primal.dropout2d(p);
         // JVP for dropout2d: apply the same channel-wise mask to the tangent.
         // The mask is stored on the primal output node by DiffTensorExtOps.dropout2d.
+        // NHWC semantics: one mask entry per (batch, channel) — batch = s[0],
+        // channel = s[rank-1] (LAST dim), spatial = middle dims; the mask expands to
+        // every spatial cell of that channel with NHWC indexing.
         float[] mask = pt.dropoutMask;
         if (mask != null) {
             float[] td = this.tangent.toFloatArray();
             int[] s = pt.shape();
             int rankLocal = s.length;
-            int nn = 1;
-            for (int i = 0; i < rankLocal - 2; i++) nn *= s[i];
-            int numChannels = nn * s[rankLocal - 2];
-            int spatial = td.length / numChannels;
+            int batch = s[0];
+            int numChannels = s[rankLocal - 1];
+            if (mask.length != batch * numChannels) {
+                // Mask layout mismatch — refuse to apply a wrong-axis mask (fall back to zero)
+                return new TangentDiffTensor(pt, new RereFloatTensor(new float[(int)pt.totalSize()], pt.shape()).fill_(0f),
+                    List.of(this), pt);
+            }
+            int spatial = td.length / (batch * numChannels);
             // Expand channel mask to full spatial size (structural loop over channels, not element-wise math)
             float[] expandedMask = new float[td.length];
-            for (int nc = 0; nc < numChannels; nc++) {
-                java.util.Arrays.fill(expandedMask, nc * spatial, (nc + 1) * spatial, mask[nc]);
+            for (int n = 0; n < batch; n++) {
+                for (int c = 0; c < numChannels; c++) {
+                    float m = mask[n * numChannels + c];
+                    for (int sp = 0; sp < spatial; sp++) {
+                        expandedMask[(n * spatial + sp) * numChannels + c] = m;
+                    }
+                }
             }
             float[] jvp = COMPUTER.binaryOperate(td, expandedMask, com.yishape.lab.math.compute.ops.BinaryOperation.MULTIPLY);
             return new TangentDiffTensor(pt, new RereFloatTensor(jvp, s), List.of(this), pt);
@@ -1535,6 +1623,9 @@ public class TangentDiffTensor implements IDiffTensor {
     @Override public IDiffTensor conv2d(IDiffTensor weight, IDiffTensor bias,
             int stride, int padding, int dilation) {
         // Forward-mode JVP for conv2d: bilinear = conv2d(tangent_input, weight, bias) + conv2d(input, tangent_weight, tangent_bias)
+        // NHWC contract: input [N,H,W,C], weight [M,kH,kW,C], output [N,outH,outW,M],
+        // bias [M] — the primal/tangent shapes are passed through unchanged, so only the
+        // bias broadcast below is layout-sensitive.
         TangentDiffTensor w = (TangentDiffTensor) weight;
         TangentDiffTensor b = (TangentDiffTensor) bias;
         RereDiffTensor p = (RereDiffTensor) primal.conv2d(w.primal,
@@ -1547,10 +1638,10 @@ public class TangentDiffTensor implements IDiffTensor {
         IDiffTensor jvpWeight = primal.conv2d(tWeight, b != null ? b.primal : null, stride, padding, dilation);
         IDiffTensor jvp = jvpInput.add(jvpWeight);
         if (b != null) {
-            // Bias JVP: tangent_bias [outC] broadcast to output [N, outC, outH, outW]
-            // unsqueeze to [1, outC, 1, 1] then expand for broadcast-add
+            // Bias JVP: tangent_bias [M] broadcast to NHWC output [N, outH, outW, M]
+            // unsqueeze to [1, 1, 1, M] then expand for broadcast-add
             RereDiffTensor tBias = new RereDiffTensor(b.tangent.toFloatArray(), b.primal.shape());
-            IDiffTensor biasTerm = tBias.unsqueeze(0).unsqueeze(2).unsqueeze(3).expand(p.shape());
+            IDiffTensor biasTerm = tBias.unsqueeze(0).unsqueeze(1).unsqueeze(2).expand(p.shape());
             jvp = jvp.add(biasTerm);
         }
         return new TangentDiffTensor(p, jvp, List.of(this, w, b).stream().filter(java.util.Objects::nonNull).toList(), p);

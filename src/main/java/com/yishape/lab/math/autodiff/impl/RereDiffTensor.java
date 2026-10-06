@@ -180,8 +180,8 @@ public class RereDiffTensor implements IDiffTensor {
      * <p>Prefers {@link #exportShape()} whenever it is set — the module author
      * explicitly declares the logical shape for backend execution. This covers
      * both extra-dimensional metadata (e.g. maxpool2d uses
-     * {@code [B,C,inH,inW,outH,outW]} 6D while {@link #shape()} is
-     * {@code [B,C,outH,outW]} 4D) and dimensionality reduction (e.g. LayerNorm
+     * {@code [B,inH,inW,C,outH,outW]} 6D while {@link #shape()} is
+     * {@code [B,outH,outW,C]} 4D) and dimensionality reduction (e.g. LayerNorm
      * reshapes {@code [B,seq,F]} 3D → {@code [B*seq,F]} 2D).</p>
      *
      * <p>All graph serializers ({@code TensorGraphExporter},
@@ -2275,7 +2275,8 @@ GPU/HPC dispatch unchanged.
     // ==================== Phase 3: Pooling ====================
 
     @Override public IDiffTensor maxPool2d(int kH, int kW, int stride, int padding) { return DiffTensorPooling.maxPool2d(this, kH, kW, stride, padding); }
-    @Override public IDiffTensor maxPool2dNhwc(int kH, int kW, int stride, int padding) { return DiffTensorPooling.maxPool2dNhwc(this, kH, kW, stride, padding); }
+    /** @deprecated {@link #maxPool2d} is NHWC-native now; alias delegates. */
+    @Deprecated @Override public IDiffTensor maxPool2dNhwc(int kH, int kW, int stride, int padding) { return DiffTensorPooling.maxPool2dNhwc(this, kH, kW, stride, padding); }
 
     @Override public IDiffTensor avgPool2d(int kH, int kW, int stride, int padding) { return DiffTensorPooling.avgPool2d(this, kH, kW, stride, padding); }
 
@@ -2283,18 +2284,22 @@ GPU/HPC dispatch unchanged.
 
     @Override public IDiffTensor oneHot(int numClasses) { return DiffTensorPooling.oneHot(this, numClasses); }
 
-    /** Build output shape for adaptiveAvgPool2d with non-standard input rank. */
+    /**
+     * Build the NHWC output shape for interpolate with non-standard input rank:
+     * leading batch dims are preserved, the tail [H, W, C] becomes [outH, outW, C]
+     * (channel stays the LAST dim).
+     */
     public static int[] buildOutShape(int[] inShape, int N, int C, int outH, int outW) {
-        if (inShape.length <= 3) return new int[]{C, outH, outW};
+        if (inShape.length <= 3) return new int[]{outH, outW, C};
         int prefixRank = inShape.length - 3;
         int prefix = 1;
         for (int i = 0; i < prefixRank; i++) prefix *= inShape[i];
         if (prefix != N) throw new IllegalStateException("Shape mismatch");
         int[] out = new int[inShape.length];
         for (int i = 0; i < prefixRank; i++) out[i] = inShape[i];
-        out[prefixRank] = C;
-        out[prefixRank + 1] = outH;
-        out[prefixRank + 2] = outW;
+        out[prefixRank] = outH;
+        out[prefixRank + 1] = outW;
+        out[prefixRank + 2] = C;
         return out;
     }
 

@@ -298,52 +298,61 @@ public final class ConstantDiffTensor implements IDiffTensor {
     @Override public IDiffTensor maxPool2d(int kH, int kW, int stride, int padding) {
         throw new UnsupportedOperationException("maxPool2d is not available on constant tensors");
     }
+    /**
+     * @deprecated {@link #maxPool2d} is NHWC-native now; kept as an alias.
+     */
+    @Deprecated
     @Override public IDiffTensor maxPool2dNhwc(int kH, int kW, int stride, int padding) {
         throw new UnsupportedOperationException("maxPool2dNhwc is not available on constant tensors");
     }
     @Override public IDiffTensor avgPool2d(int kH, int kW, int stride, int padding) {
         throw new UnsupportedOperationException("avgPool2d is not available on constant tensors");
     }
+    /** NHWC-native: input [N,H,W,C] (or [H,W,C], or [B1,...,H,W,C]) → [N,outH,outW,C]. */
     @Override public IDiffTensor adaptiveAvgPool2d(int outH, int outW) {
         int[] s = shape();
         int rank = value.rank();
-        int N, C, H, W;
-        if (rank == 3) { N = 1; C = s[0]; H = s[1]; W = s[2]; }
-        else if (rank == 4) { N = s[0]; C = s[1]; H = s[2]; W = s[3]; }
-        else { N = 1; for (int i = 0; i < rank - 3; i++) N *= s[i]; C = s[rank - 3]; H = s[rank - 2]; W = s[rank - 1]; }
+        int N, H, W, C;
+        if (rank == 3) { N = 1; H = s[0]; W = s[1]; C = s[2]; }
+        else if (rank == 4) { N = s[0]; H = s[1]; W = s[2]; C = s[3]; }
+        else { N = 1; for (int i = 0; i < rank - 3; i++) N *= s[i]; H = s[rank - 3]; W = s[rank - 2]; C = s[rank - 1]; }
         float[] xd = value.toFloatArray();
-        float[] y = new float[N * C * outH * outW];
+        float[] y = new float[N * outH * outW * C];
         for (int n = 0; n < N; n++) {
-            for (int c = 0; c < C; c++) {
-                for (int oh = 0; oh < outH; oh++) {
-                    int hStart = (int) Math.floor((double) oh * H / outH);
-                    int hEnd = (int) Math.floor((double) (oh + 1) * H / outH);
-                    for (int ow = 0; ow < outW; ow++) {
-                        int wStart = (int) Math.floor((double) ow * W / outW);
-                        int wEnd = (int) Math.floor((double) (ow + 1) * W / outW);
+            for (int oh = 0; oh < outH; oh++) {
+                // L13 window math aligned with DiffTensorPooling: floor(start)..ceil(end)
+                int hStart = (int) Math.floor((double) oh * H / outH);
+                int hEnd = (int) Math.ceil((double) (oh + 1) * H / outH);
+                for (int ow = 0; ow < outW; ow++) {
+                    int wStart = (int) Math.floor((double) ow * W / outW);
+                    int wEnd = (int) Math.ceil((double) (ow + 1) * W / outW);
+                    int outSpatial = ((n * outH + oh) * outW + ow) * C;
+                    int cnt = (hEnd - hStart) * (wEnd - wStart);
+                    for (int c = 0; c < C; c++) {
                         float sum = 0;
-                        for (int h = hStart; h < hEnd; h++)
-                            for (int w = wStart; w < wEnd; w++)
-                                sum += xd[((n * C + c) * H + h) * W + w];
-                        y[((n * C + c) * outH + oh) * outW + ow] = sum / ((hEnd - hStart) * (wEnd - wStart));
+                        for (int h = hStart; h < hEnd; h++) {
+                            int rowOff = (n * H + h) * W * C;
+                            for (int w = wStart; w < wEnd; w++) sum += xd[rowOff + w * C + c];
+                        }
+                        y[outSpatial + c] = (cnt > 0) ? sum / cnt : 0f;
                     }
                 }
             }
         }
-        // Build output shape preserving all leading batch dimensions
+        // Build output shape preserving all leading batch dimensions (NHWC)
         int[] outShape;
         if (rank == 4) {
-            outShape = new int[]{N, C, outH, outW};
+            outShape = new int[]{N, outH, outW, C};
         } else if (rank == 3) {
-            outShape = new int[]{C, outH, outW};
+            outShape = new int[]{outH, outW, C};
         } else {
-            // rank > 4: preserve leading dims [B1,...,Bn, C, outH, outW]
+            // rank > 4: preserve leading dims [B1,...,Bn, outH, outW, C]
             int leadingDims = rank - 3;
             outShape = new int[rank];
             System.arraycopy(s, 0, outShape, 0, leadingDims);
-            outShape[leadingDims] = C;
-            outShape[leadingDims + 1] = outH;
-            outShape[leadingDims + 2] = outW;
+            outShape[leadingDims] = outH;
+            outShape[leadingDims + 1] = outW;
+            outShape[leadingDims + 2] = C;
         }
         return wrap(new RereFloatTensor(y, outShape));
     }
@@ -405,18 +414,24 @@ public final class ConstantDiffTensor implements IDiffTensor {
         if (p <= 0) return this;
         int[] s = shape();
         int rank = value.rank();
-        int N, C;
-        if (rank == 3) { N = 1; C = s[0]; }
-        else if (rank == 4) { N = s[0]; C = s[1]; }
-        else { N = 1; for (int i = 0; i < rank - 2; i++) N *= s[i]; C = s[rank - 2]; }
+        // NHWC semantics (mirrors DiffTensorExtOps.dropout2d): one Bernoulli draw per
+        // (batch, channel) covering ALL spatial cells of that channel. Channel axis is
+        // the LAST dim; batch is the first dim; middle dims are spatial.
+        int N = (rank >= 2) ? s[0] : 1;
+        int C = s[rank - 1];
         float[] xd = value.toFloatArray();
         float[] y = new float[xd.length];
         float scale = 1.0f / (1.0f - p);
         int spatial = xd.length / (N * C);
         java.util.Random rng = new java.util.Random();
-        for (int nc = 0; nc < N * C; nc++) {
-            float m = (rng.nextFloat() >= p) ? scale : 0;
-            for (int sp = 0; sp < spatial; sp++) y[nc * spatial + sp] = xd[nc * spatial + sp] * m;
+        for (int n = 0; n < N; n++) {
+            for (int c = 0; c < C; c++) {
+                float m = (rng.nextFloat() >= p) ? scale : 0;
+                for (int sp = 0; sp < spatial; sp++) {
+                    int idx = (n * spatial + sp) * C + c;
+                    y[idx] = xd[idx] * m;
+                }
+            }
         }
         return wrap(new RereFloatTensor(y, s));
     }
@@ -502,14 +517,16 @@ public final class ConstantDiffTensor implements IDiffTensor {
         return wrap(new RereFloatTensor(y, bcShape));
     }
     @Override public IDiffTensor gridSample(IDiffTensor grid, String mode, String paddingMode) {
-        // SISD fallback for constant grid_sample
+        // SISD fallback for constant grid_sample — NHWC-native (mirrors
+        // DiffTensorSpatial.gridSample): input/output [N, H, W, C], channel axis LAST;
+        // grid keeps [N, outH, outW, 2] with the (x, y) convention. No layout conversion.
         int[] s = shape();
-        int N = s[0], C = s[1], H = s[2], W = s[3];
+        int N = s[0], H = s[1], W = s[2], C = s[3];
         int[] gs = grid.shape();
         int outH = gs[1], outW = gs[2];
         float[] xd = value.toFloatArray();
         float[] gd = grid.toFloatArray();
-        float[] y = new float[N * C * outH * outW];
+        float[] y = new float[N * outH * outW * C];
         boolean bilinear = "bilinear".equals(mode);
         for (int n = 0; n < N; n++) {
             for (int oh = 0; oh < outH; oh++) {
@@ -518,6 +535,8 @@ public final class ConstantDiffTensor implements IDiffTensor {
                     float gy = gd[((n * outH + oh) * outW + ow) * 2 + 1];
                     float px = (gx + 1.0f) * 0.5f * (W - 1);
                     float py = (gy + 1.0f) * 0.5f * (H - 1);
+                    int outSpatial = (n * outH * outW + oh * outW + ow) * C;
+                    int inSpatial = n * H * W;
                     if (bilinear) {
                         int ix0 = (int) Math.floor(px), iy0 = (int) Math.floor(py);
                         int ix1 = ix0 + 1, iy1 = iy0 + 1;
@@ -525,27 +544,25 @@ public final class ConstantDiffTensor implements IDiffTensor {
                         float wx0 = 1.0f - wx1, wy0 = 1.0f - wy1;
                         for (int c = 0; c < C; c++) {
                             float val = 0;
-                            int inBase = ((n * C + c) * H);
-                            val += sampleBorder(xd, inBase, H, W, iy0, ix0, paddingMode) * wx0 * wy0;
-                            val += sampleBorder(xd, inBase, H, W, iy0, ix1, paddingMode) * wx1 * wy0;
-                            val += sampleBorder(xd, inBase, H, W, iy1, ix0, paddingMode) * wx0 * wy1;
-                            val += sampleBorder(xd, inBase, H, W, iy1, ix1, paddingMode) * wx1 * wy1;
-                            y[((n * C + c) * outH + oh) * outW + ow] = val;
+                            val += sampleBorder(xd, inSpatial, C, c, H, W, iy0, ix0, paddingMode) * wx0 * wy0;
+                            val += sampleBorder(xd, inSpatial, C, c, H, W, iy0, ix1, paddingMode) * wx1 * wy0;
+                            val += sampleBorder(xd, inSpatial, C, c, H, W, iy1, ix0, paddingMode) * wx0 * wy1;
+                            val += sampleBorder(xd, inSpatial, C, c, H, W, iy1, ix1, paddingMode) * wx1 * wy1;
+                            y[outSpatial + c] = val;
                         }
                     } else {
                         int ix = (int) Math.round(px), iy = (int) Math.round(py);
                         for (int c = 0; c < C; c++) {
-                            int inBase = ((n * C + c) * H);
-                            y[((n * C + c) * outH + oh) * outW + ow] =
-                                sampleBorder(xd, inBase, H, W, iy, ix, paddingMode);
+                            y[outSpatial + c] =
+                                sampleBorder(xd, inSpatial, C, c, H, W, iy, ix, paddingMode);
                         }
                     }
                 }
             }
         }
-        return wrap(new RereFloatTensor(y, new int[]{N, C, outH, outW}));
+        return wrap(new RereFloatTensor(y, new int[]{N, outH, outW, C}));
     }
-    private static float sampleBorder(float[] data, int inBase, int H, int W, int y, int x, String pad) {
+    private static float sampleBorder(float[] data, int inSpatial, int C, int c, int H, int W, int y, int x, String pad) {
         int cy = switch (pad) {
             case "border" -> Math.clamp(y, 0, H - 1);
             case "reflection" -> { int r = Math.abs(y) % (2 * H); yield r >= H ? 2 * H - 1 - r : r; }
@@ -557,7 +574,8 @@ public final class ConstantDiffTensor implements IDiffTensor {
             default -> x;
         };
         if (cy < 0 || cy >= H || cx < 0 || cx >= W) return 0;
-        return data[inBase + cy * W + cx];
+        // NHWC: channel-c cell = (sampleSpatial + cy*W + cx)*C + c
+        return data[(inSpatial + cy * W + cx) * C + c];
     }
     @Override public IDiffTensor trapezoidalScan(IDiffTensor delta, IDiffTensor A, IDiffTensor B,
                                                   IDiffTensor C, IDiffTensor D) {
@@ -645,22 +663,23 @@ public final class ConstantDiffTensor implements IDiffTensor {
     private IDiffTensor computeGroupNorm(int numGroups, IDiffTensor gamma, IDiffTensor beta, float eps) {
         int[] s = shape();
         int rank = value.rank();
-        int C = s[rank - 2];
+        // NHWC (mirrors DiffTensorTransform.groupNorm): channel = LAST dim, batch =
+        // first dim, spatial = middle dims; cell index = (n*spatial + sp)*C + c.
+        int C = s[rank - 1];
         int groupCh = C / numGroups;
-        int outer = 1;
-        for (int i = 0; i < rank - 2; i++) outer *= s[i];
-        int spatial = (int) value.totalSize() / (outer * C);
+        int N = s[0];
+        int spatial = (int) (value.totalSize() / ((long) N * C));
         float[] xd = value.toFloatArray();
         float[] gd = gamma.toFloatArray();
         float[] bd = (beta != null) ? beta.toFloatArray() : null;
         float[] y = new float[xd.length];
-        for (int n = 0; n < outer; n++) {
+        for (int n = 0; n < N; n++) {
             for (int g = 0; g < numGroups; g++) {
                 int count = 0;
                 float mean = 0;
                 for (int c = g * groupCh; c < (g + 1) * groupCh; c++) {
                     for (int sp = 0; sp < spatial; sp++) {
-                        mean += xd[n * C * spatial + c * spatial + sp];
+                        mean += xd[(n * spatial + sp) * C + c];
                         count++;
                     }
                 }
@@ -668,7 +687,7 @@ public final class ConstantDiffTensor implements IDiffTensor {
                 float var = 0;
                 for (int c = g * groupCh; c < (g + 1) * groupCh; c++) {
                     for (int sp = 0; sp < spatial; sp++) {
-                        float d = xd[n * C * spatial + c * spatial + sp] - mean;
+                        float d = xd[(n * spatial + sp) * C + c] - mean;
                         var += d * d;
                     }
                 }
@@ -676,7 +695,7 @@ public final class ConstantDiffTensor implements IDiffTensor {
                 float inv = 1.0f / (float)Math.sqrt(var + eps);
                 for (int c = g * groupCh; c < (g + 1) * groupCh; c++) {
                     for (int sp = 0; sp < spatial; sp++) {
-                        int idx = n * C * spatial + c * spatial + sp;
+                        int idx = (n * spatial + sp) * C + c;
                         y[idx] = (xd[idx] - mean) * inv * gd[c] + (bd != null ? bd[c] : 0);
                     }
                 }
@@ -687,11 +706,11 @@ public final class ConstantDiffTensor implements IDiffTensor {
     private IDiffTensor computeInstanceNorm(IDiffTensor gamma, IDiffTensor beta, float eps) {
         int[] s = shape();
         int rank = value.rank();
-        int N = 1;
-        for (int i = 0; i < rank - 2; i++) N *= s[i];
-        int C = s[rank - 2];
-        // Use division for spatial (matches groupNorm pattern), handles arbitrary-rank tensors
-        int spatial = (int) value.totalSize() / (N * C);
+        // NHWC (mirrors DiffTensorExtOps.instanceNorm): channel = LAST dim, batch =
+        // first dim; spatial via division for arbitrary-rank correctness.
+        int N = s[0];
+        int C = s[rank - 1];
+        int spatial = (int) (value.totalSize() / ((long) N * C));
         float[] xd = value.toFloatArray();
         float[] gd = gamma.toFloatArray();
         float[] bd = (beta != null) ? beta.toFloatArray() : null;
@@ -699,14 +718,14 @@ public final class ConstantDiffTensor implements IDiffTensor {
         for (int n = 0; n < N; n++) {
             for (int c = 0; c < C; c++) {
                 float mean = 0;
-                for (int sp = 0; sp < spatial; sp++) mean += xd[(n * C + c) * spatial + sp];
+                for (int sp = 0; sp < spatial; sp++) mean += xd[(n * spatial + sp) * C + c];
                 mean /= spatial;
                 float var = 0;
-                for (int sp = 0; sp < spatial; sp++) { float d = xd[(n * C + c) * spatial + sp] - mean; var += d * d; }
+                for (int sp = 0; sp < spatial; sp++) { float d = xd[(n * spatial + sp) * C + c] - mean; var += d * d; }
                 var /= spatial;
                 float inv = 1.0f / (float)Math.sqrt(var + eps);
                 for (int sp = 0; sp < spatial; sp++) {
-                    int idx = (n * C + c) * spatial + sp;
+                    int idx = (n * spatial + sp) * C + c;
                     y[idx] = (xd[idx] - mean) * inv * gd[c] + (bd != null ? bd[c] : 0);
                 }
             }

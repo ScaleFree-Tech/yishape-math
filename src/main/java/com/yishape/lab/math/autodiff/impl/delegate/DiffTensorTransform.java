@@ -178,18 +178,19 @@ public static IDiffTensor groupNorm(RereDiffTensor tensor, int numGroups, IDiffT
     int[] s = tensor.shape();
     int rank = tensor.rank();
     if (rank < 2) throw new IllegalArgumentException("groupNorm requires rank >= 2, got " + rank);
-    int C = s[rank - 2]; // channels — second to last dim for [N,C,H,W] or [N,C,L]
+    // NHWC: channel axis is ALWAYS the last dim (s[rank-1]); batch is the first dim
+    // (s[0]); every dim in between is spatial. Shapes: [N, H, W, C] (rank 4),
+    // [N, L, C] (rank 3), [N, C] (rank 2, spatial = 1). NO layout conversion inside —
+    // channel-c cell = ((n*spatial)+sp)*C + c.
+    int C = s[rank - 1]; // channels — LAST dim under NHWC
     // AD-HIGH-9: carrier resolution — hard cast CCE'd on null/constant affines
     RereDiffTensor gr = resolveAffineLocal(gamma, C, 1.0f);
     RereDiffTensor br = (beta != null) ? resolveAffineLocal(beta, C, 0.0f) : null;
     if (C % numGroups != 0) throw new IllegalArgumentException("Channels (" + C + ") must be divisible by numGroups (" + numGroups + ")");
     int groupCh = C / numGroups; // channels per group
-    // Compute outer dims product (batch or batch*spatial prefix) and spatial dims product
-    int outer = 1;
-    for (int i = 0; i < rank - 2; i++) outer *= s[i];
-    // spatialPerSample = product of all dims after C; use division for arbitrary-rank correctness
-    int spatialPerSample = (int) tensor.value.totalSize() / (outer * C);
-    int N = outer;
+    // Batch = first dim; spatial = product of all middle dims (division → arbitrary-rank correct)
+    int N = s[0];
+    int spatialPerSample = (int) (totalSize / ((long) N * C));
 
     float[] xd = tensor.value.toFloatArray();
     float[] gd = gr.value.toFloatArray();
@@ -203,7 +204,8 @@ public static IDiffTensor groupNorm(RereDiffTensor tensor, int numGroups, IDiffT
 
     // Forward: normalize within each group
     int groupSize = groupCh * spatialPerSample;
-    // SISD forward computes y + means/sigmas/xHat (HPC DL 裁撤 2026-10-01：HpcNorm 后端已移除).
+    // SISD forward computes y + means/sigmas/xHat (HPC DL 裁撤 2026-10-01：HpcNorm 后端已移除),
+    // NHWC indexing throughout.
     for (int n = 0; n < N; n++) {
         for (int g = 0; g < numGroups; g++) {
             int groupIdx = n * numGroups + g;
@@ -211,7 +213,7 @@ public static IDiffTensor groupNorm(RereDiffTensor tensor, int numGroups, IDiffT
             int count = 0;
             for (int c = g * groupCh; c < (g + 1) * groupCh; c++) {
                 for (int sp = 0; sp < spatialPerSample; sp++) {
-                    int idx = n * C * spatialPerSample + c * spatialPerSample + sp;
+                    int idx = (n * spatialPerSample + sp) * C + c;
                     mean += xd[idx];
                     count++;
                 }
@@ -221,7 +223,7 @@ public static IDiffTensor groupNorm(RereDiffTensor tensor, int numGroups, IDiffT
             float var = 0f;
             for (int c = g * groupCh; c < (g + 1) * groupCh; c++) {
                 for (int sp = 0; sp < spatialPerSample; sp++) {
-                    int idx = n * C * spatialPerSample + c * spatialPerSample + sp;
+                    int idx = (n * spatialPerSample + sp) * C + c;
                     float d = xd[idx] - mean;
                     var += d * d;
                 }
@@ -232,7 +234,7 @@ public static IDiffTensor groupNorm(RereDiffTensor tensor, int numGroups, IDiffT
             float invSigma = 1.0f / sigma;
             for (int c = g * groupCh; c < (g + 1) * groupCh; c++) {
                 for (int sp = 0; sp < spatialPerSample; sp++) {
-                    int idx = n * C * spatialPerSample + c * spatialPerSample + sp;
+                    int idx = (n * spatialPerSample + sp) * C + c;
                     float xh = (xd[idx] - mean) * invSigma;
                     xHat[idx] = xh;
                     y[idx] = xh * gd[c] + (bd != null ? bd[c] : 0.0f);
@@ -241,13 +243,19 @@ public static IDiffTensor groupNorm(RereDiffTensor tensor, int numGroups, IDiffT
         }
     }
 
-    // Try GPU backward first
+    // NOTE (NHWC): the old GPU-accelerated backward (GpuGroupNorm.tryGroupNormBackward)
+    // is intentionally NOT called any more. Its kernel consumes NCHW-contiguous
+    // [n][group][gch][hw] planes; feeding it NHWC data without an in-op layout
+    // conversion (which the NHWC-native directive bans) would silently compute wrong
+    // gradients. The bridge signature probe was in fact stale (7-arg probe vs the
+    // 8-arg YishapeGpu.groupNormBackward) so the path never ran — removing it changes
+    // no behavior while eliminating the layout landmine. CPU NHWC backward below is
+    // the only path now.
     final int fGroupCh = groupCh;
     final int fHW = spatialPerSample;
     final int fN = N;
     final int fC = C;
     final int fNumGroups = numGroups;
-    final double fEps = eps;
 
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor inpX = self.inputs.get(0);
@@ -256,17 +264,7 @@ public static IDiffTensor groupNorm(RereDiffTensor tensor, int numGroups, IDiffT
         float[] g = self.grad;
         long m = inpX.value.totalSize();
 
-        // Try GPU accelerated backward. Double conversion required: no f32 GPU/HPC backward API exists yet.
-        double[][] gpuResult = GpuGroupNorm.tryGroupNormBackward(
-            toDouble(xd), toDouble(gd), toDouble(g), fNumGroups, fGroupCh, fHW, fEps);
-        if (gpuResult != null) {
-            inpX.accGrad(toFloat(gpuResult[0]));
-            inpG.accGrad(toFloat(gpuResult[1]));
-            if (inpB != null) inpB.accGrad(toFloat(gpuResult[2]));
-            return;
-        }
-
-        // CPU fallback (HPC DL 裁撤 2026-10-01：HpcNorm/HpcGroupNorm 后端已移除)
+        // CPU backward (HPC DL 裁撤 2026-10-01：HpcNorm/HpcGroupNorm 后端已移除), NHWC indexing
         float[] dx = FloatAutodiffBufferPool.acquire((int) m);
         float[] dGamma = new float[fC];
         float[] dBeta = (bd != null) ? new float[fC] : null;
@@ -277,23 +275,22 @@ public static IDiffTensor groupNorm(RereDiffTensor tensor, int numGroups, IDiffT
                 int groupIdx = n * fNumGroups + gIdx;
                 float sigma = sigmas[groupIdx];
                 float invSigma = 1.0f / sigma;
-                float invSigma2 = invSigma * invSigma;
 
                 // Compute sumG and sumGXH for this group
                 float sumG = 0f, sumGXH = 0f;
                 for (int c = gIdx * fGroupCh; c < (gIdx + 1) * fGroupCh; c++) {
                     for (int sp = 0; sp < fHW; sp++) {
-                        int idx = n * fC * fHW + c * fHW + sp;
+                        int idx = (n * fHW + sp) * fC + c;
                         float gScaled = g[idx] * gd[c];
                         sumG += gScaled;
                         sumGXH += gScaled * xHat[idx];
                     }
                 }
-                float invGS = 1.0f / groupSize;
+                float invGS = 1.0f / grpSize;
 
                 for (int c = gIdx * fGroupCh; c < (gIdx + 1) * fGroupCh; c++) {
                     for (int sp = 0; sp < fHW; sp++) {
-                        int idx = n * fC * fHW + c * fHW + sp;
+                        int idx = (n * fHW + sp) * fC + c;
                         float gScaled = g[idx] * gd[c];
                         // Standard GroupNorm backward
                         dx[idx] = (gScaled - sumG * invGS - xHat[idx] * sumGXH * invGS) * invSigma;
@@ -316,19 +313,5 @@ public static IDiffTensor groupNorm(RereDiffTensor tensor, int numGroups, IDiffT
     result.scalarParam2 = numGroups;
     return result;
 }
-
-    private static double[] toDouble(float[] f) {
-        if (f == null) return null;
-        double[] d = new double[f.length];
-        for (int i = 0; i < f.length; i++) d[i] = f[i];
-        return d;
-    }
-
-    private static float[] toFloat(double[] d) {
-        if (d == null) return null;
-        float[] f = new float[d.length];
-        for (int i = 0; i < d.length; i++) f[i] = (float) d[i];
-        return f;
-    }
 
 }

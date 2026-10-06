@@ -33,107 +33,31 @@ public final class DiffTensorPooling {
 
 // ==================== Phase 3: Pooling ====================
 
+/**
+ * 2D Max Pooling, NHWC-native: input [N, H, W, C] → output [N, outH, outW, C].
+ * No layout conversion happens anywhere in this op — channels are the contiguous
+ * inner dimension, so the inner loop over C is cache-friendly.
+ * Argmax positions are saved as absolute NHWC flat input indices and scattered
+ * back in the same indexing during backward.
+ */
 public static IDiffTensor maxPool2d(RereDiffTensor tensor, int kH, int kW, int stride, int padding) {
     int[] s = tensor.shape();
-    if (s.length != 4) throw new IllegalArgumentException("maxPool2d requires 4D input [N,C,H,W], got rank " + s.length);
-    int N = s[0], C = s[1], H = s[2], W = s[3];
-    int effStride = (stride <= 0) ? kH : stride;
-    int outH = (H + 2 * padding - kH) / effStride + 1;
-    int outW = (W + 2 * padding - kW) / effStride + 1;
-    long outElements = (long) N * C * outH * outW;
-    int inElements = (int) tensor.value.totalSize();
-
-    float[] xd = tensor.value.toFloatArray();
-    float[] y = new float[(int) outElements];
-    int[] argmax = new int[(int) outElements];
-
-    { // SISD only (HPC DL 裁撤 2026-10-01：HpcPool 后端已移除)
-        // SISD fallback: im2col-style pooling
-        for (int n = 0; n < N; n++) {
-            for (int c = 0; c < C; c++) {
-                for (int oh = 0; oh < outH; oh++) {
-                    for (int ow = 0; ow < outW; ow++) {
-                        int outIdx = ((n * C + c) * outH + oh) * outW + ow;
-                        float maxVal = Float.NEGATIVE_INFINITY;
-                        int maxPos = -1;
-                        for (int kh = 0; kh < kH; kh++) {
-                            int hIdx = oh * effStride + kh - padding;
-                            if (hIdx < 0 || hIdx >= H) continue;
-                            for (int kw = 0; kw < kW; kw++) {
-                                int wIdx = ow * effStride + kw - padding;
-                                if (wIdx < 0 || wIdx >= W) continue;
-                                int inIdx = ((n * C + c) * H + hIdx) * W + wIdx;
-                                if (xd[inIdx] > maxVal) {
-                                    maxVal = xd[inIdx];
-                                    // L12: channel-INNER index (iy*W+ix), matching the Rust
-                                    // HPC forward/backward. The previous global flat index
-                                    // made mixed fwd/bwd backend pairs misroute or drop
-                                    // pooling gradients.
-                                    maxPos = hIdx * W + wIdx;
-                                }
-                            }
-                        }
-                        y[outIdx] = maxVal;
-                        argmax[outIdx] = maxPos;
-                    }
-                }
-            }
-        }
-    }
-
-    int[] outShape = new int[]{N, C, outH, outW};
-    int[] savedArgmax = argmax;
-    Consumer<RereDiffTensor> bw = self -> {
-        RereDiffTensor inp = self.inputs.get(0);
-        float[] g = self.grad;
-        float[] dx = new float[inElements];
-        {
-            // SISD fallback — argmax is channel-inner (L12), map back to the global offset.
-            int outLen = (int) outElements;
-            int hw = H * W;
-            for (int i = 0; i < outLen; i++) {
-                int maxIdx = savedArgmax[i];
-                if (maxIdx >= 0) {
-                    int nc = i / (outH * outW); // (n*C+c)
-                    dx[nc * hw + maxIdx] += g[i];
-                }
-            }
-        }
-        inp.accGrad(dx);
-    };
-    RereDiffTensor result = new RereDiffTensor(y, outShape, List.of(tensor), bw, "maxpool2d");
-    // D8: scalarParam / scalarParam2 layout → ScalarParamEncoding.Pooling
-    result.scalarParam = ScalarParamEncoding.Pooling.packScalarParam(kH, kW, stride);
-    result.scalarParam2 = ScalarParamEncoding.Pooling.packScalarParam2(padding);
-    // 6D exportShape lets HPC/GPU backends use actual input dims directly,
-    // avoiding incorrect derivation when stride does not divide evenly.
-    result.exportShape = new int[]{N, C, H, W, outH, outW};
-    return result;
-}
-
-/**
- * NHWC max pooling: input [B, H, W, C], output [B, H', W', C].
- * Channels are contiguous — inner loop over C is cache-friendly.
- * Preserves AD graph connection (gradient flows to argmax positions).
- */
-public static IDiffTensor maxPool2dNhwc(RereDiffTensor tensor, int kH, int kW, int stride, int padding) {
-    int[] s = tensor.shape();
-    if (s.length != 4) throw new IllegalArgumentException("maxPool2dNhwc requires 4D [B,H,W,C], got rank " + s.length);
-    int B = s[0], H = s[1], W = s[2], C = s[3];
+    if (s.length != 4) throw new IllegalArgumentException("maxPool2d requires 4D input [N,H,W,C] (NHWC), got rank " + s.length);
+    int N = s[0], H = s[1], W = s[2], C = s[3];
     int effStride = (stride <= 0) ? kH : stride;
     int outH = (H + 2 * padding - kH) / effStride + 1;
     int outW = (W + 2 * padding - kW) / effStride + 1;
     int inElements = (int) tensor.value.totalSize();
 
     float[] xd = tensor.value.toFloatArray();
-    float[] y = new float[B * outH * outW * C];
-    int[] argmax = new int[B * outH * outW * C];
+    float[] y = new float[N * outH * outW * C];
+    int[] argmax = new int[N * outH * outW * C];
     int inWc = W * C; // NHWC row stride
 
     // SISD NHWC pooling: channels contiguous, inner loop over C
-    for (int b = 0; b < B; b++) {
-        int inOff = b * H * W * C;
-        int outOff = b * outH * outW * C;
+    for (int n = 0; n < N; n++) {
+        int inOff = n * H * W * C;
+        int outOff = n * outH * outW * C;
         for (int oh = 0; oh < outH; oh++) {
             int inRowStart = oh * effStride - padding;
             for (int ow = 0; ow < outW; ow++) {
@@ -152,6 +76,8 @@ public static IDiffTensor maxPool2dNhwc(RereDiffTensor tensor, int kH, int kW, i
                             int flatIdx = inRowOff + inCol * C + c;
                             if (xd[flatIdx] > maxVal) {
                                 maxVal = xd[flatIdx];
+                                // Absolute NHWC flat input index — backward scatters
+                                // directly into the same indexing.
                                 maxPos = flatIdx;
                             }
                         }
@@ -163,13 +89,13 @@ public static IDiffTensor maxPool2dNhwc(RereDiffTensor tensor, int kH, int kW, i
         }
     }
 
-    int[] outShape = new int[]{B, outH, outW, C};
+    int[] outShape = new int[]{N, outH, outW, C};
     int[] savedArgmax = argmax;
     Consumer<RereDiffTensor> bw = self -> {
         RereDiffTensor inp = self.inputs.get(0);
         float[] g = self.grad;
         float[] dx = new float[inElements];
-        int outLen = B * outH * outW * C;
+        int outLen = N * outH * outW * C;
         for (int i = 0; i < outLen; i++) {
             int maxIdx = savedArgmax[i];
             if (maxIdx >= 0) {
@@ -178,21 +104,40 @@ public static IDiffTensor maxPool2dNhwc(RereDiffTensor tensor, int kH, int kW, i
         }
         inp.accGrad(dx);
     };
-    RereDiffTensor result = new RereDiffTensor(y, outShape, List.of(tensor), bw, "maxpool2d_nhwc");
+    RereDiffTensor result = new RereDiffTensor(y, outShape, List.of(tensor), bw, "maxpool2d");
+    // D8: scalarParam / scalarParam2 layout → ScalarParamEncoding.Pooling
     result.scalarParam = ScalarParamEncoding.Pooling.packScalarParam(kH, kW, stride);
     result.scalarParam2 = ScalarParamEncoding.Pooling.packScalarParam2(padding);
-    result.exportShape = new int[]{B, H, W, C, outH, outW};
+    // 6D exportShape (NHWC order) lets backends use actual input dims directly,
+    // avoiding incorrect derivation when stride does not divide evenly.
+    result.exportShape = new int[]{N, H, W, C, outH, outW};
     return result;
 }
 
+/**
+ * NHWC max pooling alias. {@link #maxPool2d} now computes natively in NHWC
+ * ([N,H,W,C] → [N,outH,outW,C]), so this method simply delegates to it.
+ *
+ * @deprecated call {@link #maxPool2d} directly — the plain op is NHWC-native now.
+ */
+@Deprecated
+public static IDiffTensor maxPool2dNhwc(RereDiffTensor tensor, int kH, int kW, int stride, int padding) {
+    return maxPool2d(tensor, kH, kW, stride, padding);
+}
+
+	/**
+	 * 2D Average Pooling, NHWC-native: input [N, H, W, C] → output [N, outH, outW, C].
+	 * Backward divides the incoming gradient per pooling window (count = valid
+	 * input cells inside the window) and scatters to those NHWC cells.
+	 */
 	public static IDiffTensor avgPool2d(RereDiffTensor tensor, int kH, int kW, int stride, int padding) {
 	    int[] s = tensor.shape();
-	    if (s.length != 4) throw new IllegalArgumentException("avgPool2d requires 4D input [N,C,H,W], got rank " + s.length);
-	    int N = s[0], C = s[1], H = s[2], W = s[3];
+	    if (s.length != 4) throw new IllegalArgumentException("avgPool2d requires 4D input [N,H,W,C] (NHWC), got rank " + s.length);
+	    int N = s[0], H = s[1], W = s[2], C = s[3];
 	    int effStride = (stride <= 0) ? kH : stride;
 	    int outH = (H + 2 * padding - kH) / effStride + 1;
 	    int outW = (W + 2 * padding - kW) / effStride + 1;
-	    long outElements = (long) N * C * outH * outW;
+	    long outElements = (long) N * outH * outW * C;
 	    int inElements = (int) tensor.value.totalSize();
 	    int outLen = (int) outElements;
 
@@ -200,29 +145,27 @@ public static IDiffTensor maxPool2dNhwc(RereDiffTensor tensor, int kH, int kW, i
 	    float[] y = new float[outLen];
 
 	    // Saved for backward SISD fallback. The coordinate ranges are cheap to
-	    // fill (O(outLen), no sums), so they are ALWAYS populated: HPC forward
-	    // succeeding does not guarantee HPC backward will run later — their size
-	    // thresholds differ (forward gates on B*C*H*W, backward on
-	    // B*C*outH*outW), and stride>1 pooling can land in the gap, leaving the
-	    // SISD backward fallback with null arrays (NPE).
+	    // fill (O(outLen), no sums), so they are ALWAYS populated — the SISD
+	    // backward must never see null arrays (NPE). Ranges depend only on
+	    // (oh, ow); they are replicated across the C-contiguous NHWC out cells.
 	    final int[] savedCounts = new int[outLen];
 	    final int[] savedHStarts = new int[outLen];
 	    final int[] savedHEnds = new int[outLen];
 	    final int[] savedWStarts = new int[outLen];
 	    final int[] savedWEnds = new int[outLen];
 
-    { // SISD only (HPC DL 裁撤 2026-10-01：HpcPool 后端已移除)
-	        // SISD forward fallback - compute sums alongside the coordinate ranges
+	    { // SISD only (HPC DL 裁撤 2026-10-01：HpcPool 后端已移除)
+	        // SISD forward — NHWC: outIdx = ((n*outH+oh)*outW+ow)*C + c
 	        for (int n = 0; n < N; n++) {
-	            for (int c = 0; c < C; c++) {
-	                for (int oh = 0; oh < outH; oh++) {
-	                    for (int ow = 0; ow < outW; ow++) {
-	                        int outIdx = ((n * C + c) * outH + oh) * outW + ow;
-	                        // Compute valid input coordinate ranges (avoids per-element bounds checks)
-	                        int hStart = Math.max(oh * effStride - padding, 0);
-	                        int hEnd = Math.min(oh * effStride + kH - padding, H);
-	                        int wStart = Math.max(ow * effStride - padding, 0);
-	                        int wEnd = Math.min(ow * effStride + kW - padding, W);
+	            for (int oh = 0; oh < outH; oh++) {
+	                int hStart = Math.max(oh * effStride - padding, 0);
+	                int hEnd = Math.min(oh * effStride + kH - padding, H);
+	                for (int ow = 0; ow < outW; ow++) {
+	                    int wStart = Math.max(ow * effStride - padding, 0);
+	                    int wEnd = Math.min(ow * effStride + kW - padding, W);
+	                    int outSpatial = ((n * outH + oh) * outW + ow) * C;
+	                    for (int c = 0; c < C; c++) {
+	                        int outIdx = outSpatial + c;
 	                        savedHStarts[outIdx] = hStart;
 	                        savedHEnds[outIdx] = hEnd;
 	                        savedWStarts[outIdx] = wStart;
@@ -232,11 +175,10 @@ public static IDiffTensor maxPool2dNhwc(RereDiffTensor tensor, int kH, int kW, i
 
 	                        if (count == 0) { y[outIdx] = 0; continue; }
 	                        float sum = 0f;
-	                        int base = ((n * C + c) * H);
 	                        for (int hi = hStart; hi < hEnd; hi++) {
-	                            int rowOff = (base + hi) * W;
+	                            int rowOff = (n * H + hi) * W * C;
 	                            for (int wi = wStart; wi < wEnd; wi++) {
-	                                sum += xd[rowOff + wi];
+	                                sum += xd[rowOff + wi * C + c];
 	                            }
 	                        }
 	                        y[outIdx] = sum / count;
@@ -246,61 +188,68 @@ public static IDiffTensor maxPool2dNhwc(RereDiffTensor tensor, int kH, int kW, i
 	        }
 	    }
 
-	    int[] outShape = new int[]{N, C, outH, outW};
+	    int[] outShape = new int[]{N, outH, outW, C};
 	    Consumer<RereDiffTensor> bw = self -> {
 	        RereDiffTensor inp = self.inputs.get(0);
 	        float[] g = self.grad;
 	        float[] dx = new float[inElements];
-        {
-	            // SISD fallback — use saved coordinate ranges, no per-element bounds checks
+	        {
+	            // SISD backward — divide per window, scatter to NHWC input cells
 	            final int[] cnts = savedCounts;
 	            final int[] hSt = savedHStarts, hEd = savedHEnds;
 	            final int[] wSt = savedWStarts, wEd = savedWEnds;
 	            for (int n2 = 0; n2 < N; n2++) {
-	                for (int c2 = 0; c2 < C; c2++) {
-	                    int base = ((n2 * C + c2) * H) * W;
-	                    for (int oh2 = 0; oh2 < outH; oh2++) {
-	                        for (int ow2 = 0; ow2 < outW; ow2++) {
-	                            int outIdx2 = ((n2 * C + c2) * outH + oh2) * outW + ow2;
+	                for (int oh2 = 0; oh2 < outH; oh2++) {
+	                    for (int ow2 = 0; ow2 < outW; ow2++) {
+	                        int outSpatial = ((n2 * outH + oh2) * outW + ow2) * C;
+	                        for (int c2 = 0; c2 < C; c2++) {
+	                            int outIdx2 = outSpatial + c2;
 	                            int cnt = cnts[outIdx2];
 	                            if (cnt == 0) continue;
 	                            float gradPer = g[outIdx2] / cnt;
 	                            int hi0 = hSt[outIdx2], hiE = hEd[outIdx2];
 	                            int wi0 = wSt[outIdx2], wiE = wEd[outIdx2];
 	                            for (int hi = hi0; hi < hiE; hi++) {
-	                                int rowOff = base + hi * W;
+	                                int rowOff = (n2 * H + hi) * W * C;
 	                                for (int wi = wi0; wi < wiE; wi++) {
-	                                    dx[rowOff + wi] += gradPer;
+	                                    dx[rowOff + wi * C + c2] += gradPer;
 	                                }
 	                            }
 	                        }
 	                    }
 	                }
 	            }
-        }
+	        }
 	        inp.accGrad(dx);
 	    };
 	    RereDiffTensor result = new RereDiffTensor(y, outShape, List.of(tensor), bw, "avgpool2d");
 	    // scalarParam / scalarParam2 layout → ScalarParamEncoding.Pooling
 	    result.scalarParam = ScalarParamEncoding.Pooling.packScalarParam(kH, kW, stride);
 	    result.scalarParam2 = ScalarParamEncoding.Pooling.packScalarParam2(padding);
-	    // 6D exportShape lets HPC/GPU backends use actual input dims directly,
+	    // 6D exportShape (NHWC order) lets backends use actual input dims directly,
 	    // avoiding incorrect derivation when stride does not divide evenly.
-	    result.exportShape = new int[]{N, C, H, W, outH, outW};
+	    result.exportShape = new int[]{N, H, W, C, outH, outW};
 	    return result;
 	}
 
+/**
+ * 2D Adaptive Average Pooling, NHWC-native: input [N, H, W, C] → output
+ * [N, outH, outW, C] (rank 3 [H,W,C] → [outH,outW,C]; rank &gt;4 keeps the
+ * leading batch dims, tail is [H,W,C] → [outH,outW,C]).
+ * Window math (floor(start)..ceil(end)) is unchanged from the previous NCHW
+ * implementation — only the layout/indexing changed.
+ */
 public static IDiffTensor adaptiveAvgPool2d(RereDiffTensor tensor, int outH, int outW) {
     int[] s = tensor.shape();
     if (s.length < 3) throw new IllegalArgumentException("adaptiveAvgPool2d requires rank >= 3, got " + s.length);
-    int N, C, H, W;
-    if (s.length == 3) { N = 1; C = s[0]; H = s[1]; W = s[2]; }
-    else if (s.length == 4) { N = s[0]; C = s[1]; H = s[2]; W = s[3]; }
-    else { N = 1; for (int i = 0; i < s.length - 3; i++) N *= s[i]; C = s[s.length - 3]; H = s[s.length - 2]; W = s[s.length - 1]; }
+    int N, H, W, C;
+    if (s.length == 3) { N = 1; H = s[0]; W = s[1]; C = s[2]; }
+    else if (s.length == 4) { N = s[0]; H = s[1]; W = s[2]; C = s[3]; }
+    else { N = 1; for (int i = 0; i < s.length - 3; i++) N *= s[i]; H = s[s.length - 3]; W = s[s.length - 2]; C = s[s.length - 1]; }
 
     // Each output position (oh, ow) maps to a contiguous block in input space
     float[] xd = tensor.value.toFloatArray();
-    float[] y = new float[N * C * outH * outW];
+    float[] y = new float[N * outH * outW * C];
     // Save start/end indices for backward (SISD fallback).
     // L13: PyTorch/Rust adaptive-pool windows are floor(start) .. ceil(end) — the previous
     // floor/floor pair dropped tail pixels and disagreed with the HPC backend on any
@@ -319,30 +268,32 @@ public static IDiffTensor adaptiveAvgPool2d(RereDiffTensor tensor, int outH, int
     }
 
     { // SISD only (HPC DL 裁撤 2026-10-01：HpcPool 后端已移除)
-        // SISD fallback
+        // SISD forward — NHWC: outIdx = ((n*outH+oh)*outW+ow)*C + c
         for (int n = 0; n < N; n++) {
-            for (int c = 0; c < C; c++) {
-                for (int oh = 0; oh < outH; oh++) {
-                    int hStart = startH[oh], hEnd = endH[oh];
-                    for (int ow = 0; ow < outW; ow++) {
-                        int wStart = startW[ow], wEnd = endW[ow];
+            for (int oh = 0; oh < outH; oh++) {
+                int hStart = startH[oh], hEnd = endH[oh];
+                for (int ow = 0; ow < outW; ow++) {
+                    int wStart = startW[ow], wEnd = endW[ow];
+                    int outSpatial = ((n * outH + oh) * outW + ow) * C;
+                    for (int c = 0; c < C; c++) {
                         float sum = 0f;
                         int cnt = 0;
                         for (int h = hStart; h < hEnd; h++) {
+                            int rowOff = (n * H + h) * W * C;
                             for (int w = wStart; w < wEnd; w++) {
-                                sum += xd[((n * C + c) * H + h) * W + w];
+                                sum += xd[rowOff + w * C + c];
                                 cnt++;
                             }
                         }
-                        y[((n * C + c) * outH + oh) * outW + ow] = (cnt > 0) ? sum / cnt : 0f;
+                        y[outSpatial + c] = (cnt > 0) ? sum / cnt : 0f;
                     }
                 }
             }
         }
     }
 
-    int[] outShape = (s.length == 4) ? new int[]{N, C, outH, outW}
-        : (s.length == 3) ? new int[]{C, outH, outW} : buildOutShape(s, N, C, outH, outW);
+    int[] outShape = (s.length == 4) ? new int[]{N, outH, outW, C}
+        : (s.length == 3) ? new int[]{outH, outW, C} : buildOutShape(s, N, C, outH, outW);
     int[] savedStartH = startH, savedEndH = endH, savedStartW = startW, savedEndW = endW;
     int fH = H, fW = W, fOutH = outH, fOutW = outW, fN = N, fC = C;
     Consumer<RereDiffTensor> bw = self -> {
@@ -350,20 +301,21 @@ public static IDiffTensor adaptiveAvgPool2d(RereDiffTensor tensor, int outH, int
         float[] g = self.grad;
         float[] dx = new float[(int) inp.value.totalSize()];
         {
-            // SISD fallback
+            // SISD backward — divide per window, scatter to NHWC input cells
             for (int n2 = 0; n2 < fN; n2++) {
-                for (int c2 = 0; c2 < fC; c2++) {
-                    for (int oh2 = 0; oh2 < fOutH; oh2++) {
-                        int hStart2 = savedStartH[oh2], hEnd2 = savedEndH[oh2];
-                        for (int ow2 = 0; ow2 < fOutW; ow2++) {
-                            int wStart2 = savedStartW[ow2], wEnd2 = savedEndW[ow2];
-                            float gradVal = g[((n2 * fC + c2) * fOutH + oh2) * fOutW + ow2];
-                            float pixelCnt = (hEnd2 - hStart2) * (wEnd2 - wStart2);
-                            if (pixelCnt == 0) continue;
-                            float perPixel = gradVal / pixelCnt;
+                for (int oh2 = 0; oh2 < fOutH; oh2++) {
+                    int hStart2 = savedStartH[oh2], hEnd2 = savedEndH[oh2];
+                    for (int ow2 = 0; ow2 < fOutW; ow2++) {
+                        int wStart2 = savedStartW[ow2], wEnd2 = savedEndW[ow2];
+                        int outSpatial = ((n2 * fOutH + oh2) * fOutW + ow2) * fC;
+                        float pixelCnt = (hEnd2 - hStart2) * (wEnd2 - wStart2);
+                        if (pixelCnt == 0) continue;
+                        for (int c2 = 0; c2 < fC; c2++) {
+                            float perPixel = g[outSpatial + c2] / pixelCnt;
                             for (int h2 = hStart2; h2 < hEnd2; h2++) {
+                                int rowOff = (n2 * fH + h2) * fW * fC;
                                 for (int w2 = wStart2; w2 < wEnd2; w2++) {
-                                    dx[((n2 * fC + c2) * fH + h2) * fW + w2] += perPixel;
+                                    dx[rowOff + w2 * fC + c2] += perPixel;
                                 }
                             }
                         }
@@ -412,18 +364,21 @@ public static IDiffTensor oneHot(RereDiffTensor tensor, int numClasses) {
     return new RereDiffTensor(y, outShape, List.of(tensor), bw, "oneHot");
 }
 
-/** Build output shape for adaptiveAvgPool2d with non-standard input rank. */
+/**
+ * Build output shape for adaptiveAvgPool2d with non-standard input rank (NHWC):
+ * leading batch dims are preserved, tail [H,W,C] becomes [outH,outW,C].
+ */
 private static int[] buildOutShape(int[] inShape, int N, int C, int outH, int outW) {
-    if (inShape.length <= 3) return new int[]{C, outH, outW};
+    if (inShape.length <= 3) return new int[]{outH, outW, C};
     int prefixRank = inShape.length - 3;
     int prefix = 1;
     for (int i = 0; i < prefixRank; i++) prefix *= inShape[i];
     if (prefix != N) throw new IllegalStateException("Shape mismatch");
     int[] out = new int[inShape.length];
     for (int i = 0; i < prefixRank; i++) out[i] = inShape[i];
-    out[prefixRank] = C;
-    out[prefixRank + 1] = outH;
-    out[prefixRank + 2] = outW;
+    out[prefixRank] = outH;
+    out[prefixRank + 1] = outW;
+    out[prefixRank + 2] = C;
     return out;
 }
 

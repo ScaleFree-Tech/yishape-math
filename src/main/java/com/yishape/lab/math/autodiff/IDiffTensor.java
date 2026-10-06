@@ -254,41 +254,48 @@ facades delegate here rather than reimplementing mean.
     // ==================== Pooling ====================
 
     /**
-     * 2D Max Pooling. Input shape: [N, C, H, W].
+     * 2D Max Pooling, NHWC-native. Input shape: [N, H, W, C] (NHWC), no layout
+     * conversion is performed — the op computes directly in NHWC.
      * @param kH      kernel height
      * @param kW      kernel width
      * @param stride  stride (defaults to kernel size if 0)
      * @param padding zero-padding
-     * @return pooled output [N, C, outH, outW]
+     * @return pooled output [N, outH, outW, C] (NHWC)
      */
     IDiffTensor maxPool2d(int kH, int kW, int stride, int padding);
 
     /**
-     * 2D Max Pooling for NHWC layout. Input shape: [B, H, W, C].
+     * 2D Max Pooling NHWC alias. Identical to {@link #maxPool2d}, which now
+     * computes natively in NHWC.
      * @param kH      kernel height
      * @param kW      kernel width
      * @param stride  stride (defaults to kernel size if 0)
      * @param padding zero-padding
-     * @return pooled output [B, outH, outW, C]
+     * @return pooled output [N, outH, outW, C] (NHWC)
+     * @deprecated use {@link #maxPool2d(int, int, int, int)} — it is NHWC-native now.
      */
+    @Deprecated
     IDiffTensor maxPool2dNhwc(int kH, int kW, int stride, int padding);
 
     /**
-     * 2D Average Pooling. Input shape: [N, C, H, W].
+     * 2D Average Pooling, NHWC-native. Input shape: [N, H, W, C] (NHWC), no
+     * layout conversion is performed.
      * @param kH      kernel height
      * @param kW      kernel width
      * @param stride  stride (defaults to kernel size if 0)
      * @param padding zero-padding
-     * @return pooled output [N, C, outH, outW]
+     * @return pooled output [N, outH, outW, C] (NHWC)
      */
     IDiffTensor avgPool2d(int kH, int kW, int stride, int padding);
 
     /**
-     * 2D Adaptive Average Pooling. Input shape: [N, C, H, W] or [N, C, H, W, ...].
-     * Output spatial dims are exactly (outH, outW) regardless of input size.
+     * 2D Adaptive Average Pooling, NHWC-native. Input shape: [N, H, W, C]
+     * (NHWC) or [H, W, C] / [B1, ..., H, W, C] for other ranks; no layout
+     * conversion is performed. Output spatial dims are exactly (outH, outW)
+     * regardless of input size.
      * @param outH target output height
      * @param outW target output width
-     * @return pooled output [N, C, outH, outW]
+     * @return pooled output [N, outH, outW, C] (NHWC)
      */
     IDiffTensor adaptiveAvgPool2d(int outH, int outW);
 
@@ -347,12 +354,13 @@ facades delegate here rather than reimplementing mean.
     // ==================== Normalization — Tier 3 ====================
 
     /**
-     * Instance Normalization. Normalizes over spatial dims (H*W) per sample per channel.
-     * Input shape: [N, C, H, W] or [N, C, L].
+     * Instance Normalization, NHWC-native. Normalizes over the spatial dims (H*W)
+     * per sample per channel. Input shape: [N, H, W, C] — the channel axis is the
+     * LAST dim; no layout conversion is performed inside the op.
      * @param gamma scale parameter [C]
      * @param beta  shift parameter [C] (can be null)
      * @param eps   small constant for numerical stability
-     * @return normalized output with the same shape as input
+     * @return normalized output with the same shape as input (NHWC)
      */
     IDiffTensor instanceNorm(IDiffTensor gamma, IDiffTensor beta, float eps);
 
@@ -444,12 +452,13 @@ facades delegate here rather than reimplementing mean.
     IDiffTensor cross(IDiffTensor other);
 
     /**
-     * Differentiable image sampling (spatial grid sampling).
-     * Input shape: [N, C, H, W]. Grid shape: [N, outH, outW, 2] with normalized coordinates in [-1, 1].
+     * Differentiable image sampling (spatial grid sampling), NHWC-native.
+     * Input shape: [N, H, W, C] (channel axis LAST). Grid shape: [N, outH, outW, 2]
+     * with normalized (x, y) coordinates in [-1, 1]. No layout conversion is performed.
      * @param grid         sampling grid [N, outH, outW, 2]
      * @param mode         "bilinear" or "nearest"
      * @param paddingMode  "zeros", "border", or "reflection"
-     * @return sampled output [N, C, outH, outW]
+     * @return sampled output [N, outH, outW, C] (NHWC)
      */
     IDiffTensor gridSample(IDiffTensor grid, String mode, String paddingMode);
 
@@ -470,8 +479,10 @@ facades delegate here rather than reimplementing mean.
 
     /**
      * 2D Dropout: randomly zeroes entire channels with probability p.
-     * During training, each channel is dropped independently.
-     * Input shape: [N, C, H, W].
+     * During training, each channel is dropped independently — one Bernoulli draw
+     * per (batch, channel) zeroes ALL spatial cells of that channel.
+     * Input shape: [N, H, W, C] (NHWC): batch = first dim, channel = LAST dim,
+     * spatial = middle dims; no layout conversion is performed.
      */
     IDiffTensor dropout2d(float p);
 
@@ -479,38 +490,43 @@ facades delegate here rather than reimplementing mean.
 
     /**
      * Depthwise 1D Convolution: each input channel is convolved with its own kernel.
-     * Input shape: [N, C, L]. Weight shape: [C, kernelSize].
-     * @param weight   depthwise kernel [C, kernelSize]
+     * NHWC-1D contract: input [N, L, C], weight [kernelSize, C] (tap order k*C+c).
+     * @param weight   depthwise kernel [kernelSize, C]
      * @param stride   convolution stride
      * @param padding  zero-padding
-     * @return output [N, C, outL] where outL = (L + 2*padding - kernelSize) / stride + 1
+     * @return output [N, outL, C] where outL = (L + 2*padding - kernelSize) / stride + 1
      */
     IDiffTensor depthwiseConv1d(IDiffTensor weight, int stride, int padding);
 
     // ==================== Interpolation — Tier 3 ====================
 
     /**
-     * 2D interpolation (upsampling). Input shape: [N, C, H, W].
+     * 2D interpolation (upsampling), NHWC-native. Input shape: [N, H, W, C]
+     * (also accepts [H, W, C] or [B1, ..., H, W, C]; channel axis is ALWAYS the last
+     * dim); no layout conversion is performed.
      * @param scaleFactor scaling factor (>1 for upsample, <1 for downsample)
      * @param mode        "bilinear" or "nearest"
-     * @return interpolated output [N, C, floor(H*scale), floor(W*scale)]
+     * @return interpolated output [N, floor(H*scale), floor(W*scale), C] (NHWC)
      */
     IDiffTensor interpolate(float scaleFactor, String mode);
 
     /**
-     * 2D Convolution (im2col + gemm).
-     * Input shape: [N, C, H, W]. Weight shape: [outC, C, kH, kW]. Bias shape: [outC].
-     * Output shape: [N, outC, outH, outW] where
+     * 2D Convolution (im2col + gemm) — NHWC layout end to end, no layout conversion.
+     * Input shape: [N, H, W, C] (NHWC, channel last).
+     * Weight shape: [M, kH, kW, C] (yishape-dl Parameter layout; flat tap order
+     * (kh*kW+kw)*C+c, matching im2col column order).
+     * Bias shape: [M] (per output channel).
+     * Output shape: [N, outH, outW, M] (NHWC) where
      * outH = (H + 2*padding - dilation*(kH-1) - 1) / stride + 1,
      * outW = (W + 2*padding - dilation*(kW-1) - 1) / stride + 1.
      * Uses GPU→HPC→SIMD→SISD fallback for matrix operations.
      *
-     * @param weight   convolution kernel [outC, inC, kH, kW]
-     * @param bias     bias term [outC] (can be null)
+     * @param weight   convolution kernel [M, kH, kW, C] (channel-last tap order)
+     * @param bias     bias term [M] (can be null)
      * @param stride   convolution stride
      * @param padding  zero-padding
      * @param dilation kernel dilation (1 = no dilation)
-     * @return convolution output [N, outC, outH, outW]
+     * @return convolution output [N, outH, outW, M] (NHWC)
      */
     IDiffTensor conv2d(IDiffTensor weight, IDiffTensor bias,
                        int stride, int padding, int dilation);
@@ -570,14 +586,17 @@ facades delegate here rather than reimplementing mean.
     IDiffTensor rope(int dim, int maxLen, float base);
 
     /**
-     * Group Normalization. Divides channels into groups, normalizes each group independently.
-     * Input shape: [N, C, H, W] or [N, C, L]. Channels are split into numGroups groups.
+     * Group Normalization, NHWC-native. Divides channels into groups, normalizes each
+     * group independently over (group channels x spatial). Input shape: [N, H, W, C]
+     * or [N, L, C] — the channel axis is the LAST dim (batch = first dim, spatial =
+     * middle dims); no layout conversion is performed. Channels are split into
+     * numGroups groups.
      * gamma/beta shape: [C] (per-channel scale/shift broadcast across groups).
      * @param numGroups number of groups to split channels into (must divide C)
      * @param gamma     scale parameter [C]
      * @param beta      shift parameter [C] (can be null)
      * @param eps       small constant for numerical stability
-     * @return normalized output with the same shape as input
+     * @return normalized output with the same shape as input (NHWC)
      */
     IDiffTensor groupNorm(int numGroups, IDiffTensor gamma, IDiffTensor beta, float eps);
 
