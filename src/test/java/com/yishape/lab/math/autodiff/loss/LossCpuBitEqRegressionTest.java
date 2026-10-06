@@ -97,7 +97,7 @@ public class LossCpuBitEqRegressionTest {
         assertEquals(GOLDEN_CONV_W_GRAD, checksum(w.grad().toFloatArray()), 1e-2);
     }
 
-    // ── golden values (captured pre-removal, GpuConfig.allowAttempts()=false) ──
+    // ── golden values (checksum±tol; conv path post-NHWC, see class doc) ──
     private static final double GOLDEN_BCE_LOGITS_LOSS = 0.4071873128414154;
     private static final double GOLDEN_BCE_LOGITS_GRAD = 5.530898516997695;
     private static final double GOLDEN_BCE_LOSS = 0.5650918483734131;
