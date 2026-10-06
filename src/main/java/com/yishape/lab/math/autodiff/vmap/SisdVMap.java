@@ -259,14 +259,14 @@ final class SisdVMap implements IVMap {
         for (int c = 0; c < C; c++) {
             for (int kh = 0; kh < kH; kh++) {
                 for (int kw = 0; kw < kW; kw++) {
-                    int row = (c * kH + kh) * kW + kw;
+                    int row = (kh * kW + kw) * C + c;
                     for (int oh = 0; oh < outH; oh++) {
                         for (int ow = 0; ow < outW; ow++) {
                             int hIn = oh * stride + kh - pad;
                             int wIn = ow * stride + kw - pad;
                             float v = 0.0f;
                             if (hIn >= 0 && hIn < H && wIn >= 0 && wIn < W) {
-                                v = input[(c * H + hIn) * W + wIn];
+                                v = input[(hIn * W + wIn) * C + c];
                             }
                             out[row * cols + oh * outW + ow] = v;
                         }
