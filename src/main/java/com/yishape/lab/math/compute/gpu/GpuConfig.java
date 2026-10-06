@@ -1,96 +1,97 @@
-package com.yishape.lab.math.compute.gpu;
-
-/**
- * Threshold configuration for GPU operations via system properties.
- * Analogous to {@link com.yishape.lab.math.compute.hpc.HpcConfig}.
- *
- * <h2>Memory budget</h2>
- * Default: {@code -Dyishape.gpu.maxMemoryBytes=N} where N is in bytes.
- * 0 or unset = auto-detect via platform-specific query (DXGI on Windows, sysfs on Linux).
- * Environment variable {@code YISHAPE_GPU_MAX_MEM_BYTES} takes priority over the system property
- * (it's read directly in Rust before Java's override is applied).
- */
-public final class GpuConfig {
-    private GpuConfig() {}
-
-
-    /**
-     * Whole-graph GPU execution gate (YSGP graph execution / cached step /
-     * training). Independent from the per-op gate: whole-graph execution is
-     * deterministic (single serialization contract), unlike the per-op
-     * opportunistic dispatch which caused nondeterminism (2026-10-05).
-     * Only the runtime master switch controls it.
-     */
-    public static boolean allowWholeGraphAttempts() {
-        return GpuSwitch.isEnabled();
-    }
-
-
-
-
-
-
-
-
-
-    /**
-     * Returns the user-configured GPU memory budget in bytes from system property.
-     * 0 = auto-detect (platform-specific VRAM query in Rust).
-     * Set via {@code -Dyishape.gpu.maxMemoryBytes=N}.
-     * Environment variable {@code YISHAPE_GPU_MAX_MEM_BYTES} overrides this.
-     */
-    public static long maxMemoryBytes() {
-        return parseLong("yishape.gpu.maxMemoryBytes", 0L);
-    }
-
-    /**
-     * GPU native call timeout in seconds. Prevents native deadlocks (e.g., wgpu
-     * internal hang, worker subprocess hang) from blocking the calling thread
-     * indefinitely. On timeout, the native call is cancelled and the fallback
-     * chain (GPU â†’ HPC â†’ SIMD â†’ SISD) continues.
-     * <p>
-     * Default: 300 seconds (5 minutes). Set via
-     * {@code -Dyishape.gpu.executionTimeoutSeconds=N}.
-     * <p>
-     * Note: This value is read directly from the system property by
-     * {@code YishapeGpuRust} in the {@code yishape-math-gpu} project.
-     * The constant here serves as documentation and configuration reference.
-     */
-    public static final String PROP_EXECUTION_TIMEOUT_SECONDS = "yishape.gpu.executionTimeoutSeconds";
-    public static final long DEFAULT_EXECUTION_TIMEOUT_SECONDS = 300;
-
-    public static long executionTimeoutSeconds() {
-        return parseLong(PROP_EXECUTION_TIMEOUT_SECONDS, DEFAULT_EXECUTION_TIMEOUT_SECONDS);
-    }
-
-    /**
-     * Returns a human-readable diagnostic string about the GPU memory budget.
-     * For logging / debugging purposes.
-     */
-    public static String memoryBudgetInfo() {
-        long fromProp = maxMemoryBytes();
-        String envVal = System.getenv("YISHAPE_GPU_MAX_MEM_BYTES");
-        StringBuilder sb = new StringBuilder();
-        sb.append("GPU memory budget config: ");
-        if (envVal != null && !envVal.isEmpty()) {
-            sb.append("env YISHAPE_GPU_MAX_MEM_BYTES=").append(envVal);
-            if (fromProp > 0) {
-                sb.append(" (system property yishape.gpu.maxMemoryBytes=")
-                  .append(fromProp).append(" present but env takes priority in Rust)");
-            }
-        } else if (fromProp > 0) {
-            sb.append("system property yishape.gpu.maxMemoryBytes=").append(fromProp);
-        } else {
-            sb.append("auto-detect (default 2 GiB fallback)");
-        }
-        return sb.toString();
-    }
-
-    private static long parseLong(String key, long def) {
-        try {
-            return Math.max(0, Long.parseLong(System.getProperty(key, String.valueOf(def))));
-        } catch (NumberFormatException e) {
-            return def;
-        }
-    }
-}
+package com.yishape.lab.math.compute.gpu;
+
+/**
+ * Threshold configuration for GPU operations via system properties.
+ * Analogous to {@link com.yishape.lab.math.compute.hpc.HpcConfig}.
+ *
+ * <h2>Memory budget</h2>
+ * Default: {@code -Dyishape.gpu.maxMemoryBytes=N} where N is in bytes.
+ * 0 or unset = auto-detect via platform-specific query (DXGI on Windows, sysfs on Linux).
+ * Environment variable {@code YISHAPE_GPU_MAX_MEM_BYTES} takes priority over the system property
+ * (it's read directly in Rust before Java's override is applied).
+ */
+public final class GpuConfig {
+    private GpuConfig() {}
+
+
+    /**
+     * Whole-graph GPU execution gate for the AD graph executor (AD.learn /
+     * onlineLearn / MixedMode HVP). OPT-IN, default OFF (review finding I8,
+     * 2026-10-06): whole-graph conv/pool is wrong on GPU (external NHWC WIP)
+     * and wrong gradients do not raise. TrainerProxy/GpuInferenceSession do
+     * not use this gate. Enable: -Dyishape.gpu.wholegraph=true.
+     */
+    public static boolean allowWholeGraphAttempts() {
+        return GpuSwitch.isEnabled()
+            && Boolean.parseBoolean(System.getProperty("yishape.gpu.wholegraph", "false"));
+    }
+
+
+
+
+
+
+
+
+
+    /**
+     * Returns the user-configured GPU memory budget in bytes from system property.
+     * 0 = auto-detect (platform-specific VRAM query in Rust).
+     * Set via {@code -Dyishape.gpu.maxMemoryBytes=N}.
+     * Environment variable {@code YISHAPE_GPU_MAX_MEM_BYTES} overrides this.
+     */
+    public static long maxMemoryBytes() {
+        return parseLong("yishape.gpu.maxMemoryBytes", 0L);
+    }
+
+    /**
+     * GPU native call timeout in seconds. Prevents native deadlocks (e.g., wgpu
+     * internal hang, worker subprocess hang) from blocking the calling thread
+     * indefinitely. On timeout, the native call is cancelled and the fallback
+     * chain (GPU ¡ú HPC ¡ú SIMD ¡ú SISD) continues.
+     * <p>
+     * Default: 300 seconds (5 minutes). Set via
+     * {@code -Dyishape.gpu.executionTimeoutSeconds=N}.
+     * <p>
+     * Note: This value is read directly from the system property by
+     * {@code YishapeGpuRust} in the {@code yishape-math-gpu} project.
+     * The constant here serves as documentation and configuration reference.
+     */
+    public static final String PROP_EXECUTION_TIMEOUT_SECONDS = "yishape.gpu.executionTimeoutSeconds";
+    public static final long DEFAULT_EXECUTION_TIMEOUT_SECONDS = 300;
+
+    public static long executionTimeoutSeconds() {
+        return parseLong(PROP_EXECUTION_TIMEOUT_SECONDS, DEFAULT_EXECUTION_TIMEOUT_SECONDS);
+    }
+
+    /**
+     * Returns a human-readable diagnostic string about the GPU memory budget.
+     * For logging / debugging purposes.
+     */
+    public static String memoryBudgetInfo() {
+        long fromProp = maxMemoryBytes();
+        String envVal = System.getenv("YISHAPE_GPU_MAX_MEM_BYTES");
+        StringBuilder sb = new StringBuilder();
+        sb.append("GPU memory budget config: ");
+        if (envVal != null && !envVal.isEmpty()) {
+            sb.append("env YISHAPE_GPU_MAX_MEM_BYTES=").append(envVal);
+            if (fromProp > 0) {
+                sb.append(" (system property yishape.gpu.maxMemoryBytes=")
+                  .append(fromProp).append(" present but env takes priority in Rust)");
+            }
+        } else if (fromProp > 0) {
+            sb.append("system property yishape.gpu.maxMemoryBytes=").append(fromProp);
+        } else {
+            sb.append("auto-detect (default 2 GiB fallback)");
+        }
+        return sb.toString();
+    }
+
+    private static long parseLong(String key, long def) {
+        try {
+            return Math.max(0, Long.parseLong(System.getProperty(key, String.valueOf(def))));
+        } catch (NumberFormatException e) {
+            return def;
+        }
+    }
+}
