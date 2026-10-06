@@ -3,6 +3,7 @@ package com.yishape.lab.math.autodiff.graph;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,6 +32,9 @@ public class GpuCacheTest {
 
     @BeforeAll
     static void checkGpu() {
+        // Whole-graph gate is opt-in (review I8) — this suite IS the whole-graph
+        // cache contract, so enable it for the duration of the run.
+        System.setProperty("yishape.gpu.wholegraph", "true");
         gpuPresent = GpuConfig.allowWholeGraphAttempts() && GpuOptionalRuntime.isGpuAvailable();
         GpuGraphExecutor.resetCooldown();
         // Disable min-elements threshold — this test verifies cache behavior on
@@ -42,6 +46,11 @@ public class GpuCacheTest {
         } else {
             System.out.println("[GpuCacheTest] GPU not available — skipping");
         }
+    }
+
+    @AfterAll
+    static void clearWholeGraphGate() {
+        System.clearProperty("yishape.gpu.wholegraph");
     }
 
     @BeforeEach
