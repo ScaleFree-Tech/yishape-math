@@ -158,7 +158,7 @@ public interface IDiffMatrix extends IFloatMatrix {
 
     // -- reductions --
     /**
-     * Overrides {@code IDoubleMatrix.sum()} with covariant return type {@code IDiffMatrix}.
+     * Overrides {@code IFloatMatrix.sum()} with covariant return type {@code IDiffMatrix}.
      * Returns a 1x1 matrix containing the scalar sum.
      *
      * <p>For a 1-element {@link IDiffVector} result (consistent with {@link #sum(int)}),
@@ -167,7 +167,7 @@ public interface IDiffMatrix extends IFloatMatrix {
     @Override IDiffMatrix sum();
 
     /**
-     * Overrides {@code IDoubleMatrix.mean()} with covariant return type {@code IDiffMatrix}.
+     * Overrides {@code IFloatMatrix.mean()} with covariant return type {@code IDiffMatrix}.
      * Returns a 1x1 matrix containing the scalar mean.
      *
      * <p>For a 1-element {@link IDiffVector} result (consistent with {@link #sum(int)}),
@@ -180,8 +180,8 @@ public interface IDiffMatrix extends IFloatMatrix {
      * Consistent with {@link #sum(int)} which also returns {@code IDiffVector}.
      *
      * <p>Cannot replace {@link #sum()} due to Java type-system constraints:
-     * {@code IDiffMatrix} extends {@code IDoubleMatrix} whose {@code sum()} returns
-     * {@code IDoubleMatrix}, and {@code IDiffVector} is not a subtype of {@code IDoubleMatrix}.</p>
+     * {@code IDiffMatrix} extends {@code IFloatMatrix} whose {@code sum()} returns
+     * {@code IFloatMatrix}, and {@code IDiffVector} is not a subtype of {@code IFloatMatrix}.</p>
      */
     IDiffVector sumAsVector();
 
@@ -219,7 +219,7 @@ public interface IDiffMatrix extends IFloatMatrix {
         return IDiffTensor.fromDiffVector(flatten(), shape());
     }
 
-    /** Note: overrides IDoubleMatrix.reshape() with covariant return type IDiffMatrix. */
+    /** Note: overrides IFloatMatrix.reshape() with covariant return type IDiffMatrix. */
     @Override IDiffMatrix reshape(int rows, int cols);
 
     // -- in-place operations (leaf variables only) --

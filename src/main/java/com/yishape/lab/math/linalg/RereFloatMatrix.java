@@ -2986,5 +2986,55 @@ in each row
         return IFloatMatrix.of(X);
     }
 
+    @Override
+    public String toString() {
+        int rows = data.length;
+        if (rows == 0) {
+            return "[]";
+        }
+        int cols = data[0].length;
+
+        String[][] formatted = new String[rows][cols];
+        for (int i = 0; i < rows; i++) {
+            for (int j = 0; j < cols; j++) {
+                float value = data[i][j];
+                // 如果四舍五入到2位小数后为0.00，不显示负号
+                double rounded = Math.round(value * 100.0) / 100.0;
+                if (rounded == 0.0) {
+                    formatted[i][j] = String.format("%.2f", 0.0f);
+                } else {
+                    formatted[i][j] = String.format("%.2f", value);
+                }
+            }
+        }
+
+        int[] colWidths = new int[cols];
+        for (int j = 0; j < cols; j++) {
+            int maxWidth = 0;
+            for (int i = 0; i < rows; i++) {
+                maxWidth = Math.max(maxWidth, formatted[i][j].length());
+            }
+            colWidths[j] = maxWidth;
+        }
+
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < rows; i++) {
+            for (int j = 0; j < cols; j++) {
+                if (j > 0) {
+                    sb.append(" ");
+                }
+                String s = formatted[i][j];
+                int padding = colWidths[j] - s.length();
+                for (int p = 0; p < padding; p++) {
+                    sb.append(" ");
+                }
+                sb.append(s);
+            }
+            if (i < rows - 1) {
+                sb.append("\n");
+            }
+        }
+        return sb.toString();
+    }
 
 }

@@ -17,7 +17,13 @@ import com.yishape.lab.math.RereMathUtil;
  * where r is the number of successes, p is the probability of success in each trial, and k is the number of trials needed for the r-th success.
  * 
  * When r=1, negative binomial distribution reduces to geometric distribution.
- * 
+ *
+ * <p><b>与 scipy 的约定差异（内部自洽，勿直接对比数值）：</b>本类的 k 是
+ * <b>总试验次数</b>（支撑 r, r+1, …）；scipy.stats.nbinom 计数的是第 r 次成功前的
+ * <b>失败次数</b>（支撑 0, 1, 2, …）。换算：
+ * {@code ours.cdf(k) == scipy.stats.nbinom.cdf(k - r, r, p)}，
+ * {@code ours.pmf(k) == scipy.stats.nbinom.pmf(k - r, r, p)}。</p>
+ *
  * @author lteb2
  */
 public class NegativeBinomialDistribution implements IDiscreteDistribution {
@@ -136,8 +142,9 @@ public class NegativeBinomialDistribution implements IDiscreteDistribution {
     @Override
     public double cdf(int x) {
         if (x < r) return 0.0f;
-        
-        // 使用正则化不完全Beta函数计算CDF
+
+        // x 为总试验次数：cdf(x) = 1 − I_p(x−r+1, r)
+        // （scipy 数失败次数：ours.cdf(x) ≡ scipy.cdf(x−r, r, p)，见类 Javadoc）
         return 1.0 - RereMathUtil.regularizedIncompleteBeta(x - r + 1, r, p);
     }
     

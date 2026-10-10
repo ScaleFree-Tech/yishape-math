@@ -8,23 +8,32 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * Defensive regression test for fused-op exportShape.
  *
- * The bug: a prior refactor changed r.exportShape from x.shape() (input shape)
- * to new int[]{1} (output scalar shape) across ALL 17 fusion branches.
- * This broke GPU/HPC export because the executor needs the input shape to
- * reconstruct the intermediate tensor layout.
+ * <p><b>WHY (H21 contract, current):</b> fused full-reduce nodes
+ * (unaryOp+sum / unaryOp+mean) deliberately leave {@code exportShape} <b>null</b>.
+ * See the H21 comment in {@code RereDiffTensor}: "fused full-reduce nodes have
+ * value shape [1] — do NOT override exportShape with the INPUT shape (backend
+ * buffer allocation would mismatch by totalSize)." The earlier contract that
+ * pinned {@code exportShape == x.shape()} is obsolete — an input-shaped
+ * exportShape on a [1] value makes backends over-allocate by totalSize.</p>
  *
- * Every fused unaryOp+sum pattern is tested — if a new fusion is added,
- * it must be added here too.
+ * <p>Every fused unaryOp+sum pattern is tested — if a new fusion is added,
+ * it must be added here too.</p>
  */
 public class FusedOpExportShapeDefenseTest {
 
-    private static void assertExportShapeEqualsInput(String opTag, RereDiffTensor x, IDiffTensor fused) {
+    /**
+     * WHY (H21): fused full-reduce must leave exportShape null. Asserting the
+     * input shape here would re-pin the pre-H21 contract that mismatches the
+     * node's [1] value shape and breaks backend buffer allocation.
+     */
+    private static void assertFusedFullReduceHasNullExportShape(String opTag, RereDiffTensor x, IDiffTensor fused) {
         assertTrue(fused instanceof RereDiffTensor,
             opTag + "+sum should produce RereDiffTensor");
         RereDiffTensor rf = (RereDiffTensor) fused;
-        assertArrayEquals(x.shape(), rf.exportShape(),
-            opTag + "+sum exportShape should match input shape "
-            + java.util.Arrays.toString(x.shape()));
+        assertNull(rf.exportShape(),
+            opTag + "+sum exportShape must stay null (H21: value shape [1], "
+            + "input shape " + java.util.Arrays.toString(x.shape())
+            + " would over-allocate backend buffers)");
     }
 
     // Helper: create input, apply op, sum, verify exportShape
@@ -38,7 +47,7 @@ public class FusedOpExportShapeDefenseTest {
         x.setRequiresGrad(true);
         IDiffTensor activated = op.apply(x);
         IDiffTensor fused = activated.sum();
-        assertExportShapeEqualsInput(opTag, x, fused);
+        assertFusedFullReduceHasNullExportShape(opTag, x, fused);
     }
 
     private static final int[] SHAPE = {2, 3};
@@ -55,7 +64,7 @@ public class FusedOpExportShapeDefenseTest {
         RereDiffTensor x = new RereDiffTensor(new double[]{2, 2, 2, 2, 2, 2}, 2, 3);
         x.setRequiresGrad(true);
         IDiffTensor fused = x.log().sum();
-        assertExportShapeEqualsInput("log", x, fused);
+        assertFusedFullReduceHasNullExportShape("log", x, fused);
     }
     @Test void testSinSumExportShape()     { verifyFusedExport("sin",     SHAPE, x -> x.sin()); }
     @Test void testCosSumExportShape()     { verifyFusedExport("cos",     SHAPE, x -> x.cos()); }
@@ -73,7 +82,7 @@ public class FusedOpExportShapeDefenseTest {
         RereDiffTensor x = new RereDiffTensor(d, SHAPE);
         x.setRequiresGrad(true);
         IDiffTensor fused = x.pow(3.0f).sum();
-        assertExportShapeEqualsInput("pow", x, fused);
+        assertFusedFullReduceHasNullExportShape("pow", x, fused);
     }
 
     // Verify non-fused sum does NOT have exportShape set

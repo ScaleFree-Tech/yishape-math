@@ -6,10 +6,11 @@ import com.yishape.lab.math.vecidx.VecSearchOption;
 import com.yishape.lab.math.vecidx.SearchHit;
 import com.yishape.lab.math.compute.hpc.HpcOptionalRuntime;
 import com.yishape.lab.math.linalg.IVector;
-import com.yishape.lab.math.vecidx.impl.BruteForceDoubleVecIdx;
 import com.yishape.lab.math.vecidx.impl.BruteForceFloatVecIdx;
+import com.yishape.lab.math.vecidx.impl.FlatHnswIndex;
+import com.yishape.lab.math.vecidx.impl.MutableDoubleWrapper;
+import com.yishape.lab.math.vecidx.impl.RereHnswFloatVecIdx;
 import com.yishape.lab.math.vecidx.impl.RustHnswDoubleVecIdx;
-import com.yishape.lab.math.vecidx.impl.RustHnswFloatVecIdx;
 import com.yishape.lab.math.vecidx.distance.EuclideanMetric;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
@@ -52,8 +53,14 @@ class HnswVectorIndexIntegrationTest {
         VecSearchOption opts = new VecSearchOption(IdxType.HNSW, 16, 200, 200, 0, 0, 0, 0, 256, false);
 
         IMutableFloatVecIdx idx = VI.build(data, ids, EuclideanMetric.FLOAT, opts);
-        assertTrue(idx instanceof RustHnswFloatVecIdx,
-                "当 HPC 可用且 approximate=true 时应返回 HnswFloatVectorIndex");
+        // WHY: VI.build IdxType.HNSW 路由自 0.5.0 起刻意改为纯 Java 优先
+        // （VI.buildFloatImpl case HNSW: "优先使用 RereHnsw（性能更优），回退
+        // FlatHnswIndex"），不再构造 RustHnswFloatVecIdx；旧钉断言 Rust 实现
+        // 是路由变更前的契约。此处钉 HNSW 族实现即可（RereHnsw 首选，
+        // FlatHnsw 回退，极端失败才落 BruteForce）。
+        assertTrue(idx instanceof RereHnswFloatVecIdx || idx instanceof FlatHnswIndex,
+                "explicit IdxType.HNSW must route to an HNSW-family impl (RereHnsw preferred, "
+                        + "FlatHnsw fallback), got " + idx.getClass().getName());
         assertEquals(3, idx.dimensions());
         assertEquals(4, idx.size());
         assertTrue(idx.isApproximate());
@@ -132,10 +139,16 @@ class HnswVectorIndexIntegrationTest {
     }
 
     @Test
-    void mutableIndexDefaultsToBruteForce() {
+    void mutableIndexDefaultsToWrapper() {
+        // WHY: VI.newMutableDouble 自 0.5.0 起统一返回 MutableDoubleWrapper
+        // （float-backed 内部实现的 double 包装层，接口 javadoc 已记载
+        // "内部委托给 float 实现"）；旧钉断言裸 BruteForceDoubleVecIdx 是
+        // 包装层引入前的契约。默认路由仍是 BruteForce（AUTO n<1000），
+        // 行为断言（add/size/contains）保持不变。
         VecSearchOption opts = VecSearchOption.DEFAULT;
         IMutableDoubleVecIdx idx = VI.newMutableDouble(3, EuclideanMetric.DOUBLE, opts);
-        assertTrue(idx instanceof BruteForceDoubleVecIdx);
+        assertTrue(idx instanceof MutableDoubleWrapper,
+                "newMutableDouble must return MutableDoubleWrapper, got " + idx.getClass().getName());
         idx.add("x", IVector.of(new double[]{1.0, 2.0, 3.0}));
         assertEquals(1, idx.size());
         assertTrue(idx.contains("x"));

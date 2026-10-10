@@ -16,17 +16,21 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import sys
 import tempfile
 import urllib.parse
 from pathlib import Path
+
+# Canonical fence rule lives in doc_fences.py (same rule as
+# src/test/java/com/yishape/lab/docs/DocSnippetExtractor.java — named
+# fixture cases are pinned on both sides; keep them in sync).
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import doc_fences  # noqa: E402
 
 SKIP_URL = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|#)", re.I)
 # Labeled form [t](url) contains ](url), so one pattern also sees badge
 # outer targets: [![alt](img)](target) scans both img and target.
 LINK = re.compile(r"\]\(([^)\s]+)")
-# CommonMark fence: at most 3 spaces of indent. 4+ spaces is indented code,
-# not a fence — treating it as an opener would swallow later real links.
-FENCE = re.compile(r"^(?: {0,3})(`{3,}|~{3,})")
 BACKTICK_RUN = re.compile(r"`+")
 
 
@@ -54,10 +58,22 @@ def candidates(clean: str, file: Path, tree: str | None, root: Path) -> list[Pat
     if tree_parts and tree_parts[0] == "docs":
         tree_parts = tree_parts[1:]
     tree_rel = Path(*tree_parts) if tree_parts else Path()
+    # Standard relative resolution is authoritative for where the link points.
+    # Migration preference (in-tree mirror) only applies while that target stays
+    # inside docs/. A path that climbs above docs/ — e.g. ../../README.md from
+    # docs/en/README.md — is outside the migration space; fabricating
+    # docs/{tree}/<stripped> would hijack it into a self-link.
+    resolved = (file.parent / clean).resolve()
+    docs_root = (root / "docs").resolve()
+    try:
+        resolved.relative_to(docs_root)
+        in_docs = True
+    except ValueError:
+        in_docs = False
     out: list[Path] = []
-    if tree:
+    if tree and in_docs:
         out.append((root / "docs" / tree / tree_rel).resolve())
-    out.append((file.parent / clean).resolve())
+    out.append(resolved)
     out.append((root / "docs" / stripped).resolve())
     out.append((root / stripped).resolve())
     # de-duplicate, keep order
@@ -108,20 +124,14 @@ def check_file(file: Path, root: Path, fix: bool):
     except ValueError:
         tree = None
     seen: set[str] = set()
-    fence_marker: str | None = None
+    # Canonical fence regions (doc_fences): inside one, never rewrite or
+    # validate prose links — safety first, over-skipping is acceptable.
+    bare = [ln.rstrip("\r\n") for ln in lines]
+    fenced = doc_fences.fenced_mask(bare)
     out_lines: list[str] = []
     changed = False
     for lineno, line in enumerate(lines, 1):
-        fence_m = FENCE.match(line)
-        if fence_m:
-            run = fence_m.group(1)
-            if fence_marker is None:
-                fence_marker = run
-            elif run[0] == fence_marker[0] and len(run) >= len(fence_marker):
-                fence_marker = None
-            out_lines.append(line)
-            continue
-        if fence_marker is not None:
+        if fenced[lineno - 1]:
             out_lines.append(line)
             continue
         # Span-based rewrite (F2): replace only each url group, one pass.
@@ -349,6 +359,133 @@ def run_self_tests() -> int:
               and "](spaced%20name.md)" in content13b
               and "spaced name.md" not in content13b,
               f"{broken13} {fixed13} {content13!r} {content13b!r}")
+
+        # 14) R1: up-link ../../README.md from a tree index named README.md
+        #     resolves to the repo root README — never to the containing file.
+        (root / "README.md").write_text("# root readme\n", encoding="utf-8")
+        f14 = root / "docs" / "en" / "README.md"
+        f14.write_text("[root](../../README.md)\n"
+                       "[q](../../README.md#quick-start)\n"
+                       "[k](../../README.md#key-functions)\n",
+                       encoding="utf-8")
+        broken14, fixed14 = check_file(f14, root, fix=False)
+        check("R1 up-link resolves to root", not broken14 and not fixed14,
+              f"{broken14} {fixed14}")
+        check_file(f14, root, fix=True)
+        text14 = f14.read_text(encoding="utf-8")
+        check("R1 up-link not hijacked to self",
+              "](../../README.md)" in text14
+              and "](../../README.md#quick-start)" in text14
+              and "](../../README.md#key-functions)" in text14,
+              text14)
+
+        # 15) R2: bare ](README.md) inside docs/en/README.md stays a self-link
+        #     (standard same-directory semantics) — never flipped up to
+        #     ../../README.md just because the root copy also exists.
+        f15 = root / "docs" / "en" / "README.md"
+        f15.write_text("[me](README.md)\n", encoding="utf-8")
+        broken15, fixed15 = check_file(f15, root, fix=False)
+        check("R2 bare self-link is self", not broken15 and not fixed15,
+              f"{broken15} {fixed15}")
+        check_file(f15, root, fix=True)
+        check("R2 bare self-link kept",
+              "[me](README.md)" in f15.read_text(encoding="utf-8"),
+              f15.read_text(encoding="utf-8"))
+
+        # --- fence-rule/* : canonical open/close rule. Keep these named cases
+        # and their literal fixtures in sync with DocSnippetExtractorTest
+        # (src/test/java/com/yishape/lab/docs/DocSnippetExtractorTest.java,
+        # fenceRule* tests).
+        FENCE_FIXTURES = {
+            "zero_indent_java_open":
+                "```java\nint x = 1;\n```\n",
+            "four_space_java_open":
+                "    ```java\n    int x = 1;\n    ```\n",
+            "tilde_java_open":
+                "~~~java\nint x = 1;\n~~~\n",
+            "longer_close_closes_shorter_open":
+                "```java\nint x = 1;\n````\n",
+            "shorter_close_does_not_close_longer_tilde_open":
+                "~~~~java\nint x = 1;\n```\nint y = 2;\n~~~~\n",
+            "prose_mention_is_not_a_fence":
+                "Prose mentions ```java inline.\n",
+            "close_candidates_inside_java_body":
+                "```java\n~~~\n```java\nint x = 1;\n```\n",
+        }
+
+        def fences_of(name):
+            return doc_fences.scan(FENCE_FIXTURES[name].splitlines())
+
+        # 16) 0-indent ```java opens (JAVA fence)
+        fs = fences_of("zero_indent_java_open")
+        check("fence-rule/zero_indent_java_open",
+              len(fs) == 1 and fs[0].is_java and fs[0].body == ("int x = 1;",),
+              [(f.info, f.body) for f in fs])
+
+        # 17) 4-space indented ```java opens (fence, not prose)
+        fs = fences_of("four_space_java_open")
+        check("fence-rule/four_space_java_open",
+              len(fs) == 1 and fs[0].is_java and fs[0].body == ("    int x = 1;",),
+              [(f.info, f.body) for f in fs])
+
+        # 18) ~~~java opens (java fence)
+        fs = fences_of("tilde_java_open")
+        check("fence-rule/tilde_java_open",
+              len(fs) == 1 and fs[0].is_java and fs[0].body == ("int x = 1;",),
+              [(f.info, f.body) for f in fs])
+
+        # 19) ````-length close closes ```-open
+        fs = fences_of("longer_close_closes_shorter_open")
+        check("fence-rule/longer_close_closes_shorter_open",
+              len(fs) == 1 and fs[0].is_java and fs[0].body == ("int x = 1;",)
+              and fs[0].close_idx == 2,
+              [(f.info, f.body, f.close_idx) for f in fs])
+
+        # 20) ``` does NOT close a ~~~~ open
+        fs = fences_of("shorter_close_does_not_close_longer_tilde_open")
+        check("fence-rule/shorter_close_does_not_close_longer_tilde_open",
+              len(fs) == 1 and fs[0].is_java
+              and fs[0].body == ("int x = 1;", "```", "int y = 2;"),
+              [(f.info, f.body) for f in fs])
+
+        # 21) prose line mentioning ```java inline is NOT a fence
+        fs = fences_of("prose_mention_is_not_a_fence")
+        check("fence-rule/prose_mention_is_not_a_fence",
+              len(fs) == 0, [f.info for f in fs])
+
+        # 22) close candidates inside a java body do not end it early unless
+        #     they match the close rule
+        fs = fences_of("close_candidates_inside_java_body")
+        check("fence-rule/close_candidates_inside_java_body",
+              len(fs) == 1 and fs[0].is_java
+              and fs[0].body == ("~~~", "```java", "int x = 1;"),
+              [(f.info, f.body) for f in fs])
+
+        # 23) list-indented (4+ space) java fence is a fence to the link
+        #     checker too: --fix must not rewrite link-like text inside it.
+        f16 = root / "docs" / "en" / "IND.md"
+        f16.write_text("    ```java\n"
+                       "    // see [B](../B.md) and [dead](nowhere.md)\n"
+                       "    ```\n"
+                       "[real](B.md)\n",
+                       encoding="utf-8")
+        broken16, fixed16 = check_file(f16, root, fix=False)
+        check_file(f16, root, fix=True)
+        content16 = f16.read_text(encoding="utf-8")
+        check("4-space indent fence skipped by fix",
+              not broken16 and not fixed16
+              and "[B](../B.md)" in content16
+              and "[dead](nowhere.md)" in content16
+              and "[real](B.md)" in content16,
+              f"{broken16} {fixed16} {content16!r}")
+
+        # 24) ~~~ fence region is likewise skipped (behavior preserved)
+        f17 = root / "docs" / "en" / "TILDE.md"
+        f17.write_text("~~~markdown\n[dead](nowhere.md)\n~~~\n", encoding="utf-8")
+        broken17, _ = check_file(f17, root, fix=False)
+        check("tilde fence skipped",
+              not broken17 and "[dead](nowhere.md)" in f17.read_text(encoding="utf-8"),
+              f"{broken17} {f17.read_text(encoding='utf-8')!r}")
 
     print("self-test failures:", failures)
     return 1 if failures else 0

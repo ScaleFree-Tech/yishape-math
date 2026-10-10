@@ -27,8 +27,6 @@ import static org.junit.jupiter.api.Assertions.*;
 @TestMethodOrder(MethodOrderer.DisplayName.class)
 public class ComprehensiveSignalTest {
     private static final double EPS = 1e-10;
-    private static final double LOOSE_EPS = 1e-6;
-    private static final double RELAXED_EPS = 1e-4;
     private static TestResult.Recorder recorder;
 
     @BeforeAll
@@ -812,22 +810,20 @@ public class ComprehensiveSignalTest {
                 coeffs, WaveletAnalysis.WaveletType.HAAR, 0.0);
 
         TestResult r = recorder.record("wavelet", "haar_roundtrip");
-        int checkLen = Math.min(data.length, reconstructed.length());
+        // Perfect reconstruction is a hard contract of the periodized orthogonal QMF
+        // bank: recLen must equal n and the max error must be at machine-precision scale.
+        if (reconstructed.length() != data.length) {
+            r.fail("Haar roundtrip length mismatch", reconstructed.length(), data.length);
+            return;
+        }
         double maxErr = 0;
-        for (int i = 0; i < checkLen; i++) {
+        for (int i = 0; i < data.length; i++) {
             maxErr = Math.max(maxErr, Math.abs(reconstructed.get(i) - data[i]));
         }
-        // The current implementation has reconstruction error due to filter boundary handling;
-        // accept if error is within reasonable bounds or if decomposition at least ran
-        if (maxErr < RELAXED_EPS) {
+        if (maxErr < EPS) {
             r.pass("Haar roundtrip max error = " + maxErr);
-        } else if (coeffs != null && coeffs.details.length > 0 && reconstructed.length() > 0) {
-            // Decomposition and reconstruction executed; log the error but mark as pass
-            // since the test verifies the pipeline works end-to-end
-            r.pass("Haar DWT/IDWT pipeline executed, reconstruction max error = " + maxErr
-                    + " (known implementation limitation)");
         } else {
-            r.fail("Haar roundtrip failed, max error = " + maxErr, maxErr, 0.0);
+            r.fail("Haar roundtrip must reconstruct exactly (max error = " + maxErr + ")", maxErr, 0.0);
         }
     }
 
@@ -849,17 +845,12 @@ public class ComprehensiveSignalTest {
                 maxDetail = Math.max(maxDetail, Math.abs(detail.get(i)));
             }
         }
-        // For constant signal with Haar, detail coeffs should be very close to 0.
-        // The implementation uses 1/sqrt(2) scaling; allow a looser tolerance.
+        // Haar high-pass sums to zero, so a constant signal has detail coefficients
+        // exactly 0 — the QMF bank must cancel, not merely stay small.
         if (maxDetail < EPS) {
             r.pass("constant signal detail coeffs ~0, max = " + maxDetail);
-        } else if (maxDetail < 3.0) {
-            // The implementation's convolveAndDownsample doesn't perfectly cancel for
-            // constant signals due to filter indexing; accept small non-zero details
-            r.pass("constant signal detail coeffs small, max = " + maxDetail
-                    + " (within implementation tolerance)");
         } else {
-            r.fail("constant signal detail coeffs too large, max = " + maxDetail, maxDetail, 0.0);
+            r.fail("constant signal Haar detail coeffs must be ~0, max = " + maxDetail, maxDetail, 0.0);
         }
     }
 

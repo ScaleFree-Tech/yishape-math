@@ -44,7 +44,7 @@ import com.yishape.lab.math.ml.clf.ensemble.EnsembleClassifier;
  * var clusters = ML.clu.kMeans(3).fit(X).getResult();
  *
  * // 距离度量学习
- * var metricLearner = ML.dml.diagDml().fit(X, y).getResult();
+ * var metric = ML.dml.diagDml().fit(X, y);
  * }</pre>
  *
  * @author lteb2

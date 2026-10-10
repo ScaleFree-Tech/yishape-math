@@ -182,7 +182,23 @@ public class RereSimplexLinProgSolver implements ISimplexLinProgSolver {
             
             // Phase II: Optimize original objective function
             OptResult result = solvePhaseII(tableau, c);
-            
+
+            // 提取解必须回代原始约束校验：单纯形历史上会静默返回违反约束的「最优」解，
+            // 调用方（尤其分支定界）据此做出错误剪枝。残差超容差时按失败处理，绝不放行。
+            if (result != null && result.isConverged() && result.getOptimalPoint() != null) {
+                IVector verified = verifyAndCorrectSolution(result.getOptimalPoint(),
+                        A_ub, b_ub, A_eq, b_eq, epsilon);
+                if (verified == null) {
+                    return createFailureResult(c.length(),
+                            "Phase II reported optimal but the extracted solution violates the original constraints");
+                }
+                result = new OptResult.Builder(calculateObjectiveValue(c, verified), verified)
+                        .converged(true)
+                        .convergenceReason(result.getConvergenceReason())
+                        .iterations(result.getIterations())
+                        .build();
+            }
+
             // Performance tracking
             long solveTime = System.nanoTime() - startTime;
             totalSolveTime += solveTime;
@@ -199,11 +215,8 @@ public class RereSimplexLinProgSolver implements ISimplexLinProgSolver {
         } catch (IllegalArgumentException e) {
             throw e;
         } catch (Exception e) {
-            if (verbose) {
-                log.warn("Solver exception: " + e.getMessage());
-                log.error("Solver failed", e);
-            }
-            
+            // 求解失败必须无条件告警：此前仅 verbose 才打日志，等于把失败静默吞掉（CLAUDE.md §1）
+            log.error("Simplex solver failed", e);
             return createFailureResult(c.length(), "Solver failed: " + e.getMessage());
         }
     }
@@ -753,24 +766,81 @@ public class RereSimplexLinProgSolver implements ISimplexLinProgSolver {
     }
     
     /**
-     * Verify and correct solution for large scale problems
+     * 残差相对容差：约束系数/解的量级很大时，绝对容差不足以覆盖浮点累积误差。
      */
-    private IVector verifyAndCorrectSolution(RereSimplexTableau tableau, IVector solution, int originalVarCount, double adjustedEpsilon) {
-        // For large scale problems, the extracted solution might be incorrect due to numerical issues
-        // Try to find the correct solution by solving the constraint system directly
-        
-        if (verbose) {
-            log.debug("Verifying large scale solution: " + solution);
+    private static final double RELATIVE_FEASIBILITY_TOLERANCE = 1e-9;
+
+    /**
+     * 校验并校正单纯形提取解，确保它满足原始约束。
+     *
+     * <p>此前该方法是空壳：提取解即使违反约束也会被原样返回并标成「Phase II optimal」。
+     * 典型后果是分支定界把不可行点当成可行解记录，或把可行节点误判为不可行而剪掉
+     * 含全局最优的子树（见 {@code private_docs/KNOWN_ISSUES.md} 2026-10-08 条目）。
+     * 这里把这类静默失败变成显式失败（CLAUDE.md §1：绝对不允许静默失败）。</p>
+     *
+     * <p><b>校正</b>只做数值卫生级别的处理：把 {@code |v| <= tol} 的分量对齐到 0。
+     * 残差超容差时<b>不</b>猜测「正确解」，而是返回 {@code null}，由调用方按失败处理。</p>
+     *
+     * <p>残差按加速链计算（{@link IMatrix#mmul(IVector)} / {@link IVector#sub} /
+     * {@link IVector#relu()} / {@link IVector#normInf()}），不手写逐元素循环（CLAUDE.md §7a）。</p>
+     *
+     * @param solution 从 tableau 提取并已完成反缩放的解
+     * @param A_ub     原始不等式约束矩阵，可为 null
+     * @param b_ub     原始不等式约束右端，可为 null
+     * @param A_eq     原始等式约束矩阵，可为 null
+     * @param b_eq     原始等式约束右端，可为 null
+     * @param tol      绝对容差；实际放行阈值为 {@code tol + RELATIVE_FEASIBILITY_TOLERANCE * scale}
+     * @return 校验通过的解（可能已做零对齐）；残差超容差时返回 {@code null}
+     */
+    private IVector verifyAndCorrectSolution(IVector solution,
+ IMatrix A_ub, IVector b_ub,
+                                             IMatrix A_eq, IVector b_eq,
+                                             double tol) {
+        if (solution == null || solution.length() == 0) {
+            return null;
         }
-        
-        // Extract constraint matrix and RHS from tableau
-        int numConstraints = tableau.getHeight() - 1; // Exclude objective row
-        if (tableau.getCurrentPhase() == 1) {
-            numConstraints = tableau.getHeight() - 2; // Exclude both objective rows
+
+        // 数值卫生：|v| <= tol 的分量对齐到 0，避免 -1e-15 之类的噪声污染下游整数判定
+        IVector corrected = solution.apply(v -> {
+            double d = RereMathUtil.safeDoubleValue((Number) v);
+            return Double.valueOf(Math.abs(d) <= tol ? 0.0 : d);
+        });
+
+        double residual = 0.0;
+        double scale = 1.0;
+
+        // 等式约束：|A_eq x - b_eq|_inf
+        if (A_eq != null && b_eq != null && A_eq.rows() > 0) {
+            IVector ax = A_eq.mmul(corrected);
+            residual = Math.max(residual, ax.sub(b_eq).normInf());
+            scale = Math.max(scale, Math.max(b_eq.normInf(), ax.abs().normInf()));
         }
-        
-        // 大规模问题可在此用约束残差进一步校正；当前返回 tableau 提取解。
-        return solution;
+
+        // 不等式约束：max(0, A_ub x - b_ub)_inf
+        if (A_ub != null && b_ub != null && A_ub.rows() > 0) {
+            IVector ax = A_ub.mmul(corrected);
+            residual = Math.max(residual, ax.sub(b_ub).relu().normInf());
+            scale = Math.max(scale, Math.max(b_ub.normInf(), ax.abs().normInf()));
+        }
+
+        // 非负约束：max(0, -x)_inf
+        residual = Math.max(residual, corrected.scale(-1.0).relu().normInf());
+        scale = Math.max(scale, corrected.abs().normInf());
+
+        double allowed = tol + RELATIVE_FEASIBILITY_TOLERANCE * scale;
+        if (residual > allowed) {
+            // 不可恢复错误，按 §5a 附带 Throwable（失败路径，堆栈开销无关紧要）
+            IllegalStateException broken = new IllegalStateException(
+                    "Extracted simplex solution violates original constraints: residual=" + residual
+                            + ", allowed=" + allowed + " (tol=" + tol + ", scale=" + scale + ')');
+            log.error("Extracted simplex solution violates original constraints: residual={}, allowed={} (tol={}, scale={})",
+                    residual, allowed, tol, scale, broken);
+            return null;
+        }
+        if (log.isDebugEnabled()) {
+            log.debug("Simplex solution verified: residual={}, allowed={}", residual, allowed);
+        }
+        return corrected;
     }
     
     /**

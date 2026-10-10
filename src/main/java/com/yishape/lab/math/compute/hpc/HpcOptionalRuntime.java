@@ -111,6 +111,14 @@ public final class HpcOptionalRuntime {
         } catch (ReflectiveOperationException | LinkageError e) {
             c = null;
             mNative = mMul = mChol = mSvd = mLp = mMilp = mMilpAvail = null;
+            // §1：HPC 降级绝不允许静默。类缺失/方法缺失是可选依赖的受支持配置（info 一次性告知，
+            // 消息带具体缺失项）；LinkageError（DLL 缺失/损坏）是真实故障，warn + 堆栈。
+            if (e instanceof ClassNotFoundException || e instanceof NoSuchMethodException) {
+                logger.info("HPC extension {} not fully present on classpath, native acceleration "
+                        + "disabled for affected entries: {}", HPC_CLASS, e.toString());
+            } else {
+                logger.warn("HPC bridge initialization failed, native acceleration disabled", e);
+            }
         }
         if (c != null) {
             try {
@@ -208,6 +216,18 @@ public final class HpcOptionalRuntime {
             M_RESULT_IDS       = mResIds;
             M_RESULT_DISTANCES = mResDists;
             M_RESULT_FOUND     = mResFound;
+            // 可选入口版本偏斜一次性汇总：旧扩展 JAR 缺方法时仅对应入口降级（debug 级，
+            // 核心入口缺失已在上方 catch 中 info/warn 报出）
+            if (logger.isDebugEnabled() && (mSolveSquare == null || mEigenSym == null
+                    || mSolveMulti == null || mInverse == null || mQr == null || mLu == null
+                    || mEigenNonsym == null || mHnswBuild == null)) {
+                logger.debug("optional HPC entries absent (bridge version skew): "
+                                + "solveSquare={}, eigenSymmetric={}, solveMultiRhs={}, inverse={}, "
+                                + "qr={}, lu={}, eigenNonsymmetric={}, hnsw={}",
+                        mSolveSquare == null, mEigenSym == null, mSolveMulti == null,
+                        mInverse == null, mQr == null, mLu == null, mEigenNonsym == null,
+                        mHnswBuild == null);
+            }
         } else {
             M_HNSW_BUILD = M_HNSW_ADD = M_HNSW_SEARCH = M_HNSW_GET =
                     M_HNSW_SIZE = M_HNSW_SET_EF = M_HNSW_FREE = null;
@@ -257,6 +277,10 @@ public final class HpcOptionalRuntime {
             return nativeRuntimeAvailable;
         }
         if (M_IS_NATIVE == null) {
+            // 静态初始化失败原因已在 static 块中记录；此处仅补可达性踪迹（结果有缓存，只执行一次）
+            if (logger.isDebugEnabled()) {
+                logger.debug("isNativeRuntimeAvailable: HPC bridge not initialized, returning false");
+            }
             nativeRuntimeAvailable = false;
             return false;
         }

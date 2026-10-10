@@ -81,12 +81,43 @@ public class McqpWrapper implements Serializable {
 
     /**
      * 创建交互式STEM求解器
+     * Create an Interactive STEM MCQP solver.
      *
-     * @param maxIterations 最大迭代次数
-     * @return 交互式STEM求解器
+     * <p>交互式方法需要决策者回调；本工厂不安装回调，调用
+     * {@code solve()} 前必须通过
+     * {@link #interactiveQp(int, com.yishape.lab.math.optimize.mcqp.RereInteractiveQp.DecisionMakerCallback)}
+     * 或 {@link com.yishape.lab.math.optimize.mcqp.RereInteractiveQp#setCallback}
+     * 安装回调，否则 {@code solve()} 抛出 {@link IllegalStateException}。
+     * Interactive STEM requires a decision maker callback; this factory does not
+     * install one. Install via
+     * {@link #interactiveQp(int, com.yishape.lab.math.optimize.mcqp.RereInteractiveQp.DecisionMakerCallback)}
+     * or {@link com.yishape.lab.math.optimize.mcqp.RereInteractiveQp#setCallback},
+     * otherwise {@code solve()} throws {@link IllegalStateException}.</p>
+     *
+     * @param maxIterations 最大迭代次数 / maximum iterations
+     * @return 交互式STEM求解器 / Interactive STEM MCQP solver
      */
     public static IMcqpSolver interactiveQp(int maxIterations) {
         return new com.yishape.lab.math.optimize.mcqp.RereInteractiveQp(maxIterations);
+    }
+
+    /**
+     * 创建带决策者回调的交互式STEM求解器
+     * Create an Interactive STEM MCQP solver with a decision maker callback.
+     *
+     * <p>镜像 {@code MclpWrapper.interactiveMclp(RereInteractive.DecisionMakerCallback)}
+     * 的对称入口：回调在返回求解器前安装，{@code solve()} 可直接调用。
+     * Mirrors the symmetric {@code MclpWrapper.interactiveMclp(callback)} entry
+     * point: the callback is installed before the solver is returned so {@code solve()}
+     * can be invoked directly.</p>
+     *
+     * @param maxIterations 最大迭代次数 / maximum iterations
+     * @param callback 决策者回调 / decision maker callback
+     * @return 交互式STEM求解器 / Interactive STEM MCQP solver
+     */
+    public static IMcqpSolver interactiveQp(int maxIterations,
+            com.yishape.lab.math.optimize.mcqp.RereInteractiveQp.DecisionMakerCallback callback) {
+        return new com.yishape.lab.math.optimize.mcqp.RereInteractiveQp(maxIterations).setCallback(callback);
     }
 
     /**

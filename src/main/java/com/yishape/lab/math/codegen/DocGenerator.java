@@ -13,11 +13,11 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * Generates {@code docs/op_schema.md} — the human-readable operation matrix —
+ * Generates {@code docs/en/op_schema.md} — the human-readable operation matrix —
  * from the single source of truth ({@link OpRegistry#ALL_OPS}).
  *
  * <p>Invoked from {@link CodegenTool#main} so the CI {@code git diff --exit-code}
- * check keeps the doc in sync with the registry. Never edit {@code op_schema.md}
+ * check keeps the doc in sync with the registry. Never edit {@code docs/en/op_schema.md}
  * by hand; edit {@link OpRegistry} and re-run codegen.
  *
  * <h2>Output structure</h2>
@@ -31,19 +31,19 @@ import java.util.TreeSet;
 public final class DocGenerator {
 
     private static final Path PROJECT_ROOT = Paths.get("").toAbsolutePath();
-    private static final Path OP_SCHEMA_MD = PROJECT_ROOT.resolve("docs/op_schema.md");
+    private static final Path OP_SCHEMA_MD = PROJECT_ROOT.resolve("docs/en/op_schema.md");
 
     private DocGenerator() {}
 
-    /** Generates (or refreshes) {@code docs/op_schema.md}. */
+    /** Generates (or refreshes) {@code docs/en/op_schema.md}. */
     public static void generate() throws IOException {
         String markdown = buildMarkdown();
         Files.createDirectories(OP_SCHEMA_MD.getParent());
         if (!Files.exists(OP_SCHEMA_MD) || !Files.readString(OP_SCHEMA_MD).equals(markdown)) {
             Files.writeString(OP_SCHEMA_MD, markdown);
-            System.out.println("  docs/op_schema.md: updated");
+            System.out.println("  docs/en/op_schema.md: updated");
         } else {
-            System.out.println("  docs/op_schema.md: no changes needed");
+            System.out.println("  docs/en/op_schema.md: no changes needed");
         }
     }
 

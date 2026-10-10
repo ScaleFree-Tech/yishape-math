@@ -70,7 +70,14 @@ class RereSimplexTableau {
     
     /** Maps rows to their corresponding basic variables */
     private int[] basicRows;
-    
+
+    /**
+     * {@link #basicVariables}/{@link #basicRows} 是否已建好。
+     * 建表阶段（{@link #initializeBasicVariables}）为 false，此时 {@link #findBasicRow}
+     * 只能靠约束行单位向量扫描；枢轴一旦开始，基状态以映射为准，单位向量扫描不再可靠。
+     */
+    private boolean basisMapReady = false;
+
     /** Changes in floating point exponent to scale the input */
     private int[] variableExpChange;
     
@@ -410,13 +417,19 @@ class RereSimplexTableau {
             // artificial variables (FOR EQ AND GEQ CONSTRAINTS)
             if (constraint.getRelationship() == ConstraintType.EQ ||
                 constraint.getRelationship() == ConstraintType.GEQ) {
-                // 只有当有Phase I目标函数时才设置人工变量系数
+                final int artificialCol = getArtificialVariableOffset() + artificialVar;
+                // 必须先把人工变量写入约束行，再从 Phase I 目标行消去。
+                // 顺序颠倒会让 W 行在人工变量列残留 +1（W = 2*Σart - Σrows 而非 Σart - Σrows），
+                // 于是 findBasicRow 扫到 W 行的非零即返回 null，人工变量永远不被识别为基变量，
+                // Phase I 优化的是错误目标、可行性判定失效，Phase I→II 删除人工列时
+                // 其所在约束静默退化为 0=0 并被丢弃。
+                matrix.set(row, artificialCol, 1.0);
                 if (getNumObjectiveFunctions() == 2) {
-                    matrix.set(0, getArtificialVariableOffset() + artificialVar, 1.0);
+                    matrix.set(0, artificialCol, 1.0);
                     // Eliminate artificial variable from phase I objective
                     subtractRow(matrix, 0, row);
                 }
-                matrix.set(row, getArtificialVariableOffset() + artificialVar++, 1.0);
+                artificialVar++;
             }
         }
 
@@ -624,6 +637,7 @@ class RereSimplexTableau {
      * 根据约束类型初始化基变量
      */
     private void initializeBasicVariables(final int startColumn) {
+        basisMapReady = false;
         basicVariables = new int[getWidth() - 1];
         basicRows = new int[getHeight() - getNumObjectiveFunctions()]; // 只考虑约束行
 
@@ -632,11 +646,11 @@ class RereSimplexTableau {
 
         // 从约束行开始查找基变量
         int constraintRowStart = getNumObjectiveFunctions();
-        
+
         if (verbose) {
             log.debug("Initializing basic variables, constraintRowStart=" + constraintRowStart + ", getWidth()=" + getWidth() + ", getHeight()=" + getHeight());
         }
-        
+
         for (int i = startColumn; i < getWidth() - 1; i++) {
             Integer row = findBasicRow(i);
             if (verbose) {
@@ -644,7 +658,9 @@ class RereSimplexTableau {
             }
             if (row != null && row >= constraintRowStart) {
                 int adjustedRow = row - constraintRowStart;
-                if (adjustedRow < basicRows.length) {
+                // 同一约束行只能有一个基变量。两列同时是该行的单位向量时先到先得，
+                // 否则 basicRows 被覆盖、basicVariables 里留下两个「基」指向同一行。
+                if (adjustedRow < basicRows.length && basicRows[adjustedRow] == -1) {
                     basicVariables[i] = row;  // Store absolute row index
                     basicRows[adjustedRow] = i;
                     if (verbose) {
@@ -667,14 +683,52 @@ class RereSimplexTableau {
                 }
             }
         }
+        basisMapReady = true;
     }
 
+    /**
+     * 判定给定列的基变量所在约束行。
+     *
+     * <p><b>基由 {@link #basicVariables}/{@link #basicRows} 映射定义</b>（枢轴时维护），不是由
+     * 「约束行上恰好是单位向量」定义。枢轴后出基列完全可能在某约束行上仍取 1（它只是被换出基，
+     * 行系数不会被清零），仅凭单位向量判定会把这类列误认成基。2026-10-08 事故：三变量 LP 在
+     * {@code transitionToPhaseII} 处把出基人工列 a1 误判为「仍在基中」，触发多余的
+     * {@link #removeArtificialVariableFromBasis} 枢轴，把可行基打成含负 RHS 的坏基，
+     * 提取出违反等式约束的解（残差 3.0）却仍报 optimal。</p>
+     *
+     * <p>只有在映射尚未建立（{@link #initializeBasicVariables} 建表阶段）才回退到约束行上的
+     * 单位向量扫描；此时松弛/人工列本身就是一组互不冲突的单位向量，扫描是安全的。扫描只看
+     * <b>约束行</b>：目标行不是基的一部分，早期实现把目标行扫进来，一旦 Phase I 目标行被污染
+     * 就会把真基变量判成非基，人工变量永不被识别、其所在约束在 Phase I→II 被静默丢弃。</p>
+     *
+     * <p>映射判定为基但目标行在该列上非零时，说明 tableau 已不是规范形（枢轴没维护好目标行），
+     * 按 CLAUDE.md §1 打 warn 日志，不再静默吞掉；判定结果仍以映射为准。</p>
+     */
     private Integer findBasicRow(final int col) {
+        final int constraintRowStart = getNumObjectiveFunctions();
+        if (basisMapReady) {
+            final Integer mappedRow = getBasicRow(col);
+            if (mappedRow == null) {
+                // 映射存在且该列非基：即使它是约束行上的单位向量也不是基
+                return null;
+            }
+            final int mapped = mappedRow;
+            for (int objRow = 0; objRow < constraintRowStart; objRow++) {
+                final double objEntry = getEntry(objRow, col);
+                if (!RerePrecision.equals(objEntry, 0d, maxUlps)) {
+                    log.warn("Tableau is not canonical: basic column {} has non-zero objective entry {} in objective row {}",
+                            col, objEntry, objRow);
+                    break;
+                }
+            }
+            return mapped;
+        }
         Integer row = null;
         if (verbose) {
-            log.debug("findBasicRow checking column " + col + ", height=" + getHeight());
+            log.debug("findBasicRow checking column " + col + ", height=" + getHeight()
+                    + ", constraintRowStart=" + constraintRowStart);
         }
-        for (int i = 0; i < getHeight(); i++) {
+        for (int i = constraintRowStart; i < getHeight(); i++) {
             final double entry = getEntry(i, col);
             if (verbose) {
                 log.debug("  Entry at (" + i + ", " + col + ") = " + entry);
@@ -735,12 +789,13 @@ class RereSimplexTableau {
     
     /**
      * Sets the basic row mapping for a row.
-     * @param row the row index (relative to constraint rows)
+     * @param row the <b>absolute</b> tableau row index (objective rows included);
+     *             the method subtracts {@link #getNumObjectiveFunctions()} to index {@code basicRows}
      * @param col the column index, or -1 if no basic variable
      */
     protected void setBasicRow(final int row, final int col) {
         // 在Phase II中，basicRows数组只包含约束行，不包括目标函数行
-        // 所以row索引是相对于约束行的
+        // 所以入参是绝对行号，需要减去目标函数行偏移
         int constraintRowIndex = row - getNumObjectiveFunctions();
         if (constraintRowIndex >= 0 && constraintRowIndex < basicRows.length) {
             basicRows[constraintRowIndex] = col;
@@ -836,25 +891,33 @@ class RereSimplexTableau {
      */
     private void removeArtificialVariableFromBasis(int artificialCol, int basicRow) {
         // 在Phase I中，如果人工变量仍在基中且目标值为0，
-        // 这意味着存在退化解，需要找到一个非人工变量来替换它
-        
+        // 这意味着存在退化解，需要找到一个非人工变量来替换它。
+        // 人工变量取值为 0，枢轴后各行 RHS 不变，所以任意非零主元都保得住原始可行性。
+
         // 查找可以与人工变量交换的非人工变量
         for (int col = getNumObjectiveFunctions(); col < getArtificialVariableOffset(); col++) {
             double entry = getEntry(basicRow, col);
-            if (!RerePrecision.equals(entry, 0.0, maxUlps)) {
-                // 找到了非零元素，可以进行pivot操作
-                log.debug("Removing artificial variable col=" + artificialCol + 
-                                 " by pivoting with col=" + col + " in row=" + basicRow);
-                
-                // 执行pivot操作，使非人工变量成为基变量
-                performPivot(basicRow, col);
-                return;
+            if (RerePrecision.equals(entry, 0.0, maxUlps)) {
+                continue;
             }
+            // 必须跳过已在基中的列：在基列上做枢轴会让那一行的单位列失效，
+            // tableau 当场脱离规范形（2026-10-08 事故的第二处根因）。
+            if (getBasicRow(col) != null) {
+                continue;
+            }
+            log.debug("Removing artificial variable col={} by pivoting with col={} in row={}",
+                    artificialCol, col, basicRow);
+
+            // 执行pivot操作，使非人工变量成为基变量
+            performPivot(basicRow, col);
+            return;
         }
-        
-        // 如果没有找到合适的非人工变量，这可能是一个冗余约束
-        log.debug("Warning: Cannot remove artificial variable col=" + artificialCol + 
-                         ", may be a redundant constraint");
+
+        // 没有可交换的非人工列：该约束对非人工变量系数全为 0（或只剩基列），是冗余约束。
+        // dropPhase1Objective 会把它按 0=0 处理；若 RHS≠0 会在那里显式抛错。
+        log.warn("Cannot drive artificial variable col={} out of the basis in row {}: "
+                + "no non-basic non-artificial column with non-zero entry; constraint looks redundant",
+                artificialCol, basicRow);
     }
     
     /**
@@ -884,7 +947,19 @@ class RereSimplexTableau {
                 }
             }
         }
-        
+
+        // 必须同步基映射，否则 basicVariables/basicRows 与 tableau 脱节，
+        // extractSolution 会读到过期基变量。与 PivotSelectionStrategy.performPivotOperation 保持一致。
+        if (pivotRow >= getNumObjectiveFunctions()) {
+            int constraintRowIndex = pivotRow - getNumObjectiveFunctions();
+            int previousBasicVariable = getBasicVariable(constraintRowIndex);
+            if (previousBasicVariable >= 0) {
+                setBasicVariable(previousBasicVariable, -1);
+            }
+            setBasicVariable(pivotCol, pivotRow);
+            setBasicRow(pivotRow, pivotCol);
+        }
+
         incrementPivotOperations();
     }
     
@@ -895,7 +970,10 @@ class RereSimplexTableau {
         if (getNumObjectiveFunctions() == 1) {
             return;
         }
-        
+        // 此后 numArtificialVariables 会被清零，getNumObjectiveFunctions() 随之从 2 变 1，
+        // 基映射迁移需要旧的目标行数，必须先记下来。
+        final int oldNumObjectiveFunctions = getNumObjectiveFunctions();
+
         // 确定需要删除的列
         final Set<Integer> columnsToDrop = new TreeSet<>();
         columnsToDrop.add(0); // Phase I目标函数列
@@ -945,64 +1023,82 @@ class RereSimplexTableau {
         this.tableau = newTableau;
         this.numArtificialVariables = 0;
         
-        // 重新初始化基变量映射，现在Phase II只有一个目标函数行
+        // 基映射按旧→新列号迁移，**不**重新扫描单位向量：删掉人工列后非基列仍可能在某约束行上
+        // 恰好是单位向量，重新扫描会挑错基（与 findBasicRow 的教训相同）。
+        // 旧绝对行 r（r >= oldNumObjectiveFunctions）→ 新绝对行 r-1（W 行被删），约束相对行号不变。
+        final int[] oldBasicVariables = this.basicVariables;
+        basisMapReady = false;
         basicVariables = new int[newWidth - 1]; // 不包括RHS列
         basicRows = new int[newHeight - 1]; // 只考虑约束行，不包括目标函数行
         Arrays.fill(basicVariables, -1);
         Arrays.fill(basicRows, -1);
-        
-        // 在新的tableau中重新查找基变量
-        // 对每一列检查是否为基变量
-        for (int col = 1; col < newWidth - 1; col++) { // 跳过目标函数列和RHS列
-            // 查找该列是否为单位向量（基变量）
-            Integer basicRow = null;
-            boolean isUnitVector = true;
-            int onesCount = 0;
-            
-            // 从约束行开始检查（跳过目标函数行）
-            for (int row = 1; row < newHeight; row++) {
-                double entry = newTableau.get(row, col);
-                if (RerePrecision.equals(entry, 1.0, maxUlps)) {
-                    onesCount++;
-                    if (onesCount == 1) {
-                        basicRow = row;
-                    } else {
-                        // 多个1，不是单位向量
-                        isUnitVector = false;
-                        basicRow = null;
-                        break;
-                    }
-                } else if (!RerePrecision.equals(entry, 0.0, maxUlps)) {
-                    // 非0非1，不是单位向量
-                    isUnitVector = false;
-                    basicRow = null;
-                    break;
+
+        if (oldBasicVariables != null) {
+            for (int oldCol = 0; oldCol < oldBasicVariables.length; oldCol++) {
+                final int oldAbsRow = oldBasicVariables[oldCol];
+                if (oldAbsRow < oldNumObjectiveFunctions) {
+                    continue; // 原本就不在约束行上
                 }
-            }
-            
-            // 只有当恰好有一个1且其他都是0时，才是基变量
-            if (isUnitVector && onesCount == 1 && basicRow != null) {
-                // 找到基变量，注意basicRow是相对于新tableau的索引
-                // basicRows数组只考虑约束行，所以需要减去目标函数行偏移
-                int constraintRow = basicRow - 1;
-                if (constraintRow >= 0 && constraintRow < basicRows.length) {
-                    // 确保这一行还没有被其他变量占用
-                    if (basicRows[constraintRow] == -1) {
-                        basicVariables[col] = basicRow; // 存储绝对行索引（相对于新tableau）
-                        basicRows[constraintRow] = col; // 存储约束行索引到列的映射
-                        if (verbose) {
-                            log.debug("Phase II转换: 找到基变量 col=" + col + " -> row=" + basicRow);
-                        }
-                    }
+                final int newCol = (oldCol < oldToNewColumnMapping.length) ? oldToNewColumnMapping[oldCol] : -1;
+                if (newCol < 0) {
+                    continue; // 基列本身被删（人工列）→ 该约束行失去基变量，由下面的守卫处理
+                }
+                final int newAbsRow = oldAbsRow - 1;
+                final int constraintRow = newAbsRow - 1;
+                if (constraintRow < 0 || constraintRow >= basicRows.length) {
+                    continue;
+                }
+                if (basicRows[constraintRow] != -1) {
+                    IllegalStateException clash = new IllegalStateException(
+                            "Phase I->II basis migration: constraint row " + constraintRow
+                                    + " claimed by both col " + basicRows[constraintRow] + " and col " + newCol);
+                    log.error("Phase I->II basis migration: constraint row {} claimed by both col {} and col {}",
+                            constraintRow, basicRows[constraintRow], newCol, clash);
+                    throw clash;
+                }
+                basicVariables[newCol] = newAbsRow;
+                basicRows[constraintRow] = newCol;
+                if (verbose) {
+                    log.debug("Phase II转换: 基变量迁移 col {} -> {} @ row {}", oldCol, newCol, newAbsRow);
                 }
             }
         }
-        
+        basisMapReady = true;
+
         if (verbose) {
             log.debug("Phase II基变量映射重建完成:");
             for (int i = 0; i < basicRows.length; i++) {
                 if (basicRows[i] != -1) {
                     log.debug("约束行 " + i + " -> 列 " + basicRows[i]);
+                }
+            }
+        }
+
+        // 删除人工变量列后，基变量原为人工变量的约束会退化成 0 = b。
+        // b == 0 是冗余约束（可安全忽略）；b != 0 则是 0 = b≠0 的不可行等式，
+        // 若继续求解会返回违反该约束的点并报「最优」，进而让分支定界误剪子树。
+        // 这里必须显式失败，绝不静默丢约束。
+        for (int i = 0; i < basicRows.length; i++) {
+            if (basicRows[i] != -1) {
+                continue;
+            }
+            int absoluteRow = i + 1; // 新 tableau 中约束行从 1 开始（0 为 Phase II 目标行）
+            double rhs = RereMathUtil.safeDoubleValue(newTableau.get(absoluteRow, newWidth - 1));
+            if (!RerePrecision.equals(rhs, 0.0, maxUlps)) {
+                // 复核整行：只有整行系数全为 0 才是被「丢弃」的约束
+                boolean allZero = true;
+                for (int col = 0; col < newWidth - 1; col++) {
+                    if (!RerePrecision.equals(RereMathUtil.safeDoubleValue(newTableau.get(absoluteRow, col)), 0.0, maxUlps)) {
+                        allZero = false;
+                        break;
+                    }
+                }
+                if (allZero) {
+                    String msg = "Phase I->II transition dropped a non-redundant constraint: row " + i
+                            + " became 0 = " + rhs + " after artificial columns were removed";
+                    IllegalStateException dropped = new IllegalStateException(msg);
+                    log.error(msg, dropped);
+                    throw dropped;
                 }
             }
         }

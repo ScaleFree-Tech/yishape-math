@@ -8,7 +8,7 @@
 
 ## Project Introduction
 
-**YiShape-Math** is a Java-based mathematical computing library that provides core functionalities including vector & matrix operations, data visualization, statistics, optimization, distance metric learning, multi-criteria decision making, time series, signal processing, machine learning, and vector indexing. Its API design closely mirrors that of the Python NumPy and SciPy API. The library originated from optimization code accumulated during the founder's PhD research on distance metric learning algorithms, and has been used for experimental teaching of courses such as Business Statistics, Business Big Data, Data Analysis and Decision Making, Machine Learning and Data Mining at UESTC. The library has undergone performance optimization via SIMD, Rust native backend support, and BLAS3, and now achieves industrial-grade and leading performance in Java communities. It also serves as the underlying numerical computing engine for the [YiShape Vector DataBase](https://github.com/ScaleFree-Tech/YiShape-VecDB), and has been applied in scientific computing, business data analysis, operations research, and machine learning. For learning purposes, the [ModelZoo](model_zoo/) provides numerous application modeling examples, and a Chinese textbook is being written at [book/](book/), with an English version to follow.
+**YiShape-Math** is a Java-based mathematical computing library that provides core functionalities including vector & matrix operations, data visualization, statistics, optimization, distance metric learning, multi-criteria decision making, time series, signal processing, machine learning, and vector indexing. Its API design closely mirrors that of the Python NumPy and SciPy API. The library originated from optimization code accumulated during the founder's PhD research on distance metric learning algorithms, and has been used for experimental teaching of courses such as Business Statistics, Business Big Data, Data Analysis and Decision Making, Machine Learning and Data Mining at UESTC. The library has undergone performance optimization via SIMD, Rust native backend support, and BLAS3, and now achieves industrial-grade and leading performance in Java communities. It also serves as the underlying numerical computing engine for the [YiShape Vector DataBase](https://github.com/ScaleFree-Tech/YiShape-VecDB) and [YiShape DeepLearning](https://github.com/ScaleFree-Tech/yiShape-dl), and has been applied in scientific computing, business data analysis, operations research, and machine learning. For learning purposes, the [ModelZoo](model_zoo/) provides numerous application modeling examples, and a Chinese textbook is being written at [book/](book/), with an English version to follow.
 
 ### Core Modules
 
@@ -25,7 +25,7 @@
 ### DataFrame Operations
 
 - **Structured Data Processing**: Complete DataFrame data processing functionality
-- **CSV file read/write**: custom delimiters, headers, encoding settings
+- **CSV file read/write**: custom delimiters, headers, UTF-8 encoding
 - **Flexible data slicing**: row, column, general slicing with negative indices and steps
 
 ### Statistical Methods
@@ -741,37 +741,39 @@ System.out.println("95% CI upper: " + forecast.getUpperBounds());
 
 ## Core Classes Documentation
 
-- [API Design Philosophy](docs/API-DESIGN-PHILOSOPHY.md)
-- [Vector Operations Documentation](docs/Vector-Operations.md)
-- [Matrix Operations Documentation](docs/Matrix-Operations.md)
-- [DataFrame Operations Documentation](docs/DataFrame-Operations.md)
-- [Math Utilities Documentation](docs/Math-Utilities.md)
-- [Statistics Operations Documentation](docs/Statistics-Operations.md)
-- [Data Visualization Documentation](docs/Visualization-Plotting.md)
-- [Machine-Learning Documentation](docs/Machine-Learning.md)
-- [Distance Metric Learning Documentation](docs/DML-Operations.md)
-- [Optimization Algorithms Documentation](docs/Optimization-Algorithms.md)
-- [Automatic Differentiation Documentation](docs/Autodiff-Reference.md)
-- [Multi-Criteria Linear Programming Documentation](docs/MCLP-Operations.md)
-- [Multi-Criteria Quadratic Programming Documentation](docs/MCQP-Operations.md)
-- [Signal Processing Documentation](docs/Signal-Processing.md)
-- [Time Series Analysis Documentation](docs/Time-Series-Analysis.md)
-- [HPC Performance Guide](docs/HPC-Performance.md)
+- [API Design Philosophy](docs/en/API-DESIGN-PHILOSOPHY.md)
+- [Vector Operations Documentation](docs/en/Vector-Operations.md)
+- [Matrix Operations Documentation](docs/en/Matrix-Operations.md)
+- [DataFrame Operations Documentation](docs/en/DataFrame-Operations.md)
+- [Math Utilities Documentation](docs/en/Math-Utilities.md)
+- [Complex Operations Documentation](docs/en/Complex-Operations.md)
+- [Sparse Operations Documentation](docs/en/Sparse-Operations.md)
+- [Statistics Operations Documentation](docs/en/Statistics-Operations.md)
+- [Data Visualization Documentation](docs/en/Visualization-Plotting.md)
+- [Machine-Learning Documentation](docs/en/Machine-Learning.md)
+- [Distance Metric Learning Documentation](docs/en/DML-Operations.md)
+- [Optimization Algorithms Documentation](docs/en/Optimization-Algorithms.md)
+- [Automatic Differentiation Documentation](docs/en/Autodiff-Reference.md)
+- [Multi-Criteria Linear Programming Documentation](docs/en/MCLP-Operations.md)
+- [Multi-Criteria Quadratic Programming Documentation](docs/en/MCQP-Operations.md)
+- [Signal Processing Documentation](docs/en/Signal-Processing.md)
+- [Time Series Analysis Documentation](docs/en/Time-Series-Analysis.md)
+- [HPC Performance Guide](docs/en/HPC-Performance.md)
 
 ## Usage Examples
 
-- [Vector Operations Examples](docs/examples/Vector-Examples.md)
-- [Matrix Operations Examples](docs/examples/Matrix-Examples.md)
-- [DataFrame Examples](docs/examples/DataFrame-Examples.md)
-- [Math Utilities Examples](docs/examples/Math-Utilities-Examples.md)
-- [Statistics Operations Examples](docs/examples/Statistics-Examples.md)
-- [Data Visualization Examples](docs/examples/Visualization-Plotting-Examples.md)
-- [Machine Learning Examples](docs/examples/Machine-Learning-Examples.md)
-- [Distance Metric Learning Examples](docs/examples/DML-Examples.md)
-- [Optimization Algorithms Examples](docs/examples/Optimization-Examples.md)
-- [Automatic Differentiation Examples](docs/examples/Autodiff-Examples.md)
-- [Multi-Criteria Linear Programming Examples](docs/examples/MCLP-Examples.md)
-- [Signal Processing Examples](docs/examples/Signal-Processing-Examples.md)
+- [Vector Operations Examples](docs/en/examples/Vector-Examples.md)
+- [Matrix Operations Examples](docs/en/examples/Matrix-Examples.md)
+- [DataFrame Examples](docs/en/examples/DataFrame-Examples.md)
+- [Math Utilities Examples](docs/en/examples/Math-Utilities-Examples.md)
+- [Statistics Operations Examples](docs/en/examples/Statistics-Examples.md)
+- [Data Visualization Examples](docs/en/examples/Visualization-Plotting-Examples.md)
+- [Machine Learning Examples](docs/en/examples/Machine-Learning-Examples.md)
+- [Distance Metric Learning Examples](docs/en/examples/DML-Examples.md)
+- [Optimization Algorithms Examples](docs/en/examples/Optimization-Examples.md)
+- [Automatic Differentiation Examples](docs/en/examples/Autodiff-Examples.md)
+- [Multi-Criteria Linear Programming Examples](docs/en/examples/MCLP-Examples.md)
+- [Signal Processing Examples](docs/en/examples/Signal-Processing-Examples.md)
 
 ## Project Structure
 
@@ -939,7 +941,7 @@ To validate the numerical computing performance of this library, we benchmarked 
 | Extended Rosenbrock, d=100 | **0.35** | — | 1.2 | — | 64.9 |
 | Extended Rosenbrock, d=500 | **3.1** | — | 2.2 | — | 69.3 |
 
-> Full documentation: [HPC Performance Guide](docs/HPC-Performance.md)
+> Full documentation: [HPC Performance Guide](docs/en/HPC-Performance.md)
 
 The above test results indicate that in operations such as large-scale matrix multiplication, the pure Java implementation of this library has approximately **10** times higher performance compared to other Java numerical computing libraries (such as Common-Math4.jar). In terms of large-scale matrix decomposition (SVD/LU), the HPC version of this library is **3-12** times faster than the pure Java implementation.
 

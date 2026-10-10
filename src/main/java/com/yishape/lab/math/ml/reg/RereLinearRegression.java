@@ -392,13 +392,15 @@ public class RereLinearRegression implements IRegression, IGradientFunction, IOb
 
         int weightCount = this.augmentedFeatures.getColNum();
         int m = this.sampleCount;
-        int d = this.featureCount;
-        double[][] augData = new double[m][d + 1];
+        // Use augmentedFeatures as-is: it already respects includeBias (bias column only when
+        // requested). Rebuilding a fixed (d+1) width here made includeBias=false blow up with
+        // mmul shape mismatch (m x (d+1)) @ (d x 1).
+        int aw = weightCount;
+        double[][] augData = new double[m][aw];
         for (int i = 0; i < m; i++) {
-            for (int j = 0; j < d; j++) {
+            for (int j = 0; j < aw; j++) {
                 augData[i][j] = (double) this.augmentedFeatures.get(i, j);
             }
-            augData[i][d] = 1.0;
         }
         IDiffMatrix Xc = AD.matrix(augData);
         double[] labelArr = new double[m];
@@ -411,7 +413,9 @@ public class RereLinearRegression implements IRegression, IGradientFunction, IOb
         var optResult = AD.optimize(w0, w -> {
             IDiffVector predictions = Xc.matmul(w);
             IDiffVector errors = predictions.sub(yc);
-            return errors.square().mean().div(2.0f);
+            IDiffVector mse = errors.square().mean().div(2.0f);
+            // Regularization must join the SAME loss so backward sees it (item 18).
+            return addRegularization(mse, w);
         }, this.optimizer);
 
         this.trainedWeights = optResult.getOptimalPoint();
@@ -548,7 +552,15 @@ public class RereLinearRegression implements IRegression, IGradientFunction, IOb
         }
         final double eps = 1e-15;
         if (ssTot < eps) {
-            return ssRes < eps ? 1.0 : 0.0;
+            // WHY: TSS=0 means every label equals yMean, so R² is 0/0.
+            // sklearn force_finite maps a perfect fit to 1.0 and an imperfect one
+            // to 0.0. "Perfect" must tolerate iterative-optimizer noise: L-BFGS/AD
+            // converges to ~1e-7 absolute residual on O(1) labels, not bit-exact
+            // SSE==0. An exact-zero check scores a model that predicts the constant
+            // to 8 decimals as 0.0 — more misleading than the 0/0 it replaces.
+            double rmsRes = Math.sqrt(ssRes / n);
+            double matchTol = 1e-6 * Math.max(1.0, Math.abs(yMean));
+            return rmsRes <= matchTol ? 1.0 : 0.0;
         }
         return 1.0 - ssRes / ssTot;
     }
@@ -667,7 +679,7 @@ public class RereLinearRegression implements IRegression, IGradientFunction, IOb
     
     /**
      * 计算正则化项的值
-     * 
+     *
      * @param w 权重向量
      * @return 正则化项的值
      */
@@ -684,6 +696,35 @@ public class RereLinearRegression implements IRegression, IGradientFunction, IOb
             default:
                 return 0.0f;
         }
+    }
+
+    /**
+     * AD-loss regularization terms, regType-gated over the documented enum values
+     * (NONE / L1 / L2 / ELASTIC_NET). Built as IDiffTensor ops so they join the same graph as the
+     * MSE term and gradient flows through {@code AD.optimize} backward — no hand-written numeric
+     * loops over weight arrays (§7a).
+     * <p>
+     * L1 uses {@code λ₁·|w|.sum()} (true L1) rather than the numeric twin's Huber smoothing
+     * ({@link RereL1Regularization}, {@code c=1e-10}). The two are numerically equal outside a
+     * 1e-10 neighbourhood of the origin; the AD form avoids a piecewise branch inside the tape.
+     * L2 uses {@code (λ₂/2)·w².sum()}, matching {@link #computeRegularizationTerm} which multiplies
+     * {@link RereL2Regularization#computeObjective} = {@code ‖w‖²} by {@code λ₂/2}.
+     * {@link #computeRegularizationTerm} stays live as the numeric twin used by
+     * {@link #computeObjective} / the legacy {@code fitWithManualGradient} optimizer path.
+     *
+     * @param dataLoss scalar AD data-fit term (MSE)
+     * @param w        AD weight vector (same node the loss was built from)
+     * @return dataLoss plus the regType-gated penalty terms
+     */
+    private IDiffVector addRegularization(IDiffVector dataLoss, IDiffVector w) {
+        IDiffVector loss = dataLoss;
+        if (regularizationType == RegularizationType.L1 || regularizationType == RegularizationType.ELASTIC_NET) {
+            loss = loss.add(w.abs().sum().mul((float) lambda1));
+        }
+        if (regularizationType == RegularizationType.L2 || regularizationType == RegularizationType.ELASTIC_NET) {
+            loss = loss.add(w.mul(w).sum().mul((float) (lambda2 / 2.0)));
+        }
+        return loss;
     }
     
     /**

@@ -6,16 +6,20 @@ import com.yishape.lab.math.linalg.IDoubleVector;
 
 /**
  * Gamma分布 (Gamma Distribution)
- * 
- * Gamma分布是连续概率分布，由形状参数α和尺度参数β控制。
+ *
+ * <p>Gamma分布是连续概率分布，由形状参数α和速率参数β（rate，即尺度的倒数）控制。
  * 其概率密度函数为：f(x) = (β^α / Γ(α)) * x^(α-1) * e^(-βx)
- * 其中Γ(α)是Gamma函数，α是形状参数，β是尺度参数。
- * 
- * Gamma distribution is a continuous probability distribution controlled by 
- * shape parameter α and scale parameter β. Its probability density function is:
+ * 其中Γ(α)是Gamma函数，α是形状参数，β是速率参数（rate = 1/scale）。</p>
+ *
+ * <p>速率参数化下的矩：均值 = α/β，方差 = α/β²，众数 = (α−1)/β（α≥1）。</p>
+ *
+ * <p>Gamma distribution is a continuous probability distribution controlled by
+ * shape parameter α and rate parameter β (rate = 1/scale). Its probability density function is:
  * f(x) = (β^α / Γ(α)) * x^(α-1) * e^(-βx)
- * where Γ(α) is the Gamma function, α is the shape parameter, and β is the scale parameter.
- * 
+ * where Γ(α) is the Gamma function, α is the shape parameter, and β is the rate parameter.</p>
+ *
+ * <p>Moments under rate parameterization: mean = α/β, variance = α/β², mode = (α−1)/β for α≥1.</p>
+ *
  * @author lteb2
  */
 public class GammaDistribution implements IContinuousDistribution, Serializable {
@@ -24,8 +28,8 @@ public class GammaDistribution implements IContinuousDistribution, Serializable 
     
     /** 形状参数α / Shape parameter α */
     private final double alpha;
-    
-    /** 尺度参数β / Scale parameter β */
+
+    /** 速率参数β（rate = 1/scale） / Rate parameter β (rate = 1/scale) */
     private final double beta;
     
     /** Gamma函数值Γ(α)的缓存 / Cached value of Gamma function Γ(α) */
@@ -43,9 +47,9 @@ public class GammaDistribution implements IContinuousDistribution, Serializable 
     /**
      * 构造函数
      * Constructor
-     * 
+     *
      * @param alpha 形状参数α，必须大于0 / Shape parameter α, must be greater than 0
-     * @param beta 尺度参数β，必须大于0 / Scale parameter β, must be greater than 0
+     * @param beta 速率参数β（rate = 1/scale），必须大于0 / Rate parameter β (rate = 1/scale), must be greater than 0
      * @throws IllegalArgumentException 如果参数小于等于0 / If parameters are less than or equal to 0
      */
     public GammaDistribution(double alpha, double beta) {
@@ -55,14 +59,14 @@ public class GammaDistribution implements IContinuousDistribution, Serializable 
         if (beta <= 0.0) {
             throw new IllegalArgumentException("β参数必须大于0 / β parameter must be greater than 0");
         }
-        
+
         this.alpha = alpha;
         this.beta = beta;
         this.gammaFunction = RereMathUtil.gamma(alpha);
-        
-        // beta is the scale parameter: mean = alpha * beta, variance = alpha * beta^2
-        this.mean = alpha * beta;
-        this.variance = alpha * beta * beta;
+
+        // beta is the rate parameter (= 1/scale): mean = alpha / beta, variance = alpha / beta^2
+        this.mean = alpha / beta;
+        this.variance = alpha / (beta * beta);
         this.stdDev = Math.sqrt(variance);
     }
     
@@ -150,27 +154,38 @@ public class GammaDistribution implements IContinuousDistribution, Serializable 
         double high = mean + 10.0 * stdDev; // 使用均值+10倍标准差作为上界
         double tolerance = 1e-6;
         int maxIter = 100;
-        
+
         // 如果概率很小，调整上界
         if (p < 0.01) {
             high = mean + 20.0 * stdDev;
         }
-        
+
+        // 均值+10σ 对极右尾（p→1）可能不闭合：扩展上界直到 cdf(high) ≥ p
+        // mean+10σ may not bracket the far right tail (p→1): expand until cdf(high) ≥ p
+        int expand = 0;
+        while (cdf(high) < p && expand < 60) {
+            high *= 2.0;
+            if (high == 0.0) {
+                high = mean + 10.0 * stdDev + 1.0;
+            }
+            expand++;
+        }
+
         for (int i = 0; i < maxIter; i++) {
             double mid = (low + high) / 2.0;
             double cdfValue = cdf(mid);
-            
+
             if (Math.abs(cdfValue - p) < tolerance) {
                 return mid;
             }
-            
+
             if (cdfValue < p) {
                 low = mid;
             } else {
                 high = mid;
             }
         }
-        
+
         return (low + high) / 2.0;
     }
     
@@ -332,34 +347,35 @@ Get mean
     }
     
     /**
-     * 使用Marsaglia和Tsang的方法生成Gamma分布样本
-     * Generate Gamma distribution sample using Marsaglia and Tsang method
+     * 使用Marsaglia和Tsang的方法生成Gamma分布样本（速率参数化）
+     * Generate Gamma distribution sample using Marsaglia and Tsang method (rate parameterization).
+     * Marsaglia-Tsang produces Gamma(shape, scale=1); dividing by the rate converts to Gamma(shape, rate).
      */
-    private double gammaSample(double shape, double scale) {
+    private double gammaSample(double shape, double rate) {
         if (shape < 1.0) {
             // 对于形状参数小于1的情况，使用变换
-            return gammaSample(shape + 1.0, scale) * Math.pow(Math.random(), 1.0 / shape);
+            return gammaSample(shape + 1.0, rate) * Math.pow(Math.random(), 1.0 / shape);
         }
-        
+
         // 使用Marsaglia和Tsang的方法
         double d = shape - 1.0 / 3.0;
         double c = 1.0 / Math.sqrt(9.0 * d);
-        
+
         while (true) {
             double x = RereMathUtil.normalSample(0.0, 1.0);
             double v = 1.0 + c * x;
-            
+
             if (v <= 0.0) continue;
-            
+
             v = v * v * v;
             double u = Math.random();
-            
+
             if (u < 1.0 - 0.0331 * x * x * x * x) {
-                return d * v * scale;
+                return d * v / rate;
             }
 
             if (Math.log(u) < 0.5 * x * x + d * (1.0 - v + Math.log(v))) {
-                return d * v * scale;
+                return d * v / rate;
             }
         }
     }
@@ -375,17 +391,17 @@ Get mean
     }
     
     /**
-     * 获取尺度参数β
-     * Get scale parameter β
-     * 
-     * @return 尺度参数β / Scale parameter β
+     * 获取速率参数β（rate = 1/scale）
+     * Get rate parameter β (rate = 1/scale)
+     *
+     * @return 速率参数β / Rate parameter β
      */
     public double getBeta() {
         return beta;
     }
-    
+
     @Override
     public String toString() {
-        return String.format("GammaDistribution(α=%.3f, β=%.3f)", alpha, beta);
+        return String.format("GammaDistribution(α=%.3f, β=%.3f rate)", alpha, beta);
     }
 }

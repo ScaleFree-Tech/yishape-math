@@ -87,7 +87,10 @@ public class MclpResult implements Serializable {
     /** 解的多样性指标 / Diversity metric of solutions */
     private final double diversityMetric;
 
-    /** 超体积（仅用于双目标问题）/ Hypervolume (only for bi-objective problems) */
+    /**
+     * 超体积（仅双目标可计算）/ Hypervolume (computable only for bi-objective problems).
+     * 未计算时为 {@link Double#NaN}，绝不用 0.0 冒充“已计算的零”。
+     */
     private final double hypervolume;
 
     /** 决策者选择的最终解索引 / Final selected solution index by decision maker */
@@ -147,6 +150,16 @@ public class MclpResult implements Serializable {
     public double[] getNadirPoint() { return nadirPoint != null ? nadirPoint.clone() : null; }
     public double getParetoCoverage() { return paretoCoverage; }
     public double getDiversityMetric() { return diversityMetric; }
+    /**
+     * 获取超体积指标。
+     *
+     * <p><strong>契约</strong>：仅在可计算时填充（双目标且存在参考点 {@code nadirPoint}
+     * 与非空目标值集合，经 {@link MclpUtil#computeHypervolume} 统一公式求得）；
+     * 不可计算时返回 {@link Double#NaN}。{@code 0.0} 表示真实计算出的零体积，
+     * 与“未计算”可区分。
+     *
+     * @return 超体积；不可计算时为 {@code NaN}
+     */
     public double getHypervolume() { return hypervolume; }
     public int getSelectedSolutionIndex() { return selectedSolutionIndex; }
 
@@ -405,7 +418,8 @@ public class MclpResult implements Serializable {
         private double[] nadirPoint = null;
         private double paretoCoverage = 1.0;
         private double diversityMetric = 0.0;
-        private double hypervolume = 0.0;
+        /** 未显式设置时保持 NaN，build() 尝试统一公式计算；仍不可计算则结果为 NaN */
+        private double hypervolume = Double.NaN;
         private int selectedSolutionIndex = 0;
 
         public Builder() {}
@@ -523,6 +537,10 @@ public class MclpResult implements Serializable {
             return this;
         }
 
+        /**
+         * 显式设置超体积。不调用时 {@link #build()} 会在可计算的前提下
+         * 用 {@link MclpUtil#computeHypervolume} 自动求值（统一参考点 = nadirPoint）。
+         */
         public Builder hypervolume(double hypervolume) {
             this.hypervolume = hypervolume;
             return this;
@@ -539,6 +557,16 @@ public class MclpResult implements Serializable {
             }
             if (numVariables == 0 && !solutions.isEmpty()) {
                 numVariables = solutions.get(0).length();
+            }
+            // 未显式设置超体积时统一自动计算：双目标 + nadir 参考点 + 非空目标值
+            // 不可计算则保持 NaN（绝不用 0.0 冒充已计算结果）
+            if (Double.isNaN(hypervolume)) {
+                if (numObjectives == 2 && nadirPoint != null && nadirPoint.length == 2
+                        && objectiveValues != null && !objectiveValues.isEmpty()) {
+                    hypervolume = MclpUtil.computeHypervolume(objectiveValues, nadirPoint);
+                } else {
+                    hypervolume = Double.NaN;
+                }
             }
             return new MclpResult(this);
         }

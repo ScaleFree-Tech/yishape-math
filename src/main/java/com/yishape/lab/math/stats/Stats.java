@@ -666,12 +666,15 @@ and many statistical methods are based on the standard normal distribution.</p>
      * 创建Gamma分布对象
      * Create a Gamma distribution object
      * 
-     * <p>Gamma分布是连续概率分布，由形状参数α和尺度参数β控制。
-     * 其概率密度函数为：f(x) = (β^α / Γ(α)) * x^(α-1) * e^(-βx)</p>
+     * <p>Gamma分布是连续概率分布，由形状参数α和速率参数β（rate = 1/scale）控制。
+     * 其概率密度函数为：f(x) = (β^α / Γ(α)) * x^(α-1) * e^(-βx)
+     * 速率参数化下的矩：均值 = α/β，方差 = α/β²。若持有尺度 θ = 1/β，请传入 β = 1/θ。</p>
      * 
-     * <p>Gamma distribution is a continuous probability distribution controlled by 
-     * shape parameter α and scale parameter β. Its probability density function is:
-     * f(x) = (β^α / Γ(α)) * x^(α-1) * e^(-βx)</p>
+     * <p>Gamma distribution is a continuous probability distribution controlled by
+     * shape parameter α and rate parameter β (rate = 1/scale). Its probability density function is:
+     * f(x) = (β^α / Γ(α)) * x^(α-1) * e^(-βx)
+     * Moments under rate parameterization: mean = α/β, variance = α/β².
+     * If you hold a scale θ = 1/β, pass β = 1/θ.</p>
      * 
      * <h4>应用场景 / Applications:</h4>
      * <ul>
@@ -682,7 +685,7 @@ and many statistical methods are based on the standard normal distribution.</p>
      * </ul>
      * 
      * @param alpha 形状参数α，必须大于0 / Shape parameter α, must be greater than 0
-     * @param beta 尺度参数β，必须大于0 / Scale parameter β, must be greater than 0
+     * @param beta 速率参数β（rate = 1/scale），必须大于0 / Rate parameter β (rate = 1/scale), must be greater than 0
      * @return Gamma分布对象 / Gamma distribution object
      * @throws IllegalArgumentException 如果参数小于等于0 / If parameters are less than or equal to 0
      * 

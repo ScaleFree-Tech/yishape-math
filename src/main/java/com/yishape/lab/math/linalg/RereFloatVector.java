@@ -666,8 +666,8 @@ public class RereFloatVector implements IFloatVector,Serializable {
     /**
      * 向量标准差 / Vector standard deviation
      * <p>
-     * 计算向量的标准差（除以N） Calculates the standard deviation of the vector (divided by
-     * N)
+     * 计算向量的标准差（除以N-1，样本标准差） Calculates the standard deviation of the vector
+     * (divided by N-1, sample std)
      * </p>
      *
      * @return 标准差 / Standard deviation
@@ -695,7 +695,8 @@ public class RereFloatVector implements IFloatVector,Serializable {
     /**
      * 向量方差 / Vector variance
      * <p>
-     * 计算向量的方差（除以N） Calculates the variance of the vector (divided by N)
+     * 计算向量的方差（除以N-1，样本方差） Calculates the variance of the vector (divided by
+     * N-1, sample var)
      * </p>
      *
      * @return 方差 / Variance

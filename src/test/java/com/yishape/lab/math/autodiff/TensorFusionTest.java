@@ -134,14 +134,16 @@ public class TensorFusionTest {
 
     @Test
     void testFusionExportShape() {
-        // Fused node should have exportShape set for GPU/HPC
+        // WHY (H21, see RereDiffTensor fused full-reduce branches): the fused node has
+        // value shape [1], so exportShape must stay NULL. Overriding it with the input
+        // shape [2,2] makes backends allocate by totalSize and mismatch the [1] value.
         RereDiffTensor x = new RereDiffTensor(new double[]{1, 2, 3, 4}, 2, 2);
         x.setRequiresGrad(true);
 
         IDiffTensor s = x.square().sum();
         assertTrue(s instanceof RereDiffTensor);
         RereDiffTensor rs = (RereDiffTensor) s;
-        assertArrayEquals(new int[]{2, 2}, rs.exportShape(), "exportShape should match input shape");
+        assertNull(rs.exportShape(), "H21: fused full-reduce exportShape must be null (value shape [1])");
         assertEquals("squareSum", rs.opTag());
     }
 

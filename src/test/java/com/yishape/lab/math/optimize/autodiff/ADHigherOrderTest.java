@@ -135,7 +135,8 @@ public class ADHigherOrderTest {
         IDiffVector[] grads = AD.grad(z, x);
 
         assertEquals(Math.cos(0), grads[0].getValue().get(0), TOL);
-        assertEquals(Math.cos(Math.PI / 2), grads[0].getValue().get(1), 1e-8);
+        // f32 ruling 2026-10-07: AD/DL is all-f32; 1e-8 was f64-era (f32 cos(PI/2) ~ -4e-8)
+        assertEquals(Math.cos(Math.PI / 2), grads[0].getValue().get(1), 1e-6);
     }
 
     @Test
@@ -213,8 +214,9 @@ public class ADHigherOrderTest {
         IDiffVector z = x.tanh().sum();
         IDiffVector[] grads = AD.grad(z, x);
         double t1 = Math.tanh(1), t_1 = Math.tanh(-1);
-        assertEquals(1 - t1 * t1, grads[0].getValue().get(0), TOL);
-        assertEquals(1 - t_1 * t_1, grads[0].getValue().get(1), TOL);
+        // f32 ruling 2026-10-07: AD/DL is all-f32; TOL=1e-10f was f64-era
+        assertEquals(1 - t1 * t1, grads[0].getValue().get(0), Math.max(1e-6 * Math.abs(1 - t1 * t1), 1e-6));
+        assertEquals(1 - t_1 * t_1, grads[0].getValue().get(1), Math.max(1e-6 * Math.abs(1 - t_1 * t_1), 1e-6));
     }
 
     @Test
@@ -285,7 +287,8 @@ public class ADHigherOrderTest {
             double fm = fusedEval(xData);
             xData[i] += eps;
             double numGrad = (fp - fm) / (2 * eps);
-            assertEquals(numGrad, autoGrad[i], 1e-5);
+            // f32 ruling 2026-10-07: AD/DL is all-f32; 1e-5 was f64-era
+            assertEquals(numGrad, autoGrad[i], Math.max(1e-6 * Math.abs(numGrad), 1e-6));
         }
     }
 
@@ -347,7 +350,8 @@ public class ADHigherOrderTest {
         loss2.backward();
         float[] unfusedGrad = x2.getGradient().getData().clone();
 
-        assertArrayEquals(unfusedGrad, fusedGrad, TOL);
+        // f32 ruling 2026-10-07: AD/DL is all-f32; TOL=1e-10f was f64-era
+        assertArrayEquals(unfusedGrad, fusedGrad, 1e-6f);
     }
 
     @Test

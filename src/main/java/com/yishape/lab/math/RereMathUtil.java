@@ -354,9 +354,14 @@ public class RereMathUtil {
     }
     
     /**
-     * 不完全贝塔函数的近似实现
-     * Approximation implementation of incomplete beta function
-     * 
+     * 不完全贝塔函数 B_x(a,b)=∫₀ˣ t^{a-1}(1-t)^{b-1}dt，a,b&gt;0。
+     * 经正则化形式与 log-space Beta 值组合计算：旧实现用自适应 Simpson 数值积分，
+     * 在 a 或 b &lt; 1 的端点奇异被积函数上误差估计收敛慢于容差收缩，
+     * 递归深度打满后指数爆炸（F(1,1).cdf(4.0) 实测挂死 &gt;60s）。连分式无数值积分环节，
+     * 不存在该失效模式。logBeta 超出 double 范围时按方向饱和：a、b 大时 logBeta 为大负数，
+     * B_x 下溢为 0.0（如 B(1000,1000)≈10⁻⁶⁰⁷，低于最小正 double 5e-324）；
+     * a、b 极小时上溢为 +∞。旧实现经原始 gamma 得 Inf/Inf=NaN。
+     *
      * @param a 参数a / Parameter a
      * @param b 参数b / Parameter b
      * @param x 输入值 / Input value
@@ -366,125 +371,15 @@ public class RereMathUtil {
         if (x < 0.0f || x > 1.0f) {
             throw new IllegalArgumentException("x必须在[0,1]范围内 / x must be in range [0,1]");
         }
-        
+
         if (x == 0.0f) return 0.0;
         if (x == 1.0f) return 1.0;
-        
-        // 使用简单的数值积分方法
-        // Using simple numerical integration method
-        return incompleteBetaIntegral(a, b, x);
-    }
-    
-    /**
-     * 使用数值积分计算不完全贝塔函数
-     * Calculate incomplete beta function using numerical integration
-     */
-    private static double incompleteBetaIntegral(double a, double b, double x) {
-        // 使用自适应辛普森法则进行数值积分
-        // Using adaptive Simpson's rule for numerical integration
-        return adaptiveSimpson(a, b, 0.0, x, 1e-8, 100);
-    }
-    
-    /**
-     * 自适应辛普森法则积分
-     * Adaptive Simpson's rule integration
-     */
-    private static double adaptiveSimpson(double a, double b, double x1, double x2, double tolerance, int maxDepth) {
-        if (maxDepth <= 0) {
-            return simpson(a, b, x1, x2);
+        if (a <= 0.0 || b <= 0.0) {
+            throw new IllegalArgumentException("不完全贝塔的形状参数必须为正 / Beta shape parameters must be positive");
         }
-        
-        double mid = (x1 + x2) / 2.0;
-        double left = simpson(a, b, x1, mid);
-        double right = simpson(a, b, mid, x2);
-        double whole = simpson(a, b, x1, x2);
-        
-        if (Math.abs(left + right - whole) < tolerance) {
-            return left + right;
-        }
-        
-        return adaptiveSimpson(a, b, x1, mid, tolerance / 2, maxDepth - 1) +
-               adaptiveSimpson(a, b, mid, x2, tolerance / 2, maxDepth - 1);
-    }
-    
-    /**
-     * 辛普森法则积分
-     * Simpson's rule integration
-     */
-    private static double simpson(double a, double b, double x1, double x2) {
-        double h = (x2 - x1) / 2.0;
-        double x0 = x1;
-        double x1_mid = x1 + h;
-        double x2_mid = x2;
-        
-        double f0 = betaIntegrand(a, b, x0);
-        double f1 = betaIntegrand(a, b, x1_mid);
-        double f2 = betaIntegrand(a, b, x2_mid);
-        
-        return h * (f0 + 4.0 * f1 + f2) / 3.0;
-    }
-    
-    /**
-     * 贝塔函数被积函数
-     * Beta function integrand
-     */
-    private static double betaIntegrand(double a, double b, double t) {
-        if (t <= 0.0 || t >= 1.0) {
-            return 0.0;
-        }
-        
-        // 处理奇点
-        if (t == 0.0 && a <= 1.0) {
-            return 0.0;
-        }
-        if (t == 1.0 && b <= 1.0) {
-            return 0.0;
-        }
-        
-        return Math.pow(t, a - 1.0) * Math.pow(1.0 - t, b - 1.0);
-    }
-    
-    /**
-     * 贝塔函数的连分数展开
-     * Continued fraction expansion for beta function
-     */
-    private static double betaCF(double a, double b, double x) {
-        int maxIter = 100;
-        double eps = 1e-10;
-        
-        double qab = a + b;
-        double qap = a + 1.0;
-        double qam = a - 1.0;
-        double c = 1.0;
-        double d = 1.0 - qab * x / qap;
-        
-        if (Math.abs(d) < eps) d = eps;
-        d = 1.0 / d;
-        double h = d;
-        
-        for (int m = 1; m <= maxIter; m++) {
-            int m2 = 2 * m;
-            double aa = m * (b - m) * x / ((qam + m2) * (a + m2));
-            d = 1.0 + aa * d;
-            if (Math.abs(d) < eps) d = eps;
-            c = 1.0 + aa / c;
-            if (Math.abs(c) < eps) c = eps;
-            d = 1.0 / d;
-            h *= d * c;
-            
-            aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2));
-            d = 1.0 + aa * d;
-            if (Math.abs(d) < eps) d = eps;
-            c = 1.0 + aa / c;
-            if (Math.abs(c) < eps) c = eps;
-            d = 1.0 / d;
-            double del = d * c;
-            h *= del;
-            
-            if (Math.abs(del - 1.0) < eps) break;
-        }
-        
-        return h;
+
+        double logBeta = logGamma(a) + logGamma(b) - logGamma(a + b);
+        return regularizedIncompleteBeta(a, b, x) * Math.exp(logBeta);
     }
     
     /**
@@ -848,20 +743,111 @@ public class RereMathUtil {
      * @return 正则化不完全Beta函数值 / Regularized incomplete beta function value
      */
     public static double regularizedIncompleteBeta(int a, int b, double x) {
-        return incompleteBeta(a, b, x) / beta(a, b);
+        return regularizedIncompleteBeta((double) a, (double) b, x);
     }
-    
+
     /**
-     * 正则化不完全Beta函数（float参数版本）
-     * Regularized incomplete beta function (double parameter version)
-     * 
+     * 正则化不完全Beta函数 I_x(a,b)=B_x(a,b)/B(a,b)。
+     * <p>历史根因（2026-10-08 调查）：旧实现为 {@code incompleteBeta/beta}，
+     * 两半各自失效——(1) {@code beta()} 用原始 gamma，a+b≳340 时 gamma 溢出 →
+     * Inf/Inf=NaN，F(11,9988).cdf/ppf 全 NaN、ppf 二分被 NaN 比较静默压成 0.0、
+     * Binomial(1000).cdf=NaN；(2) incompleteBeta 的自适应 Simpson 在奇异被积函数上
+     * 挂死。现改用 logGamma 前因子 + modified Lentz 连分式（与 StudentDistribution
+     * 历史稳定实现同款，此处为唯一权威版本），无 gamma 溢出、无积分挂死。</p>
+     *
      * @param a 参数a / Parameter a
      * @param b 参数b / Parameter b
      * @param x 输入值 / Input value
      * @return 正则化不完全Beta函数值 / Regularized incomplete beta function value
      */
     public static double regularizedIncompleteBeta(double a, double b, double x) {
-        return incompleteBeta(a, b, x) / beta(a, b);
+        if (Double.isNaN(x)) {
+            return Double.NaN;
+        }
+        if (x < 0.0 || x > 1.0) {
+            throw new IllegalArgumentException("x必须在[0,1]范围内 / x must be in range [0,1]");
+        }
+        if (x == 0.0) return 0.0;
+        if (x == 1.0) return 1.0;
+        // WHY 极限约定（a→0⁺ 时 Beta(a,b) 质量坍缩到 0，任意 x∈(0,1) 的 CDF→1；
+        // b→0⁺ 同理→0）：scipy beta.cdf(0.5,1e-6,5)=0.99999999 已核验。
+        // NegativeBinomialDistribution.cdf(k<r) 的 1−I_p(k−r+1,r) 依赖此行为，
+        // 改为抛异常或 NaN 会把现有 cdf=0.0 破坏掉。
+        if (a <= 0.0) return x > 0.0 ? 1.0 : 0.0;
+        if (b <= 0.0) return 0.0;
+
+        // 对称化：x 靠近 1 时用 I_x(a,b) = 1 - I_{1-x}(b,a)，两侧都远离端点奇性、连分式收敛快
+        boolean useSymmetry = x > (a + 1.0) / (a + b + 2.0);
+        double aa = useSymmetry ? b : a;
+        double bb = useSymmetry ? a : b;
+        double xx = useSymmetry ? 1.0 - x : x;
+
+        // 前因子 x^a (1-x)^b / B(a,b) 全程 log 空间，避免 gamma(a+b) 上溢
+        double lbeta = logGamma(aa) + logGamma(bb) - logGamma(aa + bb);
+        double front = Math.exp(aa * Math.log(xx) + bb * Math.log1p(-xx) - lbeta);
+
+        double cf = betaContinuedFraction(aa, bb, xx);
+        double ib = front * cf / aa;
+        if (useSymmetry) {
+            ib = 1.0 - ib;
+        }
+        if (Double.isNaN(ib)) {
+            return Double.NaN;
+        }
+        if (ib < 0.0) {
+            return 0.0;
+        }
+        return Math.min(1.0, ib);
+    }
+
+    /**
+     * 不完全 Beta 连分式展开（modified Lentz 算法，Numerical Recipes betacf 形式）。
+     */
+    private static double betaContinuedFraction(double a, double b, double x) {
+        final double tiny = 1e-300;
+        double qab = a + b;
+        double qap = a + 1.0;
+        double qam = a - 1.0;
+        double c = 1.0;
+        double d = 1.0 - qab * x / qap;
+        if (Math.abs(d) < tiny) {
+            d = tiny;
+        }
+        d = 1.0 / d;
+        double h = d;
+
+        for (int m = 1; m <= 300; m++) {
+            int m2 = 2 * m;
+            // 偶数步
+            double aa = m * (b - m) * x / ((qam + m2) * (a + m2));
+            d = 1.0 + aa * d;
+            if (Math.abs(d) < tiny) {
+                d = tiny;
+            }
+            c = 1.0 + aa / c;
+            if (Math.abs(c) < tiny) {
+                c = tiny;
+            }
+            d = 1.0 / d;
+            h *= d * c;
+            // 奇数步
+            aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2));
+            d = 1.0 + aa * d;
+            if (Math.abs(d) < tiny) {
+                d = tiny;
+            }
+            c = 1.0 + aa / c;
+            if (Math.abs(c) < tiny) {
+                c = tiny;
+            }
+            d = 1.0 / d;
+            double del = d * c;
+            h *= del;
+            if (Math.abs(del - 1.0) < 1e-14) {
+                break;
+            }
+        }
+        return h;
     }
     
     /**

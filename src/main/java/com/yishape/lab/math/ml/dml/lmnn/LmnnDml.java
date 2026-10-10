@@ -357,21 +357,24 @@ public final class LmnnDml implements ISupervisedDml {
             IDiffTensor LT = L.transpose();
             IDiffTensor U1 = AD.tensor(flatten(u1Data, u1Data.length, d), u1Data.length, d);
             IDiffTensor U2 = AD.tensor(flatten(u2Data, u2Data.length, d), u2Data.length, d);
-            IDiffTensor ones_r = AD.onesTensor(r);
-            IDiffTensor dist1 = U1.mmul(LT).square().mmul(ones_r);
-            IDiffTensor dist2 = U2.mmul(LT).square().mmul(ones_r);
+            // sum over embedding axis = squared L2 norm of each row; previously
+            // mmul(ones) which mmul's 2D-only API rejects (rank-1 ones).
+            IDiffTensor dist1 = U1.mmul(LT).square().sum(1, false);
+            IDiffTensor dist2 = U2.mmul(LT).square().sum(1, false);
             return dist1.flattenValue().add((float) margin).sub(dist2.flattenValue()).relu().mean();
         }
 
         @Override
         public double computeObjective(IVector xv) {
-            IDiffVector var = new RereDiffVector((IFloatVector) xv);
+            // Convert once at entry (E4 pattern): optimizers may hand over
+            // IDoubleVector (RereLBFGS) or IFloatVector — never cast.
+            IDiffVector var = new RereDiffVector(xv.toFloatArray());
             return buildLoss(var).getValue().get(0);
         }
 
         @Override
         public IVector computeGradient(IVector xv) {
-            IDiffVector var = new RereDiffVector((IFloatVector) xv);
+            IDiffVector var = new RereDiffVector(xv.toFloatArray());
             IDiffVector loss = buildLoss(var);
             loss.backward();
             IFloatVector g = var.getGradient();

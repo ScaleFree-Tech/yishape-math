@@ -44,7 +44,8 @@ public class ADDmlGradientTest {
         double bias = 0.5;
         double[] wArr = { 0.5, 0, 0, 0.5 };
 
-        double eps = 1e-5;
+        // f32 ruling 2026-10-07: AD/DL is all-f32; eps=1e-5 FD noise on f32 losses is ~1e-2
+        double eps = 1e-3;
         for (int i = 0; i < wArr.length; i++) {
             double[] wp = wArr.clone();
             wp[i] += eps;
@@ -62,7 +63,8 @@ public class ADDmlGradientTest {
             IDiffVector loss = buildLdmlLoss(v, uData, labels, r, d, bias);
             loss.backward();
 
-            assertEquals(numGrad, v.getGradient().get(i), TOL);
+            // f32 ruling 2026-10-07: AD/DL is all-f32; TOL=1e-4 was f64-era
+            assertEquals(numGrad, v.getGradient().get(i), Math.max(2e-2 * Math.abs(numGrad), 1e-4));
         }
     }
 
@@ -88,7 +90,8 @@ public class ADDmlGradientTest {
         double margin = 1.0;
         double[] wArr = { 1, 0, 0, 1 };
 
-        double eps = 1e-5;
+        // f32 ruling 2026-10-07: AD/DL is all-f32; eps=1e-5 FD noise on f32 losses is ~1e-2
+        double eps = 1e-3;
         for (int i = 0; i < wArr.length; i++) {
             double[] wp = wArr.clone();
             wp[i] += eps;
@@ -106,7 +109,8 @@ public class ADDmlGradientTest {
             IDiffVector loss = buildLmnnLoss(v, u1Data, u2Data, r, d, margin);
             loss.backward();
 
-            assertEquals(numGrad, v.getGradient().get(i), TOL);
+            // f32 ruling 2026-10-07: AD/DL is all-f32; TOL=1e-4 was f64-era
+            assertEquals(numGrad, v.getGradient().get(i), Math.max(2e-2 * Math.abs(numGrad), 1e-4));
         }
     }
 
@@ -160,7 +164,8 @@ public class ADDmlGradientTest {
         double bias = 0.0;
         double[] wArr = { 0.3, 0.7 };
 
-        double eps = 1e-5;
+        // f32 ruling 2026-10-07: AD/DL is all-f32; eps=1e-5 FD noise on f32 losses is ~1e-2
+        double eps = 1e-3;
         for (int i = 0; i < wArr.length; i++) {
             double[] wp = wArr.clone();
             wp[i] += eps;
@@ -178,7 +183,8 @@ public class ADDmlGradientTest {
             IDiffVector loss = buildLdmlLoss(v, uData, labels, r, d, bias);
             loss.backward();
 
-            assertEquals(numGrad, v.getGradient().get(i), 1e-3);
+            // f32 ruling 2026-10-07: AD/DL is all-f32; 1e-3 was f64-era
+            assertEquals(numGrad, v.getGradient().get(i), Math.max(2e-2 * Math.abs(numGrad), 1e-4));
         }
     }
 

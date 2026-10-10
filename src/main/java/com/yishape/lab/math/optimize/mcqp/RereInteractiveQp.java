@@ -296,8 +296,8 @@ public class RereInteractiveQp implements IMcqpSolver {
 
     // 配置方法
 
-    public RereInteractiveQp setCallback(DecisionMakerCallback callback) {
-        this.callback = callback;
+    public RereInteractiveQp setCallback(DecisionMakerCallback decisionMaker) {
+        this.callback = decisionMaker;
         return this;
     }
 

@@ -88,7 +88,8 @@ public class ADFusionTest {
             double fm = mixedScalarEval(xData);
             xData[i] += eps;
             double numGrad = (fp - fm) / (2 * eps);
-            assertEquals(numGrad, autoGrad[i], 1e-5f);
+            // f32 ruling 2026-10-07: AD/DL is all-f32; 1e-5f was f64-era
+            assertEquals(numGrad, autoGrad[i], Math.max(1e-6 * Math.abs(numGrad), 1e-6));
         }
     }
 
@@ -136,7 +137,8 @@ public class ADFusionTest {
             double fm = powExpEval(xData);
             xData[i] += eps;
             double numGrad = (fp - fm) / (2 * eps);
-            assertEquals(numGrad, autoGrad[i], 1e-5f);
+            // f32 ruling 2026-10-07: AD/DL is all-f32; 1e-5f was f64-era
+            assertEquals(numGrad, autoGrad[i], Math.max(1e-6 * Math.abs(numGrad), 1e-6));
         }
     }
 
@@ -244,7 +246,8 @@ public class ADFusionTest {
 
         for (int i = 0; i < 2; i++) {
             for (int j = 0; j < 2; j++) {
-                assertEquals(unfusedGrad[i][j], fusedGrad[i][j], 1e-10);
+                // f32 ruling 2026-10-07: AD/DL is all-f32; 1e-10 was f64-era
+                assertEquals(unfusedGrad[i][j], fusedGrad[i][j], 1e-6);
             }
         }
     }
@@ -281,10 +284,11 @@ public class ADFusionTest {
         double s1 = 1.0 / (1.0 + Math.exp(-1));
         double s_1 = 1.0 / (1.0 + Math.exp(1));
         double s2 = 1.0 / (1.0 + Math.exp(-2));
-        assertEquals(s0 * (1 - s0), gradA[0][0], TOL);
-        assertEquals(s1 * (1 - s1), gradA[0][1], TOL);
-        assertEquals(s_1 * (1 - s_1), gradA[1][0], TOL);
-        assertEquals(s2 * (1 - s2), gradA[1][1], TOL);
+        // f32 ruling 2026-10-07: AD/DL is all-f32; TOL=1e-10 was f64-era
+        assertEquals(s0 * (1 - s0), gradA[0][0], Math.max(1e-6 * Math.abs(s0 * (1 - s0)), 1e-6));
+        assertEquals(s1 * (1 - s1), gradA[0][1], Math.max(1e-6 * Math.abs(s1 * (1 - s1)), 1e-6));
+        assertEquals(s_1 * (1 - s_1), gradA[1][0], Math.max(1e-6 * Math.abs(s_1 * (1 - s_1)), 1e-6));
+        assertEquals(s2 * (1 - s2), gradA[1][1], Math.max(1e-6 * Math.abs(s2 * (1 - s2)), 1e-6));
     }
 
     @Test
@@ -353,10 +357,11 @@ public class ADFusionTest {
 
         float[][] gradA = A.getGradient().getData();
         double t0 = Math.tanh(0), t1 = Math.tanh(1), t_1 = Math.tanh(-1), t2 = Math.tanh(2);
-        assertEquals(1 - t0 * t0, gradA[0][0], TOL);
-        assertEquals(1 - t1 * t1, gradA[0][1], TOL);
-        assertEquals(1 - t_1 * t_1, gradA[1][0], TOL);
-        assertEquals(1 - t2 * t2, gradA[1][1], TOL);
+        // f32 ruling 2026-10-07: AD/DL is all-f32; TOL=1e-10 was f64-era
+        assertEquals(1 - t0 * t0, gradA[0][0], Math.max(1e-6 * Math.abs(1 - t0 * t0), 1e-6));
+        assertEquals(1 - t1 * t1, gradA[0][1], Math.max(1e-6 * Math.abs(1 - t1 * t1), 1e-6));
+        assertEquals(1 - t_1 * t_1, gradA[1][0], Math.max(1e-6 * Math.abs(1 - t_1 * t_1), 1e-6));
+        assertEquals(1 - t2 * t2, gradA[1][1], Math.max(1e-6 * Math.abs(1 - t2 * t2), 1e-6));
     }
 
     @Test
@@ -557,7 +562,8 @@ public class ADFusionTest {
         IDiffVector y2 = x2.exp().log().sqrt().square();
         IDiffVector loss2 = y2.sum();
         loss2.backward();
-        assertArrayEquals(x2.getGradient().getData(), x.getGradient().getData(), 1e-10f);
+        // f32 ruling 2026-10-07: AD/DL is all-f32; 1e-10f was f64-era
+        assertArrayEquals(x2.getGradient().getData(), x.getGradient().getData(), 1e-6f);
     }
 
     @Test
@@ -594,8 +600,9 @@ public class ADFusionTest {
         IDiffVector loss2 = y2.sum();
         loss2.backward();
 
-        assertArrayEquals(x2.getGradient().getData(), fusedGradX, 1e-10f);
-        assertArrayEquals(b2.getGradient().getData(), fusedGradB, 1e-10f);
+        // f32 ruling 2026-10-07: AD/DL is all-f32; 1e-10f was f64-era
+        assertArrayEquals(x2.getGradient().getData(), fusedGradX, 1e-6f);
+        assertArrayEquals(b2.getGradient().getData(), fusedGradB, 1e-6f);
     }
 
     @Test
@@ -603,7 +610,9 @@ public class ADFusionTest {
         IDiffVector x = AD.vector(new double[] { 1.0, 2.0, 3.0 });
         // sum() is not fusible — should fall back to regular execution
         IDiffVector y = AD.elementwise(x, v -> v.exp().sum());
-        assertEquals(Math.exp(1) + Math.exp(2) + Math.exp(3), y.getValue().get(0), TOL);
+        // f32 ruling 2026-10-07: AD/DL is all-f32; TOL=1e-10 was f64-era
+        assertEquals(Math.exp(1) + Math.exp(2) + Math.exp(3), y.getValue().get(0),
+                Math.max(1e-6 * Math.abs(Math.exp(1) + Math.exp(2) + Math.exp(3)), 1e-6));
     }
 
     @Test

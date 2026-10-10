@@ -222,6 +222,7 @@ public final class YsdFormat {
             }
         }
 
+        archive.warnIfIncomplete();
         return archive;
     }
 
@@ -435,6 +436,10 @@ public final class YsdFormat {
     @SuppressWarnings("unchecked")
     private static void parseManifestInto(String json, YsdArchive archive) {
         Map<String, Object> manifest = JsonUtil.fromJson(json);
+        // The ysd.json entry itself is the evidence the manifest was present, even
+        // when it populates only the parameter table (or nothing recognisable).
+        // Without this, parameters-only manifests were reported as "manifest missing".
+        archive.noteManifestField();
 
         // Version
         Object ver = manifest.get("ysd_version");

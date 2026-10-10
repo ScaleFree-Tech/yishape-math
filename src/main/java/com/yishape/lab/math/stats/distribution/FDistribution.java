@@ -1,6 +1,7 @@
 package com.yishape.lab.math.stats.distribution;
 
 import com.yishape.lab.math.RereMathUtil;
+import com.yishape.lab.util.YishapeLogger;
 import java.io.Serializable;
 import com.yishape.lab.math.linalg.IDoubleVector;
 
@@ -20,25 +21,26 @@ import com.yishape.lab.math.linalg.IDoubleVector;
  * @author lteb2
  */
 public class FDistribution implements IContinuousDistribution, Serializable {
-    
+
     private static final long serialVersionUID = 1L;
-    
+
+    private static final YishapeLogger log = YishapeLogger.getLogger(FDistribution.class);
+
     /** 分子自由度 / Numerator degrees of freedom */
     private final double numeratorDof;
-    
+
     /** 分母自由度 / Denominator degrees of freedom */
     private final double denominatorDof;
-    
+
     /** 预计算的常数 / Precomputed constants */
     private final double halfNumeratorDof;
     private final double halfDenominatorDof;
     private final double halfSumDof;
-    private final double normalizationConstant;
-    
+
     /**
      * 构造函数
      * Constructor
-     * 
+     *
      * @param numeratorDof 分子自由度，必须大于0 / Numerator degrees of freedom, must be greater than 0
      * @param denominatorDof 分母自由度，必须大于0 / Denominator degrees of freedom, must be greater than 0
      * @throws IllegalArgumentException 如果自由度小于等于0 / If degrees of freedom is less than or equal to 0
@@ -49,50 +51,55 @@ public class FDistribution implements IContinuousDistribution, Serializable {
         }
         this.numeratorDof = numeratorDof;
         this.denominatorDof = denominatorDof;
-        this.halfNumeratorDof = numeratorDof / 2.0f;
-        this.halfDenominatorDof = denominatorDof / 2.0f;
-        this.halfSumDof = (numeratorDof + denominatorDof) / 2.0f;
-        
-        // 计算归一化常数
-        // Calculate normalization constant
-        this.normalizationConstant =  (RereMathUtil.gamma(halfSumDof) / 
-            (RereMathUtil.gamma(halfNumeratorDof) * RereMathUtil.gamma(halfDenominatorDof)) * 
-            Math.pow(numeratorDof / denominatorDof, halfNumeratorDof));
+        this.halfNumeratorDof = numeratorDof / 2.0;
+        this.halfDenominatorDof = denominatorDof / 2.0;
+        this.halfSumDof = (numeratorDof + denominatorDof) / 2.0;
+        // 归一化常数不再预计算：旧字段经原始 gamma 计算，d2 大时 gamma(d1+d2)/2 溢出 →
+        // pdf 全 NaN（F(11,9988) 实测）。改为 pdf 调用时整体 log 空间求 exp。
     }
-    
+
     /**
      * 计算概率密度函数值
      * Calculate probability density function value
-     * 
+     *
      * @param x 输入值 / Input value
      * @return 概率密度函数值 / PDF value
      */
     @Override
     public double pdf(double x) {
         if (x <= 0) {
-            return 0.0f;
+            return 0.0;
         }
-        
-        double power1 = halfNumeratorDof - 1.0f;
-        double power2 = -(halfSumDof);
-        double base = 1.0f + (numeratorDof * x) / denominatorDof;
-        
-        return normalizationConstant * (float) Math.pow(x, power1) * (float) Math.pow(base, power2);
+
+        // 全部指数项合并进单次 exp：分步 Math.pow 在大自由度下会先溢出再相消
+        double logPdf = RereMathUtil.logGamma(halfSumDof)
+                - RereMathUtil.logGamma(halfNumeratorDof)
+                - RereMathUtil.logGamma(halfDenominatorDof)
+                + halfNumeratorDof * Math.log(numeratorDof / denominatorDof)
+                + (halfNumeratorDof - 1.0) * Math.log(x)
+                - halfSumDof * Math.log1p((numeratorDof * x) / denominatorDof);
+        return Math.exp(logPdf);
     }
-    
+
     /**
      * 计算累积分布函数值（使用近似方法）
      * Calculate cumulative distribution function value (using approximation)
-     * 
+     *
      * @param x 输入值 / Input value
      * @return 累积分布函数值 / CDF value
      */
     @Override
     public double cdf(double x) {
         if (x <= 0) {
-            return 0.0f;
+            return 0.0;
         }
-        
+        if (Double.isInfinite(x)) {
+            return 1.0;
+        }
+        if (Double.isNaN(x)) {
+            return Double.NaN;
+        }
+
         // 使用正则化不完全贝塔函数
         // Using regularized incomplete beta function
         double t = (numeratorDof * x) / (denominatorDof + numeratorDof * x);
@@ -219,69 +226,53 @@ Get mean
         return 0.0f;
     }
     
-    // 使用RereMathUtil中的gamma函数
-    // Using gamma function from RereMathUtil
-    
-    // 使用RereMathUtil中的incompleteBeta函数
-    // Using incompleteBeta function from RereMathUtil
-    
-    // 使用RereMathUtil中的betaCF函数
-    // Using betaCF function from RereMathUtil
-    
     /**
      * 逆F分布累积分布函数的数值求解
      * Numerical solution for inverse F-distribution CDF
      */
     private double inverseFCDF(double p) {
-        // 使用改进的二分法求解
-        // Using improved bisection method to solve
-        double left = 0.0f;
-        double right = 1.0f; // 从较小的初始值开始
-        double tolerance = 1e-8f;
-        int maxIter = 200;
-        
-        // 调整右边界直到CDF(right) >= p
-        // Adjust right boundary until CDF(right) >= p
+        // 线性空间翻倍定右界：cdf 严格单调递增到 1，至多 ~1024 次翻倍后 right 溢出为
+        // +Inf、cdf(+Inf)=1 >= p 必然退出；真值超出 double 范围时直接饱和为 +Inf
+        double right = 1.0;
         int attempts = 0;
-        while (cdf(right) < p && attempts < 20) {
-            right *= 2.0f;
+        while (cdf(right) < p && attempts < 1100) {
+            right *= 2.0;
             attempts++;
         }
-        
-        // 如果右边界调整失败，使用更大的初始值
-        if (cdf(right) < p) {
-            right = 100.0f;
-            while (cdf(right) < p && right < 10000.0f) {
-                right *= 2.0f;
-            }
+        double cdfRight = cdf(right);
+        if (Double.isNaN(cdfRight) || cdfRight < p) {
+            // 旧实现对 NaN 比较全部为 false，二分会把 right 一路压到 0，
+            // 静默返回 0.0（F(11,9988).ppf 全 p 返回 0 的现场）。失败必须可见。
+            log.warn("Failed to bracket F quantile: p={}, cdf(2^{})={}", p, attempts, cdfRight);
+            return Double.NaN;
         }
-        
-        // 确保左边界CDF < p
-        while (cdf(left) >= p && left > 1e-10f) {
-            left /= 2.0f;
+        if (Double.isInfinite(right)) {
+            return Double.POSITIVE_INFINITY;
         }
-        
-        for (int i = 0; i < maxIter; i++) {
-            double mid = (left + right) / 2.0f;
-            double cdfMid = cdf(mid);
-            
-            if (Math.abs(cdfMid - p) < tolerance) {
-                return mid;
-            }
-            
-            if (cdfMid < p) {
-                left = mid;
-            } else {
-                right = mid;
-            }
-            
-            // 检查收敛
-            if (right - left < tolerance) {
+
+        // log 空间二分：线性空间在超小分位数（ppf(1e-100) 等）上无相对精度，
+        // 且旧的 |cdf−p|<1e-8 早退受 cdf 斜率限制只给到 ~1e-6 相对精度。
+        // log 宽度 ≤1e-12 ⇒ x 相对误差 ≤1e-12，与分位数量级无关
+        double logLeft = Math.log(Math.ulp(0.0)); // 最小正 double（5e-324）
+        double logRight = Math.log(right);
+        for (int i = 0; i < 200; i++) {
+            if (logRight - logLeft <= 1e-12) {
                 break;
             }
+            double logMid = (logLeft + logRight) / 2.0;
+            double cdfMid = cdf(Math.exp(logMid));
+            if (Double.isNaN(cdfMid)) {
+                log.warn("NaN encountered in F CDF during bisection at log(x)={}, p={}", logMid, p);
+                return Double.NaN;
+            }
+            if (cdfMid < p) {
+                logLeft = logMid;
+            } else {
+                logRight = logMid;
+            }
         }
-        
-        return (left + right) / 2.0f;
+
+        return Math.exp((logLeft + logRight) / 2.0);
     }
     
     /**

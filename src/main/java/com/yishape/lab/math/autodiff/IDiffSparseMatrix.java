@@ -9,8 +9,9 @@ import com.yishape.lab.math.linalg.sparse.ISparseMatrix;
  * Differentiable sparse matrix (reverse-mode AD).
  * 可微稀疏矩阵（反向模式自动微分）。
  *
- * <p>Primary operation is sparse-dense {@link #matmul(IDiffVector)}; gradients remain sparse.
- * 主要运算为稀疏-稠密矩阵向量乘；梯度保持稀疏结构。</p>
+ * <p>Primary operation is sparse-dense {@link #matmul(IDiffVector)}; the gradient is
+ * computed as a dense outer product and stored in sparse format (nnz may reach rows×cols).
+ * 主要运算为稀疏-稠密矩阵向量乘；梯度以稠密外积计算后按稀疏格式存储（nnz 可达 rows×cols）。</p>
  */
 public interface IDiffSparseMatrix extends Serializable {
 

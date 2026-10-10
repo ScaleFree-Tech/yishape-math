@@ -312,7 +312,7 @@ public class SignalPlots {
         plot.ylabel("数值 / Value");
         
         // 计算质量指标 / Calculate quality metrics
-        double snr = Signals.signalToNoiseRatio(signal, signal); // 使用信号本身作为噪声估计
+        double snr = Signals.analyze.signalToNoiseRatio(signal); // 单信号质量：FFT 噪底启发式 / single-signal quality: FFT noise-floor heuristic
         double thd = 0.0; // 总谐波失真需要专门的计算方法
         double dynamicRange = signal.maxValue() - signal.minValue();
         double crestFactor = signal.abs().maxValue() / Math.sqrt(signal.apply(x -> x * x).meanValue());

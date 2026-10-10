@@ -178,12 +178,6 @@ public class StudentDistribution implements IContinuousDistribution, Serializabl
         return degreesOfFreedom;
     }
 
-    // 使用RereMathUtil中的gamma函数
-    // Using gamma function from RereMathUtil
-    // 使用RereMathUtil中的incompleteBeta函数
-    // Using incompleteBeta function from RereMathUtil
-    // 使用RereMathUtil中的betaCF函数
-    // Using betaCF function from RereMathUtil
     // 使用RereMathUtil中的erf和inverseNormalCDF函数
     // Using erf and inverseNormalCDF functions from RereMathUtil
     /**
@@ -233,92 +227,9 @@ public class StudentDistribution implements IContinuousDistribution, Serializabl
      */
     private double standardCdf(double t) {
         double x = degreesOfFreedom / (degreesOfFreedom + t * t);
-        double ib = regularizedIncompleteBetaStable(halfDof, 0.5, x);
+        // 权威实现在 RereMathUtil（logGamma + Lentz 连分式），此处曾有本地副本，已去重
+        double ib = RereMathUtil.regularizedIncompleteBeta(halfDof, 0.5, x);
         return t >= 0 ? 1.0 - 0.5 * ib : 0.5 * ib;
-    }
-
-    /**
-     * 数值稳定的正则化不完全 Beta 函数 I_x(a,b) = B_x(a,b)/B(a,b)。
-     * 前因子与 Beta 比值全部经 logGamma 计算，避免 gamma 上溢。
-     * Uses the modified Lentz continued fraction (Numerical Recipes betacf).
-     */
-    private static double regularizedIncompleteBetaStable(double a, double b, double x) {
-        if (x <= 0.0) {
-            return 0.0;
-        }
-        if (x >= 1.0) {
-            return 1.0;
-        }
-        // 对称化：x 靠近 1 时用 I_x(a,b) = 1 - I_{1-x}(b,a)，加速收敛
-        boolean useSymmetry = x > (a + 1.0) / (a + b + 2.0);
-        double aa = useSymmetry ? b : a;
-        double bb = useSymmetry ? a : b;
-        double xx = useSymmetry ? 1.0 - x : x;
-
-        double lbeta = RereMathUtil.logGamma(aa) + RereMathUtil.logGamma(bb)
-                - RereMathUtil.logGamma(aa + bb);
-        // front = xx^aa * (1-xx)^bb / B(aa,bb)
-        double front = Math.exp(aa * Math.log(xx) + bb * Math.log1p(-xx) - lbeta);
-
-        double cf = betaContinuedFraction(aa, bb, xx);
-        double ib = front * cf / aa;
-        if (useSymmetry) {
-            ib = 1.0 - ib;
-        }
-        if (ib < 0.0) {
-            return 0.0;
-        }
-        return Math.min(1.0, ib);
-    }
-
-    /**
-     * 不完全 Beta 连分式展开（modified Lentz 算法）。
-     */
-    private static double betaContinuedFraction(double a, double b, double x) {
-        final double tiny = 1e-300;
-        double qab = a + b;
-        double qap = a + 1.0;
-        double qam = a - 1.0;
-        double c = 1.0;
-        double d = 1.0 - qab * x / qap;
-        if (Math.abs(d) < tiny) {
-            d = tiny;
-        }
-        d = 1.0 / d;
-        double h = d;
-
-        for (int m = 1; m <= 300; m++) {
-            int m2 = 2 * m;
-            // 偶数步
-            double aa = m * (b - m) * x / ((qam + m2) * (a + m2));
-            d = 1.0 + aa * d;
-            if (Math.abs(d) < tiny) {
-                d = tiny;
-            }
-            c = 1.0 + aa / c;
-            if (Math.abs(c) < tiny) {
-                c = tiny;
-            }
-            d = 1.0 / d;
-            h *= d * c;
-            // 奇数步
-            aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2));
-            d = 1.0 + aa * d;
-            if (Math.abs(d) < tiny) {
-                d = tiny;
-            }
-            c = 1.0 + aa / c;
-            if (Math.abs(c) < tiny) {
-                c = tiny;
-            }
-            d = 1.0 / d;
-            double del = d * c;
-            h *= del;
-            if (Math.abs(del - 1.0) < 1e-14) {
-                break;
-            }
-        }
-        return h;
     }
 
     /**

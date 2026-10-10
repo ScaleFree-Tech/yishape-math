@@ -1,6 +1,6 @@
 Module: regression
-Total tests: 12
-Passed: 12
+Total tests: 13
+Passed: 13
 Failed: 0
 Pass rate: 100.00%
 

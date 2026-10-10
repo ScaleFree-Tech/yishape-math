@@ -6,6 +6,7 @@ import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 import com.yishape.lab.math.autodiff.impl.RereDiffVector;
 import com.yishape.lab.math.compute.gpu.GpuOptionalRuntime;
 import com.yishape.lab.math.compute.gpu.GpuSwitch;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -30,7 +31,19 @@ public class GpuDebugTest {
     static void setup() {
         System.setProperty("yishape.gpu.minElements", "0");
         System.setProperty("yishape.gpu.minAvgNodeElems", "0");
+        // WHY: whole-graph GPU is opt-in (GpuConfig.allowWholeGraphAttempts defaults
+        // to false); this test exercises tryExecutePure directly, so the gate must be
+        // opened here — same pattern as GpuCacheTest/GpuGraphExecutorTest/MixedModeGpuTest.
+        System.setProperty("yishape.gpu.wholegraph", "true");
         GpuGraphExecutor.resetCooldown();
+    }
+
+    @AfterAll
+    static void tearDown() {
+        // restore defaults so batch siblings in the same JVM keep the opt-in gate closed
+        System.clearProperty("yishape.gpu.wholegraph");
+        System.clearProperty("yishape.gpu.minElements");
+        System.clearProperty("yishape.gpu.minAvgNodeElems");
     }
 
     @Test

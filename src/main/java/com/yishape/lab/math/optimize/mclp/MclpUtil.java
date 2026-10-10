@@ -517,23 +517,54 @@ public class MclpUtil {
     /**
      * 计算Hypervolume指标（仅适用于双目标问题）
      *
-     * @param paretoFront Pareto前沿
-     * @param referencePoint 参考点
-     * @return Hypervolume值
+     * <p>先过滤出非支配子前沿，再按第一目标升序应用互斥条带公式
+     * {@code HV = Σ_i (f1_{i+1} - f1_i) × (ref_f2 - f2_i)}，末段宽度取到参考点。
+     * 这是同一批解在参考点下被支配区域的<strong>真实</strong>测度，不对重叠矩形重复计数。
+     *
+     * @param paretoFront Pareto前沿（任意解集；内部会先取非支配子集）
+     * @param referencePoint 参考点（最差点，长度必须为 2）
+     * @return Hypervolume值；不可计算时（空前沿、参考点缺失或维度非 2）返回 {@code NaN}
      */
     public static double computeHypervolume(List<double[]> paretoFront, double[] referencePoint) {
-        if (paretoFront.isEmpty() || referencePoint == null || referencePoint.length != 2) {
-            return 0.0;
+        if (paretoFront == null || paretoFront.isEmpty()
+                || referencePoint == null || referencePoint.length != 2) {
+            return Double.NaN;
         }
 
-        // 按第一个目标排序
-        List<double[]> sorted = new ArrayList<>(paretoFront);
-        sorted.sort((a, b) -> Double.compare(a[0], b[0]));
+        // 先取非支配子前沿：互斥条带公式假设前沿非支配，否则会漏计被支配点覆盖的区域
+        List<double[]> front = new ArrayList<>(paretoFront.size());
+        for (double[] candidate : paretoFront) {
+            if (candidate == null || candidate.length != 2) {
+                continue;
+            }
+            boolean dominated = false;
+            for (double[] other : paretoFront) {
+                if (other == null || other.length != 2 || other == candidate) {
+                    continue;
+                }
+                if (MclpResult.paretoDominates(other, candidate) > 0) {
+                    dominated = true;
+                    break;
+                }
+            }
+            if (!dominated) {
+                front.add(candidate);
+            }
+        }
+        if (front.isEmpty()) {
+            return Double.NaN;
+        }
+
+        // 按第一个目标排序（非支配前沿上第二目标随之严格递减）
+        front.sort((a, b) -> Double.compare(a[0], b[0]));
 
         double hypervolume = 0.0;
-        for (double[] point : sorted) {
-            double width = referencePoint[0] - point[0];
-            double height = referencePoint[1] - point[1];
+        for (int i = 0; i < front.size(); i++) {
+            double f1_i = front.get(i)[0];
+            double f2_i = front.get(i)[1];
+            double f1_next = (i + 1 < front.size()) ? front.get(i + 1)[0] : referencePoint[0];
+            double width = f1_next - f1_i;
+            double height = referencePoint[1] - f2_i;
             if (width > 0 && height > 0) {
                 hypervolume += width * height;
             }

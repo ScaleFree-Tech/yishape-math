@@ -318,19 +318,23 @@ public final class DmleigDml implements ISupervisedDml {
             for (int p = 0; p < P; p++) System.arraycopy(uData[p], 0, uFlat, p * d, d);
             IDiffTensor U = AD.tensor(uFlat, P, d);
             IDiffTensor UM = U.mmul(M);
-            IDiffTensor quads = UM.mul(U).mmul(AD.onesTensor(d));
+            // row-wise quadratic form u^T M u via sum over feature axis; previously
+            // mmul(ones) which mmul's 2D-only API rejects (rank-1 ones).
+            IDiffTensor quads = UM.mul(U).sum(1, false);
             return quads.flattenValue().div((float)(-mu)).exp().mean();
         }
 
         @Override
         public double computeObjective(IVector xv) {
-            IDiffVector var = new RereDiffVector((IFloatVector) xv);
+            // Convert once at entry (E4 pattern): optimizers may hand over
+            // IDoubleVector (RereLBFGS) or IFloatVector — never cast.
+            IDiffVector var = new RereDiffVector(xv.toFloatArray());
             return buildLoss(var).getValue().get(0);
         }
 
         @Override
         public IVector computeGradient(IVector xv) {
-            IDiffVector var = new RereDiffVector((IFloatVector) xv);
+            IDiffVector var = new RereDiffVector(xv.toFloatArray());
             IDiffVector loss = buildLoss(var);
             loss.backward();
             return var.getGradient();

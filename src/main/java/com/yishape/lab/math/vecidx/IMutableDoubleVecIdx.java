@@ -79,6 +79,18 @@ public interface IMutableDoubleVecIdx extends IVecIdx<Double> {
     // ==================== 可变操作 ====================
 
     boolean isConcurrent();
+
+    /**
+     * 向索引中添加一条向量。
+     *
+     * <p>ID 必须唯一：若 {@code id} 已存在，抛出 {@link IllegalArgumentException}
+     * （拒绝而非替换）。该契约由所有实现统一遵守。需要更新向量时先
+     * {@link #remove(String)} 再 {@code add}。</p>
+     *
+     * @param id     非空唯一标识
+     * @param vector 非空，维度须等于 {@link #dimensions()}
+     * @throws IllegalArgumentException 维度不匹配，或 {@code id} 已存在
+     */
     void add(String id, IVector<Double> vector);
 
     default void addAll(Map<String, ? extends IVector<Double>> vectors) {

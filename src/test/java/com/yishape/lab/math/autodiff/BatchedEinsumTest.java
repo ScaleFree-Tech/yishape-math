@@ -162,15 +162,20 @@ public class BatchedEinsumTest {
     @Test
     void testLabelCollisionAvoidance() {
         // "am,an->mn" contracts 'a'; batch label must NOT be 'a' (used) → picks 'b'.
-        double[] xData = {1, 2, 3, 4, 5, 6, 7, 8}; // [2,2,2]: M=2, A=2
+        double[] xData = {1, 2, 3, 4, 5, 6, 7, 8}; // [B=2,A=2,M=2]: x[b,a,m]
         BatchedDiffTensor x = batched(xData, 2, 2, 2);
-        // y shared [A,N]=[2,2] identity → result = x per sample
+        // y shared [A,N]=[2,2] identity
         IFloatTensor y = new RereFloatTensor(new float[]{1, 0, 0, 1}, 2, 2);
 
         IDiffTensor result = x.einsum("am,an->mn", y);
 
         assertArrayEquals(new int[]{2, 2, 2}, result.shape());
-        assertArrayEquals(new float[]{1, 2, 3, 4, 5, 6, 7, 8}, result.toFloatArray(), 1e-12f);
+        // WHY: correct contraction is result[m,n] = sum_a x[a,m] * y[a,n]
+        // (numpy: einsum('am,an->mn', x, I)). With y = I this yields x[n,m],
+        // i.e. the TRANSPOSE of each sample's [A,M] slice — not x itself.
+        // x[0]=[[1,2],[3,4]] → [[1,3],[2,4]]; x[1]=[[5,6],[7,8]] → [[5,7],[6,8]].
+        // (The old expected {1,2,3,4,...} assumed the 'ma,an->mn' matmul reading.)
+        assertArrayEquals(new float[]{1, 3, 2, 4, 5, 7, 6, 8}, result.toFloatArray(), 1e-12f);
     }
 
     // ==================== 7. batch context preserved downstream ====================

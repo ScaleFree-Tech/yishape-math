@@ -1,5 +1,7 @@
 package com.yishape.lab.math.ml;
 
+import com.yishape.lab.util.YishapeLogger;
+
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -30,6 +32,8 @@ import java.util.Map;
  * @since 0.6.0
  */
 public class YsdArchive {
+
+    private static final YishapeLogger log = YishapeLogger.getLogger(YsdArchive.class);
 
     public static final int YSD_VERSION = 3;
 
@@ -144,6 +148,15 @@ public class YsdArchive {
     // 第七层：模型卡片
     private Map<String, Object> modelCard;
 
+    /**
+     * Load-completeness tracking (item 67). {@link #createEmpty()} marks the archive as
+     * coming from disk; any manifest-only setter marks {@link #manifestSeen}. A loaded
+     * archive without a manifest is incomplete and must not stay silent.
+     */
+    private boolean loadedFromDisk;
+    private boolean manifestSeen;
+    private boolean incompleteWarned;
+
     // ==================== Factory ====================
 
     /** Create an empty archive with the current timestamp. */
@@ -155,25 +168,63 @@ public class YsdArchive {
 
     /** Create an empty archive (used internally by YsdFormat when loading). */
     static YsdArchive createEmpty() {
-        return new YsdArchive();
+        YsdArchive a = new YsdArchive();
+        a.loadedFromDisk = true;
+        return a;
     }
 
     private YsdArchive() {}
 
+    /**
+     * Records that a {@code ysd.json} manifest was present during load. Called both
+     * when {@code YsdFormat.parseManifestInto} starts (the entry itself is the
+     * evidence) and by individual manifest-field setters.
+     */
+    YsdArchive noteManifestField() {
+        this.manifestSeen = true;
+        return this;
+    }
+
+    /**
+     * Warn at most once if this archive was loaded from disk but is incomplete:
+     * no {@code ysd.json} entry, and/or no {@code module} class.
+     *
+     * <p>Hooked into the accessors the lenient load paths already call
+     * ({@link #moduleClass()} for {@code ISerializableModel.load(path)},
+     * {@link #getMeta} for {@code fromYsd}, {@link #toString}). Load still returns
+     * whatever it could read — silence is removed, policy is unchanged.</p>
+     */
+    public void warnIfIncomplete() {
+        if (!loadedFromDisk || incompleteWarned) {
+            return;
+        }
+        incompleteWarned = true;
+        if (!manifestSeen) {
+            log.warn("YSD load: no ysd.json manifest entry in archive — lenient load is incomplete (params={})",
+                    params.keySet());
+        }
+        if (moduleClass == null) {
+            log.warn("YSD load: module class not set after load (absent from manifest or no manifest); caller must construct the model explicitly");
+        }
+    }
+
     // ==================== Setters (builder-style) ====================
 
     public YsdArchive setYsdVersion(int version) {
+        noteManifestField();
         this.ysdVersion = version;
         return this;
     }
 
     /** Set the module class name (informational, not used for reflection construction). */
     public YsdArchive setModuleClass(String moduleClass) {
+        noteManifestField();
         this.moduleClass = moduleClass;
         return this;
     }
 
     public YsdArchive setCreated(String created) {
+        noteManifestField();
         this.created = created;
         return this;
     }
@@ -207,6 +258,7 @@ public class YsdArchive {
 
     /** Replace all metadata at once. */
     public YsdArchive setMetadata(Map<String, Object> meta) {
+        noteManifestField();
         this.metadata.clear();
         if (meta != null) {
             this.metadata.putAll(meta);
@@ -234,42 +286,49 @@ public class YsdArchive {
 
     /** Set the model type (e.g., IMAGE_CLASSIFICATION, OBJECT_DETECTION). */
     public YsdArchive setModelType(ModelType modelType) {
+        noteManifestField();
         this.modelType = modelType;
         return this;
     }
 
     /** Set the data type for model parameters (e.g., FLOAT32, BF16). */
     public YsdArchive setDataType(DataType dataType) {
+        noteManifestField();
         this.dataType = dataType;
         return this;
     }
 
     /** Set the input tensor shape (e.g., [1,3,224,224] for image classification). */
     public YsdArchive setInputShape(int[] inputShape) {
+        noteManifestField();
         this.inputShape = inputShape;
         return this;
     }
 
     /** Set the output tensor shape (e.g., [1,1000] for classification). */
     public YsdArchive setOutputShape(int[] outputShape) {
+        noteManifestField();
         this.outputShape = outputShape;
         return this;
     }
 
     /** Set the input tensor type (e.g., IMAGE, TEXT, AUDIO). */
     public YsdArchive setInputType(TensorType inputType) {
+        noteManifestField();
         this.inputType = inputType;
         return this;
     }
 
     /** Set the output tensor type (e.g., CLASS, BBOX, VECTOR). */
     public YsdArchive setOutputType(TensorType outputType) {
+        noteManifestField();
         this.outputType = outputType;
         return this;
     }
 
     /** Set the preprocessing configuration (e.g., normalization, resize). */
     public YsdArchive setPreprocessing(Map<String, Object> preprocessing) {
+        noteManifestField();
         this.preprocessing = preprocessing;
         return this;
     }
@@ -280,38 +339,39 @@ public class YsdArchive {
 
     /** Set model identity. */
     public YsdArchive setIdentity(String name, String version) {
+        noteManifestField();
         this.identityName = name;
         this.identityVersion = version;
         return this;
     }
 
-    public YsdArchive setIdentityAuthor(String author) { this.identityAuthor = author; return this; }
-    public YsdArchive setIdentityLicense(String license) { this.identityLicense = license; return this; }
-    public YsdArchive setIdentityDescription(String desc) { this.identityDescription = desc; return this; }
-    public YsdArchive setIdentityTags(String[] tags) { this.identityTags = tags; return this; }
-    public YsdArchive setIdentityHomepage(String url) { this.identityHomepage = url; return this; }
-    public YsdArchive setIdentityPaper(String url) { this.identityPaper = url; return this; }
+    public YsdArchive setIdentityAuthor(String author) { noteManifestField(); this.identityAuthor = author; return this; }
+    public YsdArchive setIdentityLicense(String license) { noteManifestField(); this.identityLicense = license; return this; }
+    public YsdArchive setIdentityDescription(String desc) { noteManifestField(); this.identityDescription = desc; return this; }
+    public YsdArchive setIdentityTags(String[] tags) { noteManifestField(); this.identityTags = tags; return this; }
+    public YsdArchive setIdentityHomepage(String url) { noteManifestField(); this.identityHomepage = url; return this; }
+    public YsdArchive setIdentityPaper(String url) { noteManifestField(); this.identityPaper = url; return this; }
 
     /** Set the framework that trained this model. */
-    public YsdArchive setFramework(String framework) { this.framework = framework; return this; }
+    public YsdArchive setFramework(String framework) { noteManifestField(); this.framework = framework; return this; }
 
     /** Set v3 input schema array. Each entry: {name, type, shape, dtype, semantic, optional, ...}. */
-    public YsdArchive setInputs(java.util.List<Map<String, Object>> inputs) { this.inputs = inputs; return this; }
+    public YsdArchive setInputs(java.util.List<Map<String, Object>> inputs) { noteManifestField(); this.inputs = inputs; return this; }
 
     /** Set v3 output schema array. Each entry: {name, type, shape, dtype, semantic, labels, ...}. */
-    public YsdArchive setOutputs(java.util.List<Map<String, Object>> outputs) { this.outputs = outputs; return this; }
+    public YsdArchive setOutputs(java.util.List<Map<String, Object>> outputs) { noteManifestField(); this.outputs = outputs; return this; }
 
     /** Set model dependencies. */
-    public YsdArchive setDependencies(java.util.List<Map<String, Object>> deps) { this.dependencies = deps; return this; }
+    public YsdArchive setDependencies(java.util.List<Map<String, Object>> deps) { noteManifestField(); this.dependencies = deps; return this; }
 
     /** Set pipeline definition. */
-    public YsdArchive setPipeline(Map<String, Object> pipeline) { this.pipeline = pipeline; return this; }
+    public YsdArchive setPipeline(Map<String, Object> pipeline) { noteManifestField(); this.pipeline = pipeline; return this; }
 
     /** Set inference capabilities. */
-    public YsdArchive setCapabilities(Map<String, Object> caps) { this.capabilities = caps; return this; }
+    public YsdArchive setCapabilities(Map<String, Object> caps) { noteManifestField(); this.capabilities = caps; return this; }
 
     /** Set model card (documentation, metrics, changelog). */
-    public YsdArchive setModelCard(Map<String, Object> card) { this.modelCard = card; return this; }
+    public YsdArchive setModelCard(Map<String, Object> card) { noteManifestField(); this.modelCard = card; return this; }
 
     // ══════════════════════════════════════════════════════════
     // v3 新增 Getters
@@ -347,8 +407,9 @@ public class YsdArchive {
         return ysdVersion;
     }
 
-    /** The module class name (informational). */
+    /** The module class name (informational). Also surfaces incomplete-load warnings. */
     public String moduleClass() {
+        warnIfIncomplete();
         return moduleClass;
     }
 
@@ -378,12 +439,24 @@ public class YsdArchive {
 
     /**
      * Get a typed value from metadata.
-     * @param key  the key
-     * @param type the expected type
-     * @return the value, or null if not present or type mismatch
+     *
+     * <p>Side effect: calls {@link #warnIfIncomplete()} (may log a one-time WARN when
+     * this archive was loaded without a {@code ysd.json} entry or without a module
+     * class).</p>
+     *
+     * <p>Matching is exact ({@link Class#isInstance}); there is no numeric widening.
+     * JSON-parsed numbers arrive as {@code Integer}, {@code Long}, or {@code Double}
+     * depending on magnitude and format, so request {@code Number.class} when the
+     * concrete numeric type is not known.</p>
+     *
+     * @param key  the metadata key
+     * @param type the expected runtime type
+     * @return the value, or null if the key is absent, the stored value is null,
+     *         or its runtime type is not an instance of {@code type}
      */
     @SuppressWarnings("unchecked")
     public <T> T getMeta(String key, Class<T> type) {
+        warnIfIncomplete();
         Object v = metadata.get(key);
         if (v != null && type.isInstance(v)) {
             return (T) v;
@@ -460,6 +533,7 @@ public class YsdArchive {
 
     @Override
     public String toString() {
+        warnIfIncomplete();
         return "YsdArchive{version=" + ysdVersion
                 + ", class=" + moduleClass
                 + ", params=" + params.size()

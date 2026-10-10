@@ -16,7 +16,7 @@ import java.util.List;
 /**
  * GPU graph-level execution. Exports the autodiff graph to JSON,
  * executes on GPU via wgpu, and applies gradients to leaf nodes.
- * Mirrors {@link HpcGraphExecutor} but delegates to GPU runtime.
+ * （HPC 图执行后端已随 HPC DL 裁撤删除 2026-10-01，本类为唯一 native 图执行路径。）
  */
 public final class GpuGraphExecutor {
 
@@ -98,7 +98,7 @@ public final class GpuGraphExecutor {
      */
     private static final HashSet<String> TENSOR_SUPPORTED_OPS = new HashSet<>(GraphOpSchema.Gpu.SUPPORTED);
 
-    // --- GPU binary skeleton cache (per-thread, same pattern as HpcGraphExecutor) ---
+    // --- GPU binary skeleton cache (per-thread) ---
     private static final ThreadLocal<GpuCacheEntry> GPU_CACHE =
         ThreadLocal.withInitial(GpuCacheEntry::new);
 
@@ -1061,7 +1061,7 @@ public final class GpuGraphExecutor {
         GPU_COOLDOWN_WARNED = false;
     }
 
-    // ── Binary execution with skeleton cache (same pattern as HpcGraphExecutor) ──
+    // ── Binary execution with skeleton cache ──
 
     /**
      * Full serialization: serialize fresh via {@link TensorBinaryProtocol#serializeGraph}.

@@ -105,7 +105,7 @@ public class RereOnlineAdadelta implements IOnlineOptimizer {
         float[] p = ((com.yishape.lab.math.linalg.IFloatVector) currentParams).getData();
         float[] egArr = ((com.yishape.lab.math.linalg.IFloatVector) EGradSq).getData();
         float[] edArr = ((com.yishape.lab.math.linalg.IFloatVector) EDeltaSq).getData();
-        float[] g = ((com.yishape.lab.math.linalg.IFloatVector) gradient).getData();
+        float[] g = OptimizerParams.floatDataOf(gradient);
         int n = p.length;
 
         float[] newEGradSq = new float[n];

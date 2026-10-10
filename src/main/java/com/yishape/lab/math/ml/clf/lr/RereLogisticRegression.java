@@ -391,46 +391,15 @@ public class RereLogisticRegression implements IClassifier, IGradientFunction, I
             trainWithOptimizer();
         }
 
-        // 标记模型已训练
-        this.isTrained = true;
-
-        // 计算最终损失和性能指标
-        double finalLoss = computeObjective(createParameterVector());
-
-        // 创建结果对象
-        this.result = new LRResult();
-        if (isBinaryClassification) {
-            result.setWeights(weights.getRow(0));
-            result.setBias(Linalg.vector(new double[]{(double) bias.get(0)}));
-        } else {
-            result.setWeights(weights.flatten());
-            result.setBias(bias);
-        }
-        result.setLoss(finalLoss);
-        result.setLabelMapping(labelMapping);
-        result.setReverseLabelMapping(reverseLabelMapping);
-        result.setNumClasses(numClasses);
-        result.setBinaryClassification(isBinaryClassification);
-
-        // 计算训练准确率
-        String[] trainPreds = predictBatch(trainingFeatures);
-        double trainAcc = 0;
-        for (int i = 0; i < trainingLabels.length; i++) {
-            if (reverseLabelMapping.get(trainingLabels[i]).equals(trainPreds[i])) {
-                trainAcc++;
-            }
-        }
-        result.setTrainAccuracy(trainAcc / trainingLabels.length);
-
-        // 计算评估指标
-        this.metrics = ClassificationMetrics.compute(this, trainingFeatures, labels);
+        // 标记模型已训练并填充结果/指标（与 fit() 共用同一收尾逻辑）
+        finalizeFitState(labels);
 
         // 输出训练摘要
         log.debug("=== 逻辑回归训练完成 ===");
         log.debug("模型类型: " + getModelTypeDescription());
         log.debug("特征维度: " + featureDimension);
         log.debug("训练样本数: " + trainingFeatures.getRowNum());
-        log.debug("最终损失: " + String.format("%.6f", finalLoss));
+        log.debug("最终损失: " + String.format("%.6f", result.getLoss()));
         log.debug("正则化: " + getRegularizationDescription());
         log.debug("特征归一化: " + (standardizeFeatures ? "启用" : "禁用"));
         log.debug("类别权重: " + (classWeights != null ? "启用" : "禁用"));
@@ -552,8 +521,52 @@ public class RereLogisticRegression implements IClassifier, IGradientFunction, I
             this.bias = Linalg.vector(bData);
         }
 
-        this.isTrained = true;
+        // Populate LRResult + ClassificationMetrics (item 19): previously only the legacy
+        // fitWithManualGradient path filled these, leaving getResult()/getMetrics() null after fit().
+        finalizeFitState(labels);
         return this;
+    }
+
+    /**
+     * Shared post-training finalization for both {@link #fit} and {@link #fitWithManualGradient}.
+     * Single source for: {@code isTrained}, {@link LRResult} (weights/bias/loss/accuracy/label maps)
+     * and {@link ClassificationMetrics}. Reads {@code this.weights}/{@code this.bias} already
+     * mapped by the caller into the binary row / multiclass-matrix representation — both paths
+     * (AD float-tensor and legacy numeric) normalize into that representation before calling here.
+     */
+    private void finalizeFitState(String[] labels) {
+        this.isTrained = true;
+
+        // 计算最终损失和性能指标
+        double finalLoss = computeObjective(createParameterVector());
+
+        // 创建结果对象
+        this.result = new LRResult();
+        if (isBinaryClassification) {
+            result.setWeights(weights.getRow(0));
+            result.setBias(Linalg.vector(new double[]{(double) bias.get(0)}));
+        } else {
+            result.setWeights(weights.flatten());
+            result.setBias(bias);
+        }
+        result.setLoss(finalLoss);
+        result.setLabelMapping(labelMapping);
+        result.setReverseLabelMapping(reverseLabelMapping);
+        result.setNumClasses(numClasses);
+        result.setBinaryClassification(isBinaryClassification);
+
+        // 计算训练准确率
+        String[] trainPreds = predictBatch(trainingFeatures);
+        double trainAcc = 0;
+        for (int i = 0; i < trainingLabels.length; i++) {
+            if (reverseLabelMapping.get(trainingLabels[i]).equals(trainPreds[i])) {
+                trainAcc++;
+            }
+        }
+        result.setTrainAccuracy(trainAcc / trainingLabels.length);
+
+        // 计算评估指标
+        this.metrics = ClassificationMetrics.compute(this, trainingFeatures, labels);
     }
 
     private IDiffVector addRegularization(IDiffVector dataLoss, IDiffVector w) {

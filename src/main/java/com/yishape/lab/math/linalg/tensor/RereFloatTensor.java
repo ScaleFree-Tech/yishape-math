@@ -735,6 +735,16 @@ public class RereFloatTensor implements IFloatTensor {
         return elementWiseBinary(other, (a, b) -> a / b);
     }
 
+    /**
+     * Materialize any {@link IFloatTensor} as a {@link RereFloatTensor}.
+     * Foreign impls ({@code ConstantDiffTensor}, other wrappers) return themselves
+     * from {@code broadcastTo}, so a raw cast would CCE — copy their raw data once.
+     */
+    private static RereFloatTensor asRereFloatTensor(IFloatTensor t) {
+        return t instanceof RereFloatTensor rt ? rt
+            : new RereFloatTensor(t.toFloatArray(), t.shape());
+    }
+
     private IFloatTensor elementWiseBinary(IFloatTensor other, FloatBinaryOp op) {
         int[] shapeA = shape();
         int[] shapeB = other.shape();
@@ -744,9 +754,9 @@ public class RereFloatTensor implements IFloatTensor {
         float[] result = new float[Math.toIntExact(total)];
         int rank = resultShape.length;
 
-        // 对齐两个输入到结果秩
-        RereFloatTensor aAligned = (RereFloatTensor) broadcastTo(resultShape);
-        RereFloatTensor bAligned = (RereFloatTensor) other.broadcastTo(resultShape);
+        // 对齐两个输入到结果秩（foreign IFloatTensor 先物化，避免盲转 RereFloatTensor）
+        RereFloatTensor aAligned = asRereFloatTensor(broadcastTo(resultShape));
+        RereFloatTensor bAligned = asRereFloatTensor(other.broadcastTo(resultShape));
 
         for (long i = 0; i < total; i++) {
             long remaining = i;
@@ -1199,7 +1209,7 @@ public class RereFloatTensor implements IFloatTensor {
         // internal array directly. FloatFlatGemm only reads a,b (never mutates).
         float[] aFlat = (isContiguous() && offset == 0 && data.length == totalSize())
             ? data : toContiguousFlat();
-        RereFloatTensor rt = (RereFloatTensor) other;
+        RereFloatTensor rt = asRereFloatTensor(other);
         float[] bFlat = (rt.isContiguous() && rt.offset == 0 && rt.data.length == rt.totalSize())
             ? rt.data : rt.toContiguousFlat();
         float[] result = FloatFlatGemm.flatMmul(aFlat, m, k, bFlat, n);
@@ -1239,12 +1249,13 @@ public class RereFloatTensor implements IFloatTensor {
         for (int bd : batchShape) batchTotal *= bd;
         float[] result = new float[Math.toIntExact(batchTotal * m * n)];
 
-        boolean bothContig = isContiguous() && other.isContiguous()
-            && offset == 0 && ((RereFloatTensor) other).offset == 0;
+        RereFloatTensor otherRt = asRereFloatTensor(other);
+        boolean bothContig = isContiguous() && otherRt.isContiguous()
+            && offset == 0 && otherRt.offset == 0;
         if (bothContig && batchTotal > 0) {
             // Share internal arrays (no clone) — FloatFlatGemm.flatMmul only reads a,b.
             float[] aFull = data;
-            float[] bFull = ((RereFloatTensor) other).data;
+            float[] bFull = otherRt.data;
             for (long b = 0; b < batchTotal; b++) {
                 long aOffL = b * m * k;
                 long bOffL = b * k * n;
@@ -1265,8 +1276,7 @@ public class RereFloatTensor implements IFloatTensor {
                     for (int j = 0; j < n; j++) {
                         float sum = 0;
                         for (int t = 0; t < k; t++) {
-                            RereFloatTensor otherRDT = (RereFloatTensor) other;
-                            sum += getWithBatch(b, batchShape, i, t) * otherRDT.getWithBatch(b, batchShape, t, j);
+                            sum += getWithBatch(b, batchShape, i, t) * otherRt.getWithBatch(b, batchShape, t, j);
                         }
                         result[off + i * n + j] = sum;
                     }
@@ -1857,8 +1867,9 @@ public class RereFloatTensor implements IFloatTensor {
     @Override
     public IFloatTensor add_(IFloatTensor other) {
         int n = (int) totalSize();
+        RereFloatTensor o = asRereFloatTensor(other);
         for (int i = 0; i < n; i++) {
-            linearSet(i, linearGet(i) + ((RereFloatTensor) other).linearGet(i));
+            linearSet(i, linearGet(i) + o.linearGet(i));
         }
         return this;
     }
@@ -1866,8 +1877,9 @@ public class RereFloatTensor implements IFloatTensor {
     @Override
     public IFloatTensor sub_(IFloatTensor other) {
         int n = (int) totalSize();
+        RereFloatTensor o = asRereFloatTensor(other);
         for (int i = 0; i < n; i++) {
-            linearSet(i, linearGet(i) - ((RereFloatTensor) other).linearGet(i));
+            linearSet(i, linearGet(i) - o.linearGet(i));
         }
         return this;
     }
@@ -1875,8 +1887,9 @@ public class RereFloatTensor implements IFloatTensor {
     @Override
     public IFloatTensor mul_(IFloatTensor other) {
         int n = (int) totalSize();
+        RereFloatTensor o = asRereFloatTensor(other);
         for (int i = 0; i < n; i++) {
-            linearSet(i, linearGet(i) * ((RereFloatTensor) other).linearGet(i));
+            linearSet(i, linearGet(i) * o.linearGet(i));
         }
         return this;
     }
@@ -1884,8 +1897,9 @@ public class RereFloatTensor implements IFloatTensor {
     @Override
     public IFloatTensor div_(IFloatTensor other) {
         int n = (int) totalSize();
+        RereFloatTensor o = asRereFloatTensor(other);
         for (int i = 0; i < n; i++) {
-            linearSet(i, linearGet(i) / ((RereFloatTensor) other).linearGet(i));
+            linearSet(i, linearGet(i) / o.linearGet(i));
         }
         return this;
     }
@@ -1954,8 +1968,9 @@ public class RereFloatTensor implements IFloatTensor {
             throw new IllegalArgumentException("copy_ size mismatch");
         }
         int n = (int) totalSize();
+        RereFloatTensor o = asRereFloatTensor(src);
         for (int i = 0; i < n; i++) {
-            linearSet(i, ((RereFloatTensor) src).linearGet(i));
+            linearSet(i, o.linearGet(i));
         }
         return this;
     }

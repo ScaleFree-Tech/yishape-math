@@ -1,10 +1,15 @@
 package com.yishape.lab.math.signal;
 
 import com.yishape.lab.math.linalg.IVector;
-import com.yishape.lab.math.signal.factory.SignalProcessorFactory;
+import com.yishape.lab.math.signal.filter.BandStopFilter;
+import com.yishape.lab.math.signal.filter.BandpassFilter;
 import com.yishape.lab.math.signal.filter.ButterworthFilter;
 import com.yishape.lab.math.signal.filter.GaussianFilter;
 import com.yishape.lab.math.signal.filter.ISignalFilter;
+import com.yishape.lab.math.signal.filter.KalmanFilter;
+import com.yishape.lab.math.signal.filter.MedianFilter;
+import com.yishape.lab.math.signal.filter.MovingAverageFilter;
+import com.yishape.lab.math.signal.filter.WienerFilter;
 
 /**
  * 信号滤波包装器 / Signal Filtering Wrapper.
@@ -14,8 +19,8 @@ public class FiltWrapper {
 
     public IVector<Double> movingAverage(IVector<Double> signal, int windowSize) {
         try {
-            ISignalFilter<Double> filter = SignalProcessorFactory.getInstance().createFilter("movingaverage");
-            return filter.process(signal);
+            MovingAverageFilter filter = new MovingAverageFilter(windowSize);
+            return filter.filter(signal);
         } catch (Exception e) {
             throw new RuntimeException("Failed to apply moving average filter", e);
         }
@@ -23,8 +28,8 @@ public class FiltWrapper {
 
     public IVector<Double> medianFilter(IVector<Double> signal, int windowSize) {
         try {
-            ISignalFilter<Double> filter = SignalProcessorFactory.getInstance().createFilter("median");
-            return filter.process(signal);
+            MedianFilter filter = new MedianFilter(windowSize);
+            return filter.filter(signal);
         } catch (Exception e) {
             throw new RuntimeException("Failed to apply median filter", e);
         }
@@ -69,8 +74,8 @@ public class FiltWrapper {
 
     public IVector<Double> bandPass(IVector<Double> signal, double lowFreq, double highFreq, double samplingRate, int order) {
         try {
-            ISignalFilter<Double> filter = SignalProcessorFactory.getInstance().createFilter("bandpass");
-            return filter.process(signal);
+            BandpassFilter filter = new BandpassFilter(order, lowFreq, highFreq, samplingRate);
+            return filter.filter(signal);
         } catch (Exception e) {
             throw new RuntimeException("Failed to apply bandpass filter", e);
         }
@@ -78,8 +83,8 @@ public class FiltWrapper {
 
     public IVector<Double> kalmanFilter(IVector<Double> signal, double processNoiseVariance, double measurementNoiseVariance) {
         try {
-            ISignalFilter<Double> filter = SignalProcessorFactory.getInstance().createFilter("kalman");
-            return filter.process(signal);
+            KalmanFilter filter = new KalmanFilter(processNoiseVariance, measurementNoiseVariance);
+            return filter.filter(signal);
         } catch (Exception e) {
             throw new RuntimeException("Failed to apply Kalman filter", e);
         }
@@ -87,8 +92,8 @@ public class FiltWrapper {
 
     public IVector<Double> wienerFilter(IVector<Double> signal, double signalPower, double noisePower, int filterLength) {
         try {
-            ISignalFilter<Double> filter = SignalProcessorFactory.getInstance().createFilter("wiener");
-            return filter.process(signal);
+            WienerFilter filter = new WienerFilter(signalPower, noisePower, filterLength);
+            return filter.filter(signal);
         } catch (Exception e) {
             throw new RuntimeException("Failed to apply Wiener filter", e);
         }
@@ -96,8 +101,8 @@ public class FiltWrapper {
 
     public IVector<Double> bandStop(IVector<Double> signal, double lowFreq, double highFreq, double samplingRate, int order) {
         try {
-            ISignalFilter<Double> filter = SignalProcessorFactory.getInstance().createFilter("bandstop");
-            return filter.process(signal);
+            BandStopFilter filter = new BandStopFilter(order, lowFreq, highFreq, samplingRate);
+            return filter.filter(signal);
         } catch (Exception e) {
             throw new RuntimeException("Failed to apply band-stop filter", e);
         }

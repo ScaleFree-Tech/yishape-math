@@ -5,6 +5,7 @@ import com.yishape.lab.math.linalg.Linalg;
 import com.yishape.lab.math.linalg.IMatrix;
 import com.yishape.lab.math.signal.core.Complex;
 import com.yishape.lab.math.signal.core.RereFFT;
+import com.yishape.lab.util.YishapeLogger;
 
 /**
  * 小波分析类 / Wavelet Analysis Class
@@ -23,6 +24,8 @@ import com.yishape.lab.math.signal.core.RereFFT;
  * @since 1.0
  */
 public class WaveletAnalysis {
+
+    private static final YishapeLogger log = YishapeLogger.getLogger(WaveletAnalysis.class);
 
     /**
      * 小波类型枚举 / Wavelet Type Enum
@@ -136,75 +139,186 @@ public class WaveletAnalysis {
     /**
      * 离散小波变换 (DWT) / Discrete Wavelet Transform (DWT)
      * <p>
-     * 计算信号的离散小波变换，使用Mallat算法。
-     * Calculate discrete wavelet transform of signal using Mallat algorithm.
+     * 计算信号的离散小波变换，使用Mallat算法（周期化正交 QMF 滤波器组）。
+     * 每层输出长度为 {@code ceil(m/2)}（m 为该层输入长度）；若 m 为奇数，先按周期化
+     * 边界复制末样本补齐到偶数再做圆周卷积。该长度规则是可逆的：
+     * {@code m_0 = n}，{@code m_{j+1} = ceil(m_j / 2)}，IDWT 据此裁剪回原始长度。
+     * </p>
+     * <p>
+     * Calculate discrete wavelet transform of signal using the Mallat algorithm
+     * (periodized orthogonal QMF filter bank). Each level outputs {@code ceil(m/2)}
+     * samples; odd-length inputs are extended to even length by replicating the last
+     * sample before circular convolution. This length rule is invertible, so IDWT
+     * recovers the exact original length for every n.
      * </p>
      *
      * @param signal 输入信号向量 / Input signal vector
      * @param waveletType 小波类型 / Wavelet type
      * @param levels 分解层数 / Number of decomposition levels
-     * @param param 小波参数 / Wavelet parameter
+     * @param param 小波参数 / Wavelet parameter (Daubechies order when type is DAUBECHIES)
      * @return 小波系数 / Wavelet coefficients
      */
-    public static WaveletCoefficients discreteWaveletTransform(IVector<Double> signal, WaveletType waveletType, 
+    public static WaveletCoefficients discreteWaveletTransform(IVector<Double> signal, WaveletType waveletType,
                                                              int levels, double param) {
+        if (signal == null) {
+            throw new IllegalArgumentException("signal must not be null");
+        }
         if (levels <= 0) {
             throw new IllegalArgumentException("分解层数必须大于0");
         }
-        
+        if (signal.length() < 1) {
+            throw new IllegalArgumentException("signal must contain at least one sample");
+        }
+
+        // filters do not depend on the level — fetch once (and warn once on fallback)
+        WaveletFilters filters = getWaveletFilters(waveletType, param);
+        int originalLength = signal.length();
+
         IVector<Double> currentSignal = signal.copy();
         @SuppressWarnings("unchecked")
         IVector<Double>[] details = new IVector[levels];
-        
+
         // 逐层分解 / Decompose level by level
         for (int level = 0; level < levels; level++) {
-            WaveletFilters filters = getWaveletFilters(waveletType, param);
-            
             // 滤波和下采样 / Filter and downsample
             IVector<Double> approximation = convolveAndDownsample(currentSignal, filters.lowPass);
             IVector<Double> detail = convolveAndDownsample(currentSignal, filters.highPass);
-            
+
             details[level] = detail;
             currentSignal = approximation;
         }
-        
-        return new WaveletCoefficients(currentSignal, details, levels);
+
+        return new LengthTaggedCoefficients(currentSignal, details, levels, originalLength);
     }
 
     /**
      * 小波逆变换 (IDWT) / Inverse Discrete Wavelet Transform (IDWT)
      * <p>
-     * 从小波系数重建原始信号。
-     * Reconstruct original signal from wavelet coefficients.
+     * 从小波系数完美重建原始信号（正交 QMF 滤波器组，误差为机器精度级别）。
+     * 合成滤波器是分析滤波器的时间反转；重建结果裁剪回分解时的原始长度。
+     * </p>
+     * <p>
+     * Reconstruct the original signal from wavelet coefficients (orthogonal QMF
+     * filter bank, perfect reconstruction to machine precision). The synthesis
+     * filters are the time-reversed analysis filters; the result is cropped back
+     * to the pre-decomposition signal length.
+     * </p>
+     *
+     * @param coefficients 小波系数 / Wavelet coefficients
+     * @param waveletType 小波类型 / Wavelet type
+     * @param param 小波参数 / Wavelet parameter (Daubechies order when type is DAUBECHIES)
+     * @return 重建的信号 / Reconstructed signal
+     */
+    public static IVector<Double> inverseDiscreteWaveletTransform(WaveletCoefficients coefficients,
+                                                                WaveletType waveletType, double param) {
+        return inverseDiscreteWaveletTransform(coefficients, waveletType, param,
+                originalLengthOf(coefficients));
+    }
+
+    /**
+     * 小波逆变换（显式指定分解前信号长度）/ IDWT with an explicit pre-decomposition
+     * signal length.
+     * <p>
+     * 用于重建子带组合（例如只用近似系数重建趋势、只用部分细节系数重建季节项），
+     * 此时系数对象不是 {@link #discreteWaveletTransform} 返回的带标签实例。
+     * 也可用于调用方自行构造的系数集合。
+     * </p>
+     * <p>
+     * Used to reconstruct sub-band combinations (e.g. trend from the approximation
+     * alone, seasonality from a subset of the detail bands) where the coefficient
+     * object is not the tagged instance returned by
+     * {@link #discreteWaveletTransform}. Also usable for caller-built coefficient sets.
      * </p>
      *
      * @param coefficients 小波系数 / Wavelet coefficients
      * @param waveletType 小波类型 / Wavelet type
      * @param param 小波参数 / Wavelet parameter
-     * @return 重建的信号 / Reconstructed signal
+     * @param signalLength 分解前信号长度 / Pre-decomposition signal length
+     * @return 重建的信号（长度为 {@code signalLength}）/ Reconstructed signal of length {@code signalLength}
      */
-    public static IVector<Double> inverseDiscreteWaveletTransform(WaveletCoefficients coefficients, 
-                                                                WaveletType waveletType, double param) {
+    public static IVector<Double> inverseDiscreteWaveletTransform(WaveletCoefficients coefficients,
+                                                                WaveletType waveletType, double param,
+                                                                int signalLength) {
+        if (coefficients == null) {
+            throw new IllegalArgumentException("coefficients must not be null");
+        }
+        if (signalLength < 1) {
+            throw new IllegalArgumentException("signalLength must be >= 1, got " + signalLength);
+        }
+        WaveletFilters filters = getWaveletFilters(waveletType, param);
+        int[] levelIn = levelInputLengths(signalLength, coefficients.levels);
+
         IVector<Double> currentSignal = coefficients.approximation;
-        
+
         // 逐层重建 / Reconstruct level by level
         for (int level = coefficients.levels - 1; level >= 0; level--) {
-            WaveletFilters filters = getWaveletFilters(waveletType, param);
-            
-            // 上采样和滤波 / Upsample and filter
+            IVector<Double> detailBand = coefficients.details[level];
+            if (detailBand == null) {
+                throw new IllegalArgumentException("details[" + level + "] must not be null");
+            }
+            if (currentSignal.length() != detailBand.length()) {
+                throw new IllegalArgumentException(
+                    "approximation/detail length mismatch at level " + level
+                    + ": " + currentSignal.length() + " vs " + detailBand.length());
+            }
+
+            // 上采样和滤波 / Upsample and filter (each branch yields 2k samples)
             IVector<Double> upsampledApprox = upsampleAndConvolve(currentSignal, filters.lowPassRecon);
-            IVector<Double> upsampledDetail = upsampleAndConvolve(coefficients.details[level], filters.highPassRecon);
-            
-            // 确保两个向量长度一致 / Ensure both vectors have the same length
-            int minLength = Math.min(upsampledApprox.length(), upsampledDetail.length());
-            upsampledApprox = upsampledApprox.slice(0, minLength);
-            upsampledDetail = upsampledDetail.slice(0, minLength);
-            
+            IVector<Double> upsampledDetail = upsampleAndConvolve(detailBand, filters.highPassRecon);
+
             // 合并近似和细节系数 / Combine approximation and detail coefficients
-            currentSignal = upsampledApprox.add(upsampledDetail);
+            IVector<Double> combined = upsampledApprox.add(upsampledDetail);
+
+            // 裁剪回本层输入长度（撤销奇数长度的周期化补齐）/ Crop back to this
+            // level's input length (undo the periodized even-length extension)
+            int target = levelIn[level];
+            currentSignal = combined.length() > target ? combined.slice(0, target) : combined;
         }
-        
+
         return currentSignal;
+    }
+
+    /**
+     * 逐层输入长度：m_0 = n，m_{j+1} = ceil(m_j / 2)。
+     * Per-level input lengths: m_0 = n, m_{j+1} = ceil(m_j / 2). Inverse of the
+     * analysis length rule in {@link #convolveAndDownsample}.
+     */
+    private static int[] levelInputLengths(int signalLength, int levels) {
+        int[] lens = new int[levels + 1];
+        lens[0] = signalLength;
+        for (int j = 0; j < levels; j++) {
+            lens[j + 1] = (lens[j] + 1) / 2;
+        }
+        return lens;
+    }
+
+    /**
+     * 分解前信号长度。携带标签的系数（由 {@link #discreteWaveletTransform} 产生）
+     * 直接读取；未携带标签时假定无奇数补齐（原长度为 2^levels 的整数倍）。
+     * Pre-decomposition signal length. Tagged coefficients (produced by
+     * {@link #discreteWaveletTransform}) carry it directly; untagged ones assume no
+     * odd-length extension occurred (original length was a multiple of 2^levels).
+     */
+    private static int originalLengthOf(WaveletCoefficients coefficients) {
+        if (coefficients instanceof LengthTaggedCoefficients tagged) {
+            return tagged.signalLength;
+        }
+        return coefficients.approximation.length() << coefficients.levels;
+    }
+
+    /**
+     * 携带分解前信号长度的小波系数 / Wavelet coefficients carrying the pre-decomposition
+     * signal length, so IDWT can crop an odd-length input back to its exact size.
+     * Private to keep the public {@link WaveletCoefficients} surface unchanged.
+     */
+    private static final class LengthTaggedCoefficients extends WaveletCoefficients {
+        final int signalLength;
+
+        LengthTaggedCoefficients(IVector<Double> approximation, IVector<Double>[] details,
+                                int levels, int signalLength) {
+            super(approximation, details, levels);
+            this.signalLength = signalLength;
+        }
     }
 
     /**
@@ -476,13 +590,17 @@ public class WaveletAnalysis {
 
     /**
      * 小波滤波器结构 / Wavelet Filters Structure
+     * <p>
+     * 正交 QMF 滤波器组：合成滤波器是分析滤波器的时间反转。
+     * Orthogonal QMF bank: the synthesis filters are the time-reversed analysis filters.
+     * </p>
      */
     private static class WaveletFilters {
         double[] lowPass;
         double[] highPass;
         double[] lowPassRecon;
         double[] highPassRecon;
-        
+
         WaveletFilters(double[] lowPass, double[] highPass, double[] lowPassRecon, double[] highPassRecon) {
             this.lowPass = lowPass;
             this.highPass = highPass;
@@ -493,6 +611,19 @@ public class WaveletAnalysis {
 
     /**
      * 获取小波滤波器 / Get Wavelet Filters
+     * <p>
+     * 仅 HAAR 与 DAUBECHIES 有专用正交滤波器组。其余类型（COIFLETS/BIORTHOGONAL/
+     * MORLET/GAUSSIAN/MEXICAN_HAT）没有可用的完美重建 DWT 滤波器组（连续小波或缺少
+     * 对偶合成滤波器表），按 §1 不允许静默失败：显式 log.warn 后回退到 HAAR，
+     * 保证滤波器组仍然完美重建。
+     * </p>
+     * <p>
+     * Only HAAR and DAUBECHIES have a dedicated orthogonal filter bank. The other
+     * types (COIFLETS/BIORTHOGONAL/MORLET/GAUSSIAN/MEXICAN_HAT) have no usable
+     * perfect-reconstruction DWT bank here (continuous wavelets, or missing dual
+     * synthesis tables). Per §1 no silent failure: emit log.warn then fall back to
+     * HAAR so the bank stays perfectly reconstructing.
+     * </p>
      */
     private static WaveletFilters getWaveletFilters(WaveletType type, double param) {
         switch (type) {
@@ -501,7 +632,10 @@ public class WaveletAnalysis {
             case DAUBECHIES:
                 return getDaubechiesFilters((int) param);
             default:
-                return getHaarFilters(); // 默认使用Haar小波
+                log.warn("DWT filter bank for wavelet type {} (param={}) is not implemented; "
+                        + "falling back to HAAR. Coefficients will be Haar, not {}.",
+                        type, param, type);
+                return getHaarFilters();
         }
     }
 
@@ -509,76 +643,121 @@ public class WaveletAnalysis {
      * 获取Haar小波滤波器 / Get Haar Wavelet Filters
      */
     private static WaveletFilters getHaarFilters() {
-        double[] lowPass = {0.7071067811865476, 0.7071067811865476};
-        double[] highPass = {-0.7071067811865476, 0.7071067811865476};
-        return new WaveletFilters(lowPass, highPass, lowPass, highPass);
+        double s = 0.7071067811865476;
+        return fromLowPassPrototype(new double[]{s, s});
     }
 
     /**
      * 获取Daubechies小波滤波器 / Get Daubechies Wavelet Filters
      */
     private static WaveletFilters getDaubechiesFilters(int order) {
-        double[] lowPass = getDaubechiesCoefficients(order);
-        double[] highPass = new double[lowPass.length];
-        for (int i = 0; i < lowPass.length; i++) {
-            highPass[i] = Math.pow(-1, i) * lowPass[lowPass.length - 1 - i];
+        return fromLowPassPrototype(getDaubechiesCoefficients(order));
+    }
+
+    /**
+     * 由低通原型构造完整正交 QMF 滤波器组。
+     * Build a full orthogonal QMF bank from a low-pass prototype.
+     * <ul>
+     *   <li>{@code highPass[i] = (-1)^i * lowPass[L-1-i]} — 标准 QMF 镜像对 / standard
+     *       quadrature-mirror pair</li>
+     *   <li>{@code lowPassRecon / highPassRecon} = 分析滤波器的<strong>时间反转</strong> —
+     *       对正交小波，合成滤波器就是分析滤波器的时间反转 / for orthogonal wavelets the
+     *       synthesis filters are the time-reversed analysis filters</li>
+     * </ul>
+     */
+    private static WaveletFilters fromLowPassPrototype(double[] lowPass) {
+        int len = lowPass.length;
+        double[] highPass = new double[len];
+        double[] lowPassRecon = new double[len];
+        double[] highPassRecon = new double[len];
+        for (int i = 0; i < len; i++) {
+            highPass[i] = ((i & 1) == 0 ? 1.0 : -1.0) * lowPass[len - 1 - i];
         }
-        return new WaveletFilters(lowPass, highPass, lowPass, highPass);
+        // two passes: highPassRecon must not read highPass before it is fully built
+        for (int i = 0; i < len; i++) {
+            lowPassRecon[i] = lowPass[len - 1 - i];
+            highPassRecon[i] = highPass[len - 1 - i];
+        }
+        return new WaveletFilters(lowPass, highPass, lowPassRecon, highPassRecon);
     }
 
     /**
      * 卷积和下采样 / Convolve and Downsample
+     * <p>
+     * 周期化（圆周）卷积后按偶数下标抽取：{@code y[k] = Σ_j h[j]·x[(2k-j) mod mPad]}。
+     * 输出长度 {@code ceil(m/2)}——奇数 m 先复制末样本补齐到偶数 mPad。该长度规则与
+     * {@link #levelInputLengths} 互逆，是 {@code recLen == n} 的关键。
+     * </p>
+     * <p>
+     * Periodized (circular) convolution then even-index decimation. Output length is
+     * {@code ceil(m/2)}; odd m is extended to even {@code mPad} by replicating the last
+     * sample. This length rule is the inverse of {@link #levelInputLengths} and is what
+     * makes the reconstructed length exactly n.
+     * </p>
      */
     private static IVector<Double> convolveAndDownsample(IVector<Double> signal, double[] filter) {
-        int signalLength = signal.length();
+        int m = signal.length();
         int filterLength = filter.length;
-        int outputLength = (signalLength + filterLength - 1) / 2;
-        
-        IVector<Double> result = Linalg.zeros(outputLength);
-        
+        // structural loop: per-coefficient convolution over a handful of filter taps
+        // (L <= 20), one output coefficient per two input samples — not an elementwise
+        // array op, so no DoubleVectorComputer dispatch (§7a structural-loop exemption)
+        int mPad = m + (m & 1);
+        double[] x = new double[mPad];
+        for (int i = 0; i < m; i++) {
+            x[i] = signal.get(i);
+        }
+        if (mPad != m) {
+            x[m] = x[m - 1]; // periodized edge extension, cropped away on reconstruction
+        }
+
+        int outputLength = mPad / 2;
+        double[] out = new double[outputLength];
         for (int i = 0; i < outputLength; i++) {
             double sum = 0;
             for (int j = 0; j < filterLength; j++) {
-                int index = 2 * i - j;
-                if (index >= 0 && index < signalLength) {
-                    sum += signal.get(index) * filter[j];
-                }
+                sum += filter[j] * x[Math.floorMod(2 * i - j, mPad)];
             }
-            result.set(i, sum);
+            out[i] = sum;
         }
-        
-        return result;
+        return Linalg.vector(out);
     }
 
     /**
      * 上采样和卷积 / Upsample and Convolve
+     * <p>
+     * 2 倍上采样（奇数位补 0）后与合成滤波器做圆周卷积，索引相位 {@code i + (L-1) - j}。
+     * 教科书 conv/conv QMF 滤波器组重建的是延迟 L-1 个样本的输入；{@code + (L-1)}
+     * 相位偏移抵消该延迟，使每一层都精确可逆（无需跨层记录延迟）。
+     * </p>
+     * <p>
+     * Upsample by 2 (zeros at odd indices) then circular-convolve with the synthesis
+     * taps at phase {@code i + (L-1) - j}. The textbook conv/conv QMF bank reconstructs
+     * the input delayed by L-1 samples; the {@code + (L-1)} phase offset cancels that
+     * delay so every level is exactly invertible (no cross-level delay bookkeeping).
+     * </p>
      */
     private static IVector<Double> upsampleAndConvolve(IVector<Double> signal, double[] filter) {
-        int signalLength = signal.length();
+        int k = signal.length();
         int filterLength = filter.length;
-        
+
         // 上采样：在每两个样本之间插入0 / Upsample: insert zeros between samples
-        IVector<Double> upsampled = Linalg.zeros(signalLength * 2);
-        for (int i = 0; i < signalLength; i++) {
-            upsampled.set(2 * i, signal.get(i));
+        int n = k * 2;
+        double[] upsampled = new double[n];
+        for (int i = 0; i < k; i++) {
+            upsampled[2 * i] = signal.get(i);
         }
-        
-        // 卷积：考虑滤波器长度的影响 / Convolve: consider filter length effect
-        int outputLength = signalLength * 2;
-        IVector<Double> result = Linalg.zeros(outputLength);
-        
-        for (int i = 0; i < outputLength; i++) {
+
+        // structural loop: see convolveAndDownsample (§7a structural-loop exemption)
+        int phase = filterLength - 1;
+        double[] out = new double[n];
+        for (int i = 0; i < n; i++) {
             double sum = 0;
             for (int j = 0; j < filterLength; j++) {
-                int index = i - j;
-                if (index >= 0 && index < upsampled.length()) {
-                    sum += upsampled.get(index) * filter[j];
-                }
+                sum += filter[j] * upsampled[Math.floorMod(i + phase - j, n)];
             }
-            result.set(i, sum);
+            out[i] = sum;
         }
-        
-        return result;
+        return Linalg.vector(out);
     }
 
     /**

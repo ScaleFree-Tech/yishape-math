@@ -87,7 +87,7 @@ public class RereOnlineRMSprop implements IOnlineOptimizer {
 
         float[] p = ((com.yishape.lab.math.linalg.IFloatVector) currentParams).getData();
         float[] vArr = ((com.yishape.lab.math.linalg.IFloatVector) v).getData();
-        float[] g = ((com.yishape.lab.math.linalg.IFloatVector) gradient).getData();
+        float[] g = OptimizerParams.floatDataOf(gradient);
         int n = p.length;
 
         float[] newV = new float[n];

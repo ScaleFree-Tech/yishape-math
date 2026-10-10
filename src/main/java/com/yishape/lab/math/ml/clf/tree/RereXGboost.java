@@ -24,7 +24,13 @@ import com.yishape.lab.math.ml.clf.IClassifier;
  * 实现XGBoost（eXtreme Gradient Boosting）算法，支持二分类和多分类。
  * 使用梯度提升决策树（GBDT）作为基学习器，通过迭代训练多个决策树来提升模型性能。
  * </p>
- * 
+ * <p>
+ * <b>损失函数不可插拔（fixed objectives）</b>：损失固定为内置二分类/多分类目标
+ * （{@code BINARY_LOGISTIC} / {@code MULTICLASS_SOFTMAX}），按 {@code isBinary}/{@code numClasses}
+ * 在训练初始化与 YSD 加载时自动选定；{@code XGBoostLossFunction} 不是接口，也没有自定义目标的注册钩子（本类不暴露 setLossFunction）。
+ * 自定义目标函数需扩展该类并修改 {@code initializeModel}，本类不暴露插拔 API。
+ * </p>
+ *
  * @author lteb2
  * @version 1.0
  * @since 1.0
@@ -293,7 +299,7 @@ public class RereXGboost implements IClassifier, IGradientFunction, IObjectiveFu
         this.isTrained = true;
 
         // 创建结果对象
-        this.result = createResult();
+        this.result = createResult(features, labels);
 
         return this;
     }
@@ -547,7 +553,18 @@ public class RereXGboost implements IClassifier, IGradientFunction, IObjectiveFu
     }
     
     // ==================== 私有辅助方法 ====================
-    
+
+    /**
+     * 按 isBinary/numClasses 重建内置损失（与 initializeModel 同规则）。
+     * YSD 加载路径也走此方法，因为 lossFunction 不写入 toParams（无对应 JSON 字段）。
+     */
+    private void rebuildLossFunction() {
+        XGBoostLossFunction.LossType lossType = isBinary ?
+            XGBoostLossFunction.LossType.BINARY_LOGISTIC :
+            XGBoostLossFunction.LossType.MULTICLASS_SOFTMAX;
+        this.lossFunction = new XGBoostLossFunction(lossType, numClasses);
+    }
+
     /**
      * 初始化模型
      * @param features 特征矩阵
@@ -560,10 +577,7 @@ public class RereXGboost implements IClassifier, IGradientFunction, IObjectiveFu
         buildLabelMapping(labels);
         
         // 初始化损失函数
-        XGBoostLossFunction.LossType lossType = isBinary ? 
-            XGBoostLossFunction.LossType.BINARY_LOGISTIC : 
-            XGBoostLossFunction.LossType.MULTICLASS_SOFTMAX;
-        this.lossFunction = new XGBoostLossFunction(lossType, numClasses);
+        rebuildLossFunction();
         
         // 清空之前的训练状态
         this.trees.clear();
@@ -879,9 +893,9 @@ public class RereXGboost implements IClassifier, IGradientFunction, IObjectiveFu
      * 创建结果对象
      * @return XGBoost训练结果
      */
-    private XGBoostResult createResult() {
+    private XGBoostResult createResult(IMatrix features, String[] labels) {
         XGBoostResult result = new XGBoostResult();
-        
+
         result.setTrees(new ArrayList<>(trees));
         result.setLearningRate(learningRate);
         result.setLossHistory(new ArrayList<>(trainLossHistory));
@@ -895,7 +909,13 @@ public class RereXGboost implements IClassifier, IGradientFunction, IObjectiveFu
         result.setMaxDepth(maxDepth);
         result.setMinSamplesSplit(minSamplesSplit);
         result.setMinSamplesLeaf(minSamplesLeaf);
-        
+
+        // ClfResult contract: after successful fit trainAccuracy must be in [0,1], not the -1.0 sentinel
+        String[] trainPreds = predictBatch(features);
+        ClassificationMetrics trainMetrics = ClassificationMetrics.compute(labels, trainPreds);
+        result.setTrainAccuracy(trainMetrics.getAccuracy());
+        this.metrics = trainMetrics;
+
         return result;
     }
     
@@ -1226,7 +1246,9 @@ public class RereXGboost implements IClassifier, IGradientFunction, IObjectiveFu
         p.put("optimizerType", optimizerType);
         p.put("labelToIndex", labelToIndex != null ? new HashMap<>(labelToIndex) : null);
         p.put("indexToLabel", indexToLabel != null ? indexToLabelToString() : null);
-        if (lossFunction != null) p.put("lossType", lossFunction.getClass().getSimpleName());
+        if (lossFunction != null) p.put("lossType", lossFunction.getLossType().name());
+        // 1×numCols base margins (mirror LR weights: IMatrix → double[][])
+        p.put("initialPredictions", initialPredictions != null ? initialPredictions.toDoubleArray() : null);
         List<Map<String, Object>> treeList = new ArrayList<>();
         if (trees != null) {
             for (XGTree tree : trees) {
@@ -1281,6 +1303,50 @@ public class RereXGboost implements IClassifier, IGradientFunction, IObjectiveFu
                 this.trees.add(XGTree.fromParams(treeMap));
             }
         }
+        // lossFunction is not persisted by toParams — rebuild by the same isBinary/numClasses rule as initializeModel
+        rebuildLossFunction();
+        restoreInitialPredictions(p);
+    }
+
+    /**
+     * Restore base-margin row from toParams, mirroring LR weights encoding (double[][]).
+     * <p>
+     * Format compat: archives written before this field existed simply omit it. Those still
+     * load — we degrade to a zero base margin (width = binary ? 1 : numClasses) and warn,
+     * rather than leaving the field null (which NPE'd predict at the first tree accumulation).
+     * Corrupt payloads (ragged rows, null rows, wrong width) take the same degrade path;
+     * {@code JsonUtil.parseArray} can coerce ragged {@code double[]} elements to {@code double[][]}.
+     */
+    private void restoreInitialPredictions(Map<String, Object> p) {
+        int predCols = isBinary ? 1 : numClasses;
+        Object raw = p.get("initialPredictions");
+        if (predCols > 0) {
+            if (raw instanceof double[][] ipArr && isRectangularMargin(ipArr, predCols)) {
+                this.initialPredictions = Linalg.matrix(ipArr);
+                return;
+            }
+            if (raw instanceof double[] ipFlat && ipFlat.length == predCols) {
+                this.initialPredictions = Linalg.matrix(new double[][]{ipFlat});
+                return;
+            }
+            this.initialPredictions = Linalg.zeros(1, predCols);
+            log.warn("YSD load: missing or invalid initialPredictions — defaulting to zero base margin (width={})", predCols);
+            return;
+        }
+        this.initialPredictions = null;
+        log.warn("YSD load: no predicted-target columns (predCols={}); initialPredictions left null", predCols);
+    }
+
+    private static boolean isRectangularMargin(double[][] rows, int predCols) {
+        if (rows.length == 0 || rows[0] == null || rows[0].length != predCols) {
+            return false;
+        }
+        for (int i = 1; i < rows.length; i++) {
+            if (rows[i] == null || rows[i].length != predCols) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private Map<Integer, String> indexToLabelFromString(Map<String, String> m) {

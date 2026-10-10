@@ -380,8 +380,16 @@ public class VecIdxComprehensiveTest {
         void testUnsupportedMetricRejection() {
             double[][] data = randomData(20, 10, 42);
             String[] ids = makeIds(20);
+            // WHY: the "LSH only supports euclidean, squared_euclidean, cosine metrics"
+            // check lives in LshFloatVecIdx's constructor — it only fires on the LSH
+            // path. VecSearchOption.DEFAULT is AUTO, and VI.resolveAuto routes
+            // non-built-in metrics (Manhattan) to BRUTE_FORCE (documented in VI
+            // javadoc), so no LSH validation would run. Request IdxType.LSH explicitly
+            // to exercise the actual validation path (same pattern as the KD-Tree
+            // rejection test above).
             assertThrows(IllegalArgumentException.class, () -> {
-                VI.build(data, ids, ManhattanMetric.DOUBLE, VecSearchOption.DEFAULT);
+                VI.build(data, ids, ManhattanMetric.DOUBLE,
+                    new VecSearchOption(IdxType.LSH, 16, 200, 50, 0, 0, 0, 0, 256, false));
             });
         }
 
@@ -684,7 +692,9 @@ public class VecIdxComprehensiveTest {
         void testPqFloatSmoke() {
             float[][] data = toFloat(randomData(100, 8, 42));
             String[] ids = makeIds(100);
-            var pq = VI.build(data, ids, EuclideanMetric.FLOAT, VecSearchOption.DEFAULT);
+            // WHY: AUTO routes n<1000 → BRUTE_FORCE (VI.resolveAuto, documented); BruteForce
+            // isApproximate()==false. Request IdxType.PQ explicitly to exercise the PQ path.
+            var pq = VI.build(data, ids, EuclideanMetric.FLOAT, VecSearchOption.pq(4, 256, false));
 
             assertTrue(pq.isApproximate());
             float[] query = data[0].clone();
@@ -697,7 +707,8 @@ public class VecIdxComprehensiveTest {
         void testPqDouble() {
             double[][] data = randomData(100, 8, 55);
             String[] ids = makeIds(100);
-            var pq = VI.build(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT);
+            // WHY: AUTO routes n<1000 → BRUTE_FORCE; request IdxType.PQ explicitly.
+            var pq = VI.build(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.pq(4, 256, false));
 
             assertTrue(pq.isApproximate());
             double[] query = data[0].clone();
@@ -745,7 +756,9 @@ public class VecIdxComprehensiveTest {
         void testPqHnswFloatSmoke() {
             float[][] data = toFloat(randomData(150, 8, 42));
             String[] ids = makeIds(150);
-            var idx = VI.build(data, ids, EuclideanMetric.FLOAT, VecSearchOption.DEFAULT);
+            // WHY: AUTO routes n<1000 → BRUTE_FORCE (VI.resolveAuto, documented); BruteForce
+            // isApproximate()==false. Request IdxType.PQ_HNSW explicitly to exercise PQ+HNSW.
+            var idx = VI.build(data, ids, EuclideanMetric.FLOAT, VecSearchOption.pqHnsw(8, 100, 4, false));
 
             assertTrue(idx.isApproximate());
             float[] query = data[0].clone();
@@ -758,7 +771,8 @@ public class VecIdxComprehensiveTest {
         void testPqHnswDouble() {
             double[][] data = randomData(150, 8, 77);
             String[] ids = makeIds(150);
-            var idx = VI.build(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT);
+            // WHY: AUTO routes n<1000 → BRUTE_FORCE; request IdxType.PQ_HNSW explicitly.
+            var idx = VI.build(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.pqHnsw(8, 100, 4, false));
 
             assertTrue(idx.isApproximate());
             double[] query = data[0].clone();
@@ -816,37 +830,51 @@ public class VecIdxComprehensiveTest {
         }
 
         @Test
-        @DisplayName("buildLshDouble factory creates LshDoubleVecIdx")
+        @DisplayName("explicit LSH option creates LshDoubleVecIdx")
         void testBuildLshDoubleFactory() {
             double[][] data = randomData(100, 10, 42);
             String[] ids = makeIds(100);
-            var idx = VI.build(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT);
-            assertTrue(idx instanceof LshDoubleVecIdx);
+            // WHY: VecSearchOption.DEFAULT is AUTO; VI.resolveAuto routes n<1000 →
+            // BRUTE_FORCE (documented in VI javadoc). Request IdxType.LSH explicitly
+            // so this test exercises the LSH factory it is named for.
+            var idx = VI.build(data, ids, EuclideanMetric.DOUBLE,
+                new VecSearchOption(IdxType.LSH, 16, 200, 50, 0, 0, 0, 0, 256, false));
+            assertTrue(idx instanceof LshDoubleVecIdx,
+                "explicit LSH must build LshDoubleVecIdx, got " + idx.getClass().getSimpleName());
         }
 
         @Test
-        @DisplayName("buildPqDouble factory creates PqDoubleVecIdx")
+        @DisplayName("explicit PQ option creates PqDoubleVecIdx")
         void testBuildPqDoubleFactory() {
             double[][] data = randomData(100, 12, 55);
             String[] ids = makeIds(100);
-            var idx = VI.build(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT);
-            assertTrue(idx instanceof PqDoubleVecIdx);
+            // WHY: AUTO routes n<1000 → BRUTE_FORCE; request IdxType.PQ explicitly.
+            var idx = VI.build(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.pq(4, 256, false));
+            assertTrue(idx instanceof PqDoubleVecIdx,
+                "explicit PQ must build PqDoubleVecIdx, got " + idx.getClass().getSimpleName());
         }
 
         @Test
-        @DisplayName("buildPqHnswDouble factory creates PqHnswDoubleVecIdx")
+        @DisplayName("explicit PQ_HNSW option creates PqHnswDoubleVecIdx")
         void testBuildPqHnswDoubleFactory() {
             double[][] data = randomData(200, 8, 77);
             String[] ids = makeIds(200);
-            var idx = VI.build(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT);
-            assertTrue(idx instanceof PqHnswDoubleVecIdx);
+            // WHY: AUTO routes n<1000 → BRUTE_FORCE; request IdxType.PQ_HNSW explicitly.
+            var idx = VI.build(data, ids, EuclideanMetric.DOUBLE, VecSearchOption.pqHnsw(8, 100, 4, false));
+            assertTrue(idx instanceof PqHnswDoubleVecIdx,
+                "explicit PQ_HNSW must build PqHnswDoubleVecIdx, got " + idx.getClass().getSimpleName());
         }
 
         @Test
-        @DisplayName("newMutableDouble creates empty mutable BruteForce index")
-        void testNewMutableDoubleIsBruteForce() {
+        @DisplayName("newMutableDouble returns MutableDoubleWrapper (float-backed)")
+        void testNewMutableDoubleIsWrapper() {
+            // WHY: VI.newMutableDouble javadoc says "内部使用 float，自动转换" and the
+            // implementation wraps VI.newMutable → FlatHnswIndex in MutableDoubleWrapper
+            // (documented as "可变 double 索引包装器，内部委托给 float 实现"). It is NOT
+            // a BruteForceDoubleVecIdx — that was the old contract this test pinned.
             var idx = VI.newMutableDouble(5, EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT);
-            assertTrue(idx instanceof BruteForceDoubleVecIdx);
+            assertTrue(idx instanceof MutableDoubleWrapper,
+                "newMutableDouble returns MutableDoubleWrapper, got " + idx.getClass().getName());
             assertEquals(5, idx.dimensions());
             assertEquals(0, idx.size());
         }
@@ -997,17 +1025,34 @@ public class VecIdxComprehensiveTest {
         }
 
         @Test
-        @DisplayName("Duplicate ID handling: adding duplicate ID replaces existing")
+        @DisplayName("Duplicate ID handling: adding duplicate ID is rejected with IAE")
         void testDuplicateIdHandling() {
+            // WHY: duplicate-ID contract is REJECT (IllegalArgumentException), not replace.
+            // Every implementation enforces this uniformly (FlatHnswIndex, BruteForce,
+            // LSH, PQ, PQ+HNSW, KD-Tree, IVF, RereHnsw all throw "duplicate ID: ...").
+            // The contract is now documented on IMutableFloatVecIdx.add /
+            // IMutableDoubleVecIdx.add. To update a vector, remove() then add().
             var idx = VI.newMutableDouble(3, EuclideanMetric.DOUBLE, VecSearchOption.DEFAULT);
             idx.add("a", Linalg.vector(new double[]{1, 2, 3}));
-            idx.add("a", Linalg.vector(new double[]{4, 5, 6}));
+            assertThrows(IllegalArgumentException.class,
+                () -> idx.add("a", Linalg.vector(new double[]{4, 5, 6})),
+                "duplicate ID must be rejected, not silently replace");
             assertEquals(1, idx.size());
 
-            double[] query = {4, 5, 6};
+            // Original vector must be untouched (reject semantics).
+            double[] query = {1, 2, 3};
             var hits = idx.search(Linalg.vector(query), 1);
             assertTrue(hits.get(0).distance() < 1e-10,
-                "Should find the updated vector, not the original");
+                "original vector for ID 'a' must remain (reject, not replace)");
+
+            // Documented update path: remove then add.
+            assertTrue(idx.remove("a"));
+            idx.add("a", Linalg.vector(new double[]{4, 5, 6}));
+            assertEquals(1, idx.size());
+            double[] query2 = {4, 5, 6};
+            var hits2 = idx.search(Linalg.vector(query2), 1);
+            assertTrue(hits2.get(0).distance() < 1e-10,
+                "after remove+add, the new vector must be found");
         }
 
         @Test

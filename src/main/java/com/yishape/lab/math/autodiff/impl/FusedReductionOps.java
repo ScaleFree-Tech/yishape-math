@@ -14,8 +14,8 @@ import com.yishape.lab.math.linalg.IFloatVector;
 /**
  * Fused element-wise + reduction operator chain.
  * Applies a sequence of element-wise ops followed by a reduction terminator
- * (softmax, normalize, layerNorm, sum, mean) in a single forward/backward kernel,
- * avoiding intermediate tensor allocations.
+ * (softmax, normalize, layerNorm, sum, mean) as a chained SIMD-interpreter
+ * sequence over one buffer (not a JIT single kernel), avoiding intermediate tensor allocations.
  *
  * <p>Built via {@code AD.fuseReduce(x).exp().relu().softmax()} or accessed directly.
  * The element-wise ops reuse the same {@link FusedOps.OpType} kernel logic.

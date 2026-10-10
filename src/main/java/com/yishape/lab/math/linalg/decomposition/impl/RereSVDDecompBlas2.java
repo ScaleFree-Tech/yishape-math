@@ -96,8 +96,14 @@ public class RereSVDDecompBlas2 implements ISVDDecomposition {
     /** Whether to compute epsilon adaptively based on matrix condition. */
     private boolean useAdaptiveEpsilon;
     /**
-     * When true, medium and large matrices (size > 1000) are delegated to the BLAS-3
-     * {@link RereSVDDecompBlas3} path; small matrices still use {@link #traditionalSVD}.
+     * When true, matrices with at least {@code faerStyleMinElements} (4_000_000) entries —
+     * e.g. a square n≥2000 — take the BLAS-3 {@link RereSVDDecompBlas3} path via
+     * {@link #runFaerStyle}. Threshold reflects pure-Java BLAS-3 panel overhead: measured
+     * ~1.5–1.7× slower than BLAS-2 at n=500–1000, so the path only pays off from ~4e6
+     * elements (see dispatch comment). Below that size this flag has no effect:
+     * {@code size <= 1000} always uses {@link #traditionalSVD};
+     * {@code size > 2_500_000 && min(m,n) >= 384} uses {@link #divideAndConquerSVD};
+     * everything else uses {@link #bidiagonalSVD}.
      * Defaults to true so the BLAS-3 path is exercised by the broad SVD test surface.
      * Toggle via {@link #setUseFaerStyle(boolean)} for A/B comparison against the legacy
      * BLAS-2 {@link #bidiagonalSVD} + {@link #divideAndConquerSVD} routes.

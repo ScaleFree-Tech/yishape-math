@@ -338,6 +338,23 @@ public class RereDiffSparseMatrixTest {
         assertMatrixEquals(expected, gA.toDenseArray(), TOL);
     }
 
+    /**
+     * Documents current behavior: matmul backward accumulates a dense outer product
+     * via {@code ISparseMatrix.fromDense}, so a fully dense 3x3 gradient has nnz == 9
+     * (not the original sparsity pattern). See {@code IDiffSparseMatrix} class Javadoc.
+     */
+    @Test
+    void matmulBackward_fullNnz_currentBehavior() {
+        RereDiffSparseMatrix A = leaf(mat(new double[][]{{1, 0, 0}, {0, 2, 0}, {0, 0, 3}}));
+        RereDiffVector x = new RereDiffVector(new double[]{1, 1, 1});
+        IDiffVector y = A.matmul(x);
+        y.backward();
+        ISparseMatrix gA = A.getGradient();
+        assertNotNull(gA, "Sparse matrix A should receive gradient");
+        // dA = outer(ones(3), [1,1,1]) = 3x3 all-ones → dense outer product stored as sparse
+        assertEquals(9, gA.nnz(), "dense outer-product gradient reaches rows*cols nonzeros");
+    }
+
     // ==================== backward twice (gradient accumulation) ====================
 
     @Test

@@ -29,6 +29,8 @@ public class ButterworthFilter extends AbstractSignalProcessor<Double> implement
     private double[] cutoffFrequencies;
     private double samplingRate;
     private FilterCoefficients coefficients;
+    /** 二阶级联，每行 [b0, b1, b2, a1, a2] */
+    private double[][] sections;
     
     /**
      * 构造函数 / Constructor
@@ -118,270 +120,286 @@ public class ButterworthFilter extends AbstractSignalProcessor<Double> implement
     
     /**
      * 计算巴特沃斯滤波器系数 / Compute Butterworth filter coefficients
+     * <p>
+     * 设计路径：数字极点/零点 → 二阶级联（SOS）→ 展开传递函数。
+     * </p>
      */
     private void computeCoefficients() throws SignalProcessingException {
         try {
-            switch (filterType) {
-                case LOW_PASS:
-                    coefficients = computeLowPassCoefficients();
-                    break;
-                case HIGH_PASS:
-                    coefficients = computeHighPassCoefficients();
-                    break;
-                case BAND_PASS:
-                    coefficients = computeBandPassCoefficients();
-                    break;
-                case BAND_STOP:
-                    coefficients = computeBandStopCoefficients();
-                    break;
-                default:
-                    throw new SignalProcessingException("不支持的滤波器类型 / Unsupported filter type: " + filterType);
-            }
+            Complex[] digitalPoleRoots = digitalPoles();
+            Complex[] digitalZeroRoots = digitalZeros();
+            this.sections = buildSections(digitalPoleRoots, digitalZeroRoots, normalizationPoint());
+            this.coefficients = expandSections(this.sections);
         } catch (Exception e) {
             throw new SignalProcessingException("计算滤波器系数失败 / Failed to compute filter coefficients", e);
         }
     }
-    
+
     /**
-     * 计算低通巴特沃斯滤波器系数 / Compute low-pass Butterworth filter coefficients
+     * 数字域极点 / Digital-domain poles.
      * <p>
-     * 使用双线性变换法设计数字巴特沃斯低通滤波器。
-     * Design digital Butterworth low-pass filter using bilinear transform method.
+     * 模拟原型极点 → 类型相关的 s 域变换 → 双线性变换。
      * </p>
      */
-    private FilterCoefficients computeLowPassCoefficients() {
-        double omegaC = 2 * Math.PI * cutoffFrequencies[0] / samplingRate;
-        // 预畸变: wa = 2*fs*tan(wd/2)，归一化后 warped = 2*tan(omegaC/2)
-        double warped = 2.0 * Math.tan(omegaC / 2.0);
-
-        Complex[] analogPoles = computeButterworthPoles(order);
-        // 去归一化: 将归一化极点乘以预畸变截止频率
-        Complex[] denormPoles = new Complex[order];
-        for (int i = 0; i < order; i++) {
-            denormPoles[i] = new Complex(analogPoles[i].real * warped, analogPoles[i].imag * warped);
+    private Complex[] digitalPoles() {
+        double[] cuts = cutoffFrequencies;
+        double fs = samplingRate;
+        Complex[] lpPoles = computeButterworthPoles(order);
+        switch (filterType) {
+            case LOW_PASS: {
+                double omegaC = 2 * Math.PI * cuts[0] / fs;
+                double warped = 2.0 * Math.tan(omegaC / 2.0);
+                Complex[] out = new Complex[order];
+                for (int i = 0; i < order; i++) {
+                    out[i] = bilinearMap(new Complex(lpPoles[i].real * warped, lpPoles[i].imag * warped));
+                }
+                return out;
+            }
+            case HIGH_PASS: {
+                double omegaC = 2 * Math.PI * cuts[0] / fs;
+                double warped = 2.0 * Math.tan(omegaC / 2.0);
+                double w2 = warped * warped;
+                Complex[] out = new Complex[order];
+                for (int i = 0; i < order; i++) {
+                    // s_lp = w^2 / s_hp  =>  s_hp = w^2 / s_lp = w^2 * conj(p) / |p|^2; normalized |p|=1
+                    double re = lpPoles[i].real;
+                    double im = lpPoles[i].imag;
+                    double mag2 = re * re + im * im;
+                    out[i] = bilinearMap(new Complex(w2 * re / mag2, -w2 * im / mag2));
+                }
+                return out;
+            }
+            case BAND_PASS: {
+                double[] wa = prewarpedBand();
+                double w0 = Math.sqrt(wa[0] * wa[1]);
+                double bw = wa[1] - wa[0];
+                // each low-pass pole yields a band-pass pole pair: s = (p*B +/- sqrt(p^2*B^2 - 4*w0^2)) / 2
+                Complex[] out = new Complex[order * 2];
+                for (int i = 0; i < order; i++) {
+                    double a = lpPoles[i].real * bw;
+                    double b = lpPoles[i].imag * bw;
+                    Complex disc = new Complex(a * a - b * b - 4.0 * w0 * w0, 2.0 * a * b).sqrt();
+                    out[2 * i] = bilinearMap(new Complex((a + disc.real) / 2.0, (b + disc.imag) / 2.0));
+                    out[2 * i + 1] = bilinearMap(new Complex((a - disc.real) / 2.0, (b - disc.imag) / 2.0));
+                }
+                return out;
+            }
+            case BAND_STOP: {
+                double[] wa = prewarpedBand();
+                double w0 = Math.sqrt(wa[0] * wa[1]);
+                double bw = wa[1] - wa[0];
+                // s^2 - (B/p)*s + w0^2 = 0  =>  s = (B/p +/- sqrt(B^2/p^2 - 4*w0^2)) / 2
+                Complex[] out = new Complex[order * 2];
+                for (int i = 0; i < order; i++) {
+                    Complex p = lpPoles[i];
+                    double mag2 = p.real * p.real + p.imag * p.imag;
+                    double br = bw * p.real / mag2;
+                    double bi = -bw * p.imag / mag2;
+                    Complex disc = new Complex(br * br - bi * bi - 4.0 * w0 * w0, 2.0 * br * bi).sqrt();
+                    out[2 * i] = bilinearMap(new Complex((br + disc.real) / 2.0, (bi + disc.imag) / 2.0));
+                    out[2 * i + 1] = bilinearMap(new Complex((br - disc.real) / 2.0, (bi - disc.imag) / 2.0));
+                }
+                return out;
+            }
+            default:
+                throw new IllegalStateException("不支持的滤波器类型 / Unsupported filter type: " + filterType);
         }
-
-        // 双线性变换: s = 2*(1-z^-1)/(1+z^-1) 的逆映射: z = (2+s)/(2-s)
-        Complex[] digitalPoles = new Complex[order];
-        for (int i = 0; i < order; i++) {
-            digitalPoles[i] = bilinearMap(denormPoles[i]);
-        }
-
-        // 分母: 从数字极点展开多项式 ∏(1 - p_i * z^-1)
-        double[] denominator = expandFromRoots(digitalPoles);
-
-        // 分子: (1+z^-1)^n，归一化使 DC 增益为 1
-        double[] numerator = new double[order + 1];
-        for (int i = 0; i <= order; i++) {
-            numerator[i] = binomialCoefficient(order, i);
-        }
-
-        // 归一化 DC 增益: H(z=1) = sum(num) / sum(den) = 1
-        double denSum = 0, numSum = 0;
-        for (int i = 0; i <= order; i++) {
-            denSum += denominator[i];
-            numSum += numerator[i];
-        }
-        double dcGain = denSum / numSum;
-        for (int i = 0; i <= order; i++) {
-            numerator[i] *= dcGain;
-        }
-
-        return new FilterCoefficients(numerator, denominator);
     }
 
     /**
-     * 计算高通巴特沃斯滤波器系数 / Compute high-pass Butterworth filter coefficients
+     * 数字域零点 / Digital-domain zeros.
      * <p>
-     * 通过低通到高通变换: s_lp = w_c² / s_hp。
-     * Transform low-pass to high-pass: s_lp = w_c² / s_hp.
+     * 低通零点全在 z=-1，高通全在 z=+1，带通在 ±1，带阻落在模拟陷波点 s=±j*w0 的双线性像上。
+     * 带阻零点必须用 omega_z = 2*atan(w0/2)（数字频率）；用 (wc1+wc2)/2 会把陷波中心放偏。
      * </p>
      */
-    private FilterCoefficients computeHighPassCoefficients() {
-        double omegaC = 2 * Math.PI * cutoffFrequencies[0] / samplingRate;
-        double warped = 2.0 * Math.tan(omegaC / 2.0);
-
-        Complex[] analogLpPoles = computeButterworthPoles(order);
-        // 高通变换在模拟域: 每个低通极点 p 变为 warped/p
-        Complex[] hpPoles = new Complex[order];
-        for (int i = 0; i < order; i++) {
-            // s_lp = warped² / s_hp  ⇒  s_hp = warped² / s_lp
-            // 极点: p_hp = warped² / p_lp = warped² * conj(p_lp) / |p_lp|²
-            // 归一化极点 |p_lp| = 1, 所以 p_hp = warped² * conj(p_lp)
-            double re = analogLpPoles[i].real;
-            double im = analogLpPoles[i].imag;
-            double mag2 = re * re + im * im; // = 1 for normalized Butterworth poles
-            double hpRe = warped * warped * re / mag2;
-            double hpIm = -warped * warped * im / mag2;
-            hpPoles[i] = new Complex(hpRe, hpIm);
+    private Complex[] digitalZeros() {
+        Complex plusOne = new Complex(1.0, 0.0);
+        Complex minusOne = new Complex(-1.0, 0.0);
+        switch (filterType) {
+            case LOW_PASS:
+                return repeatComplex(minusOne, order);
+            case HIGH_PASS:
+                return repeatComplex(plusOne, order);
+            case BAND_PASS: {
+                Complex[] out = new Complex[order * 2];
+                for (int i = 0; i < order; i++) {
+                    out[2 * i] = plusOne;
+                    out[2 * i + 1] = minusOne;
+                }
+                return out;
+            }
+            case BAND_STOP: {
+                double[] wa = prewarpedBand();
+                double w0 = Math.sqrt(wa[0] * wa[1]);
+                double omegaZero = 2.0 * Math.atan(w0 / 2.0);
+                Complex zPos = Complex.unit(omegaZero);
+                Complex zNeg = zPos.conjugate();
+                Complex[] out = new Complex[order * 2];
+                for (int i = 0; i < order; i++) {
+                    out[2 * i] = zPos;
+                    out[2 * i + 1] = zNeg;
+                }
+                return out;
+            }
+            default:
+                throw new IllegalStateException("不支持的滤波器类型 / Unsupported filter type: " + filterType);
         }
-
-        // 双线性变换
-        Complex[] digitalPoles = new Complex[order];
-        for (int i = 0; i < order; i++) {
-            digitalPoles[i] = bilinearMap(hpPoles[i]);
-        }
-
-        // 分母
-        double[] denominator = expandFromRoots(digitalPoles);
-
-        // 分子: (1 - z^-1)^n
-        double[] numerator = new double[order + 1];
-        for (int i = 0; i <= order; i++) {
-            double sign = (i % 2 == 0) ? 1.0 : -1.0;
-            numerator[i] = sign * binomialCoefficient(order, i);
-        }
-
-        // 归一化高频增益 (z=-1)
-        double numGain = 0, denGain = 0;
-        for (int i = 0; i <= order; i++) {
-            double sign = (i % 2 == 0) ? 1.0 : -1.0;
-            numGain += numerator[i] * sign;
-            denGain += denominator[i] * sign;
-        }
-        double hfGain = denGain / numGain;
-        for (int i = 0; i <= order; i++) {
-            numerator[i] *= hfGain;
-        }
-
-        return new FilterCoefficients(numerator, denominator);
     }
 
     /**
-     * 计算带通巴特沃斯滤波器系数 / Compute band-pass Butterworth filter coefficients
-     * <p>
-     * 低通→带通变换: s_lp = (s² + w₀²) / (B·s)，其中 w₀ = sqrt(wa1·wa2), B = wa2 - wa1。
-     * Low-pass to band-pass: s_lp = (s² + w₀²) / (B·s), w₀ = sqrt(wa1·wa2), B = wa2 - wa1.
-     * </p>
+     * 增益归一化点 / Gain normalization point on the unit circle.
      */
-    private FilterCoefficients computeBandPassCoefficients() {
+    private Complex normalizationPoint() {
+        switch (filterType) {
+            case HIGH_PASS:
+                return new Complex(-1.0, 0.0);
+            case BAND_PASS: {
+                double wc1 = 2.0 * Math.PI * cutoffFrequencies[0] / samplingRate;
+                double wc2 = 2.0 * Math.PI * cutoffFrequencies[1] / samplingRate;
+                return Complex.unit((wc1 + wc2) / 2.0);
+            }
+            default:
+                // low-pass and band-stop normalize DC gain
+                return Complex.ONE;
+        }
+    }
+
+    /**
+     * 双线性预畸变的模拟带边频率 [wa1, wa2] / Prewarped analog band edges.
+     */
+    private double[] prewarpedBand() {
         double wc1 = 2.0 * Math.PI * cutoffFrequencies[0] / samplingRate;
         double wc2 = 2.0 * Math.PI * cutoffFrequencies[1] / samplingRate;
-        double wa1 = 2.0 * Math.tan(wc1 / 2.0);
-        double wa2 = 2.0 * Math.tan(wc2 / 2.0);
-        double w0 = Math.sqrt(wa1 * wa2);
-        double B = wa2 - wa1;
+        return new double[]{2.0 * Math.tan(wc1 / 2.0), 2.0 * Math.tan(wc2 / 2.0)};
+    }
 
-        Complex[] lpPoles = computeButterworthPoles(order);
-
-        // 每个低通极点产生一对带通极点: s = (p·B ± sqrt(p²·B² - 4·w₀²)) / 2
-        Complex[] bpPoles = new Complex[order * 2];
-        for (int i = 0; i < order; i++) {
-            Complex p = lpPoles[i];
-            double a = p.real * B;
-            double b = p.imag * B;
-            // discriminant = (a+jb)² - 4w₀² = (a²-b²-4w₀²) + j(2ab)
-            double discRe = a * a - b * b - 4.0 * w0 * w0;
-            double discIm = 2.0 * a * b;
-            Complex disc = new Complex(discRe, discIm).sqrt();
-            // s = (a+jb ± disc) / 2
-            bpPoles[2 * i] = new Complex((a + disc.real) / 2.0, (b + disc.imag) / 2.0);
-            bpPoles[2 * i + 1] = new Complex((a - disc.real) / 2.0, (b - disc.imag) / 2.0);
-        }
-
-        // 双线性变换后展开为数字域系数
-        Complex[] digitalPoles = new Complex[bpPoles.length];
-        for (int i = 0; i < bpPoles.length; i++) {
-            digitalPoles[i] = bilinearMap(bpPoles[i]);
-        }
-
-        double[] denominator = expandFromRoots(digitalPoles);
-
-        // 分子: (1 - z^-2)^order (带通变换将 s^n 映射为 s^n，双线性后得此结果)
-        int numOrder = order * 2;
-        double[] numerator = new double[numOrder + 1];
-        for (int k = 0; k <= order; k++) {
-            double sign = (k % 2 == 0) ? 1.0 : -1.0;
-            int pos = 2 * k;
-            if (pos <= numOrder) {
-                numerator[pos] = sign * binomialCoefficient(order, k);
-            }
-        }
-
-        // 归一化中心频率增益
-        double cosW0 = Math.cos((wc1 + wc2) / 2.0);
-        Complex z = Complex.unit((wc1 + wc2) / 2.0); // z = e^(j·w₀)
-        Complex numEval = evaluatePoly(numerator, z);
-        Complex denEval = evaluatePoly(denominator, z);
-        double gain = denEval.magnitude() / numEval.magnitude();
-        for (int i = 0; i <= numOrder; i++) {
-            numerator[i] *= gain;
-        }
-
-        return new FilterCoefficients(numerator, denominator);
+    private static Complex[] repeatComplex(Complex value, int count) {
+        Complex[] out = new Complex[count];
+        java.util.Arrays.fill(out, value);
+        return out;
     }
 
     /**
-     * 计算带阻巴特沃斯滤波器系数 / Compute band-stop Butterworth filter coefficients
-     * <p>
-     * 低通→带阻变换: s_lp = B·s / (s² + w₀²)。
-     * Low-pass to band-stop: s_lp = B·s / (s² + w₀²).
-     * </p>
+     * 把根整理成实系数二次（或一次）因子 [1, c1, c2]（按 z^-1 的升幂）。
+     * 共轭复根对合并为 1 - 2*Re(p)*z^-1 + |p|^2*z^-2；实根保持一次。
      */
-    private FilterCoefficients computeBandStopCoefficients() {
-        double wc1 = 2.0 * Math.PI * cutoffFrequencies[0] / samplingRate;
-        double wc2 = 2.0 * Math.PI * cutoffFrequencies[1] / samplingRate;
-        double wa1 = 2.0 * Math.tan(wc1 / 2.0);
-        double wa2 = 2.0 * Math.tan(wc2 / 2.0);
-        double w0 = Math.sqrt(wa1 * wa2);
-        double B = wa2 - wa1;
-
-        Complex[] lpPoles = computeButterworthPoles(order);
-
-        // 每个低通极点 p 产生: s_lp * (s² + w₀²) = B·s
-        // 即 s² - (B/p)·s + w₀² = 0  ⇒  s = (B/p ± sqrt(B²/p² - 4w₀²)) / 2
-        Complex[] bsPoles = new Complex[order * 2];
-        for (int i = 0; i < order; i++) {
-            Complex p = lpPoles[i];
-            // B/p = B * conj(p) / |p|² = B * (re - j*im)
-            double mag2 = p.real * p.real + p.imag * p.imag;
-            double bOverPRe = B * p.real / mag2;
-            double bOverPIm = -B * p.imag / mag2;
-            // discriminant = (B/p)² - 4w₀²
-            double discRe = bOverPRe * bOverPRe - bOverPIm * bOverPIm - 4.0 * w0 * w0;
-            double discIm = 2.0 * bOverPRe * bOverPIm;
-            Complex disc = new Complex(discRe, discIm).sqrt();
-            bsPoles[2 * i] = new Complex((bOverPRe + disc.real) / 2.0, (bOverPIm + disc.imag) / 2.0);
-            bsPoles[2 * i + 1] = new Complex((bOverPRe - disc.real) / 2.0, (bOverPIm - disc.imag) / 2.0);
-        }
-
-        Complex[] digitalPoles = new Complex[bsPoles.length];
-        for (int i = 0; i < bsPoles.length; i++) {
-            digitalPoles[i] = bilinearMap(bsPoles[i]);
-        }
-
-        double[] denominator = expandFromRoots(digitalPoles);
-
-        // 带阻分子: (1 - 2·cos(w₀)·z^-1 + z^-2)^order
-        int numOrder = order * 2;
-        double cosW0 = Math.cos((wc1 + wc2) / 2.0);
-        double[] numerator = new double[numOrder + 1];
-        numerator[0] = 1.0;
-        for (int seg = 0; seg < order; seg++) {
-            double[] next = new double[numOrder + 1];
-            for (int i = 0; i <= numOrder; i++) {
-                next[i] = numerator[i];
-                if (i >= 1) next[i] += -2.0 * cosW0 * numerator[i - 1];
-                if (i >= 2) next[i] += numerator[i - 2];
+    private static double[][] realQuadraticFactors(Complex[] roots) {
+        java.util.ArrayList<double[]> out = new java.util.ArrayList<>();
+        for (int i = 0; i < roots.length; i++) {
+            Complex r = roots[i];
+            if (Math.abs(r.imag) < 1e-15) {
+                out.add(new double[]{1.0, -r.real, 0.0});
+            } else if (r.imag > 0) {
+                out.add(new double[]{1.0, -2.0 * r.real, r.real * r.real + r.imag * r.imag});
             }
-            numerator = next;
+            // negative-imaginary roots are handled as the conjugate half of a pair
         }
-
-        // 归一化 DC 增益
-        double denSum = 0, numSum = 0;
-        for (int i = 0; i <= numOrder; i++) {
-            denSum += denominator[i];
-            numSum += numerator[i];
-        }
-        double dcGain = denSum / numSum;
-        for (int i = 0; i <= numOrder; i++) {
-            numerator[i] *= dcGain;
-        }
-
-        return new FilterCoefficients(numerator, denominator);
+        return out.toArray(new double[0][]);
     }
 
-    // ========== 数字滤波器设计工具方法 / Digital Filter Design Utilities ==========
+    /**
+     * 合并一次因子使数量与对侧一致 / Merge linear factors so counts match the other side.
+     * <p>
+     * 把两个一次因子乘成一个二次因子不改变总传递函数，只改变级联分段方式。
+     * </p>
+     */
+    private static double[][] mergeLinearFactors(double[][] factors, int target) {
+        java.util.ArrayList<double[]> list = new java.util.ArrayList<>(java.util.Arrays.asList(factors));
+        while (list.size() > target) {
+            int first = -1, second = -1;
+            for (int i = 0; i < list.size(); i++) {
+                if (list.get(i)[2] == 0.0) {
+                    if (first < 0) first = i;
+                    else { second = i; break; }
+                }
+            }
+            if (first < 0 || second < 0) {
+                throw new IllegalStateException(
+                    "无法配对滤波器因子 / Cannot pair filter factors: have " + list.size() + ", need " + target);
+            }
+            double[] a = list.get(first);
+            double[] b = list.get(second);
+            // (1 + a1 z^-1)(1 + b1 z^-1) = 1 + (a1+b1) z^-1 + a1*b1 z^-2
+            double[] merged = new double[]{1.0, a[1] + b[1], a[1] * b[1]};
+            list.remove(second);
+            list.remove(first);
+            list.add(merged);
+        }
+        return list.toArray(new double[0][]);
+    }
+
+    /**
+     * 由极点/零点构造二阶级联，每节在归一化点增益为 1。
+     * <p>
+     * 每节系数直接由一对共轭根给出，不经过高阶多项式展开——展开后的单项式系数在极点聚集时
+     * 病态（舍入把根推到单位圆外），Direct Form 递归随即发散。逐节归一化避免用
+     * sum(系数) 求增益时的灾难性相消（零点贴近 z=1 时 num(1) 会被求和抹成 0 → 增益溢出）。
+     * </p>
+     */
+    private static double[][] buildSections(Complex[] poles, Complex[] zeros, Complex normZ) {
+        double[][] poleFactors = realQuadraticFactors(poles);
+        double[][] zeroFactors = realQuadraticFactors(zeros);
+        // 配对节时两侧因子数必须相同。总次数恒等，故必有 rp ≡ rz (mod 2)，
+        // 多出因子的一侧一定还能再合并两个一次因子（全二次时两侧数量必然相等）。
+        if (poleFactors.length > zeroFactors.length) {
+            poleFactors = mergeLinearFactors(poleFactors, zeroFactors.length);
+        } else if (zeroFactors.length > poleFactors.length) {
+            zeroFactors = mergeLinearFactors(zeroFactors, poleFactors.length);
+        }
+        // zeta = e^{-jw} = conj(normZ) (normalization point lies on the unit circle)
+        double zRe = normZ.real;
+        double zIm = -normZ.imag;
+        double z2Re = zRe * zRe - zIm * zIm;
+        double z2Im = 2.0 * zRe * zIm;
+        double[][] out = new double[poleFactors.length][5];
+        for (int k = 0; k < poleFactors.length; k++) {
+            double a1 = poleFactors[k][1], a2 = poleFactors[k][2];
+            double b1 = zeroFactors[k][1], b2 = zeroFactors[k][2];
+            double numRe = 1.0 + b1 * zRe + b2 * z2Re;
+            double numIm = b1 * zIm + b2 * z2Im;
+            double denRe = 1.0 + a1 * zRe + a2 * z2Re;
+            double denIm = a1 * zIm + a2 * z2Im;
+            double numMag = Math.sqrt(numRe * numRe + numIm * numIm);
+            double denMag = Math.sqrt(denRe * denRe + denIm * denIm);
+            if (numMag == 0.0 || !Double.isFinite(numMag) || !Double.isFinite(denMag)) {
+                throw new IllegalStateException("滤波器因子增益退化 / Degenerate section gain at normalization point");
+            }
+            double scale = denMag / numMag;
+            out[k][0] = scale;
+            out[k][1] = scale * b1;
+            out[k][2] = scale * b2;
+            out[k][3] = a1;
+            out[k][4] = a2;
+        }
+        return out;
+    }
+
+    /**
+     * 级联展开为单分子/分母传递函数（仅供 {@link #getCoefficients()} 暴露）。
+     */
+    private static FilterCoefficients expandSections(double[][] sectionArray) {
+        double[] num = new double[]{1.0};
+        double[] den = new double[]{1.0};
+        for (double[] s : sectionArray) {
+            boolean secondOrder = s[2] != 0.0 || s[4] != 0.0;
+            double[] numFactor = secondOrder ? new double[]{s[0], s[1], s[2]} : new double[]{s[0], s[1]};
+            double[] denFactor = secondOrder ? new double[]{1.0, s[3], s[4]} : new double[]{1.0, s[3]};
+            num = convolve(num, numFactor);
+            den = convolve(den, denFactor);
+        }
+        return new FilterCoefficients(num, den);
+    }
+
+    private static double[] convolve(double[] a, double[] b) {
+        double[] out = new double[a.length + b.length - 1];
+        for (int i = 0; i < a.length; i++) {
+            for (int j = 0; j < b.length; j++) {
+                out[i + j] += a[i] * b[j];
+            }
+        }
+        return out;
+    }
 
     /**
      * 双线性变换: 模拟 s 域映射到数字 z 域。
@@ -398,74 +416,17 @@ public class ButterworthFilter extends AbstractSignalProcessor<Double> implement
     }
 
     /**
-     * 从共轭根展开实系数多项式。
-     * Expand a real-coefficient polynomial from complex-conjugate root pairs.
-     * 返回多项式: poly[0] + poly[1]*z^-1 + ... + poly[n]*z^-n
-     * Returns: poly[0] + poly[1]*z^-1 + ... + poly[n]*z^-n = ∏(1 - root_i * z^-1)
-     */
-    private static double[] expandFromRoots(Complex[] roots) {
-        int n = roots.length;
-        double[] coeffs = new double[n + 1];
-        coeffs[0] = 1.0;
-
-        for (int i = 0; i < n; i++) {
-            if (Math.abs(roots[i].imag) < 1e-15) {
-                // 实根: 乘以 (1 - r*z^-1)
-                for (int j = coeffs.length - 1; j > 0; j--) {
-                    coeffs[j] -= roots[i].real * coeffs[j - 1];
-                }
-            } else if (roots[i].imag > 0) {
-                // 共轭复根对: (1 - p*z^-1)(1 - conj(p)*z^-1) = 1 - 2·Re(p)·z^-1 + |p|²·z^-2
-                double a1 = -2.0 * roots[i].real;
-                double a2 = roots[i].real * roots[i].real + roots[i].imag * roots[i].imag;
-                double[] next = new double[n + 1];
-                for (int j = 0; j <= n; j++) {
-                    next[j] = coeffs[j];
-                    if (j >= 1) next[j] += a1 * coeffs[j - 1];
-                    if (j >= 2) next[j] += a2 * coeffs[j - 2];
-                }
-                coeffs = next;
-            }
-            // 跳过负虚部根（已作为共轭对的一半被处理）
-        }
-        return coeffs;
-    }
-
-    /**
-     * 计算复多项式在 z 点的值。
-     */
-    private static Complex evaluatePoly(double[] coeffs, Complex z) {
-        Complex sum = Complex.ZERO;
-        Complex zPow = Complex.ONE;
-        for (double c : coeffs) {
-            sum = sum.add(zPow.scale(c));
-            zPow = zPow.multiply(z);
-        }
-        return sum;
-    }
-
-    /**
-     * 二项式系数 C(n, k).
-     */
-    private static double binomialCoefficient(int n, int k) {
-        if (k < 0 || k > n) return 0;
-        if (k > n - k) k = n - k;
-        double result = 1.0;
-        for (int i = 0; i < k; i++) {
-            result = result * (n - i) / (i + 1);
-        }
-        return result;
-    }
-
-    /**
      * 计算巴特沃斯模拟原型极点（归一化截止频率 = 1 rad/s）。
      * Compute Butterworth analog prototype poles (normalized cutoff = 1 rad/s).
      */
-    private Complex[] computeButterworthPoles(int order) {
-        Complex[] poles = new Complex[order];
-        for (int k = 0; k < order; k++) {
-            double angle = Math.PI * (2 * k + order + 1) / (2 * order);
-            poles[k] = new Complex(-Math.cos(angle), -Math.sin(angle));
+    private Complex[] computeButterworthPoles(int n) {
+        Complex[] poles = new Complex[n];
+        for (int k = 0; k < n; k++) {
+            // angle in (pi/2, 3pi/2) => cos(angle) < 0: poles land in the left half plane (stable).
+            // Negating cos/sin here would mirror every pole into the right half plane,
+            // and the bilinear map then places them outside the unit circle and the recursion diverges.
+            double angle = Math.PI * (2 * k + n + 1) / (2 * n);
+            poles[k] = new Complex(Math.cos(angle), Math.sin(angle));
         }
         return poles;
     }
@@ -486,42 +447,35 @@ public class ButterworthFilter extends AbstractSignalProcessor<Double> implement
         if (signal == null || signal.length() == 0) {
             throw new SignalProcessingException("输入信号不能为空 / Input signal cannot be empty");
         }
-        
+
         try {
-            // 获取滤波器系数 / Get filter coefficients
-            double[] numerator = coefficients.getNumerator();
-            double[] denominator = coefficients.getDenominator();
-            
-            int n = signal.length();
-            IVector<Double> output = Linalg.zeros(n);
-            
-            // Direct Form II 实现 / Direct Form II implementation
-            double[] delays = new double[Math.max(numerator.length, denominator.length)];
-            
-            for (int i = 0; i < n; i++) {
-                // 计算输入项 / Calculate input terms
-                double sum = 0;
-                for (int j = 0; j < numerator.length && i - j >= 0; j++) {
-                    sum += numerator[j] * signal.get(i - j);
-                }
-                
-                // 减去反馈项 / Subtract feedback terms
-                for (int j = 1; j < denominator.length; j++) {
-                    sum -= denominator[j] * delays[j - 1];
-                }
-                
-                // 更新延迟线 / Update delay line
-                for (int j = delays.length - 1; j > 0; j--) {
-                    delays[j] = delays[j - 1];
-                }
-                delays[0] = sum;
-                
-                output.set(i, sum);
-            }
-            
-            return output;
+            double[] buf = signal.toDoubleArray();
+            applyCascade(buf);
+            return Linalg.vector(buf);
         } catch (Exception e) {
             throw new SignalProcessingException("滤波处理失败 / Filtering failed", e);
+        }
+    }
+
+    /**
+     * 逐节转置直接 II 型递推 / Cascaded transposed direct-form II.
+     * <p>
+     * SISD: sequential IIR recursion, structurally serial.
+     * 单分子高阶 Direct Form 递归在极点聚集时会因展开系数舍入发散（order≥5 且截止贴近
+     * 0/nyquist 时实测 1e17+）；二阶级联的 a1/a2 直接来自一对共轭极点，不经多项式展开。
+     * </p>
+     */
+    private void applyCascade(double[] buf) {
+        for (double[] s : sections) {
+            double b0 = s[0], b1 = s[1], b2 = s[2], a1 = s[3], a2 = s[4];
+            double d1 = 0.0, d2 = 0.0;
+            for (int i = 0; i < buf.length; i++) {
+                double x = buf[i];
+                double y = b0 * x + d1;
+                d1 = b1 * x - a1 * y + d2;
+                d2 = b2 * x - a2 * y;
+                buf[i] = y;
+            }
         }
     }
     
@@ -609,28 +563,33 @@ public class ButterworthFilter extends AbstractSignalProcessor<Double> implement
     public FrequencyResponse getFrequencyResponse(double[] frequencies) throws SignalProcessingException {
         double[] magnitude = new double[frequencies.length];
         double[] phase = new double[frequencies.length];
-        double[] num = coefficients.getNumerator();
-        double[] den = coefficients.getDenominator();
 
+        // H(e^{jw}) = prod_k (b0 + b1 zeta + b2 zeta^2) / (1 + a1 zeta + a2 zeta^2), zeta = e^{-jw}.
+        // 幅值在 log 域累加：高阶级联各节增益可能跨越多个数量级，直接连乘会溢出/下溢。
         for (int i = 0; i < frequencies.length; i++) {
             double omega = 2.0 * Math.PI * frequencies[i] / samplingRate;
-            // H(e^{jw}) = sum(b_k·e^{-jwk}) / sum(a_k·e^{-jwk})
-            double numRe = 0, numIm = 0, denRe = 0, denIm = 0;
-            for (int k = 0; k < num.length; k++) {
-                double cosTerm = Math.cos(-omega * k);
-                double sinTerm = Math.sin(-omega * k);
-                numRe += num[k] * cosTerm;
-                numIm += num[k] * sinTerm;
+            double zRe = Math.cos(-omega);
+            double zIm = Math.sin(-omega);
+            double z2Re = zRe * zRe - zIm * zIm;
+            double z2Im = 2.0 * zRe * zIm;
+            double logMag = 0.0;
+            double totalPhase = 0.0;
+            for (double[] s : sections) {
+                double numRe = s[0] + s[1] * zRe + s[2] * z2Re;
+                double numIm = s[1] * zIm + s[2] * z2Im;
+                double denRe = 1.0 + s[3] * zRe + s[4] * z2Re;
+                double denIm = s[3] * zIm + s[4] * z2Im;
+                double numMag = Math.sqrt(numRe * numRe + numIm * numIm);
+                double denMag = Math.sqrt(denRe * denRe + denIm * denIm);
+                if (numMag == 0.0) {
+                    logMag = Double.NEGATIVE_INFINITY;
+                } else if (Double.isFinite(logMag)) {
+                    logMag += Math.log(numMag) - Math.log(denMag);
+                }
+                totalPhase += Math.atan2(numIm, numRe) - Math.atan2(denIm, denRe);
             }
-            for (int k = 0; k < den.length; k++) {
-                double cosTerm = Math.cos(-omega * k);
-                double sinTerm = Math.sin(-omega * k);
-                denRe += den[k] * cosTerm;
-                denIm += den[k] * sinTerm;
-            }
-            Complex h = new Complex(numRe, numIm).divide(new Complex(denRe, denIm));
-            magnitude[i] = h.magnitude();
-            phase[i] = h.phase();
+            magnitude[i] = Math.exp(logMag);
+            phase[i] = totalPhase;
         }
 
         return new FrequencyResponse(frequencies, magnitude, phase);

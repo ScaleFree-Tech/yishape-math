@@ -611,7 +611,7 @@ var Xm = AD.matrix((IDoubleMatrix) Xc);
 var yConst = AD.constant((IDoubleVector) y);
 var w0 = Linalg.zeros(nFeatures + 1);
 var result = AD.optimize(w0,
-    w -> Xm.matmul(w).sub(yConst).square().mean(),  // MSE loss
+    w -> Xm.matmul(w).sub(yConst).square().mean(),  // MSE 损失
     Opts.lbfgs()
 );
 
@@ -620,7 +620,7 @@ var J = AD.jacobian(z -> z.mul(z).exp(), x);
 
 // Neural ODE: 梯度穿过 ODE 求解器反向传播
 var z1 = AD.odeint(
-    z -> z.tanh(),  // dynamics: dz/dt = tanh(z)
+    z -> z.tanh(),  // 动力学: dz/dt = tanh(z)
     z0, 0.0, 2.0, 0.1
 );
 var lossOde = z1.square().sum();
@@ -741,37 +741,39 @@ System.out.println("95% CI upper: " + forecast.getUpperBounds());
 
 ## 核心类文档
 
-- [API设计哲学 (API Design Philosophy)](docs/API-DESIGN-PHILOSOPHY.md)
-- [向量操作 (Vector Operations)](docs/Vector-Operations.md)
-- [矩阵操作 (Matrix Operations)](docs/Matrix-Operations.md)
-- [DataFrame 数据框操作 (DataFrame Operations)](docs/DataFrame-Operations.md)
-- [数学工具类 (Math Utilities)](docs/Math-Utilities.md)
-- [统计操作 (Statistics Operations)](docs/Statistics-Operations.md)
-- [数据可视化 (Data Visualization)](docs/Visualization-Plotting.md)
-- [机器学习 (Machine-Learning)](docs/Machine-Learning.md)
-- [距离度量学习 (DML)](docs/DML-Operations.md)
-- [优化算法 (Optimization Algorithms)](docs/Optimization-Algorithms.md)
-- [自动微分 (Autodiff)](docs/Autodiff-Reference.md)
-- [多目标线性规划 (MCLP)](docs/MCLP-Operations.md)
-- [多目标二次规划 (MCQP)](docs/MCQP-Operations.md)
-- [信号处理 (Signal Processing)](docs/Signal-Processing.md)
-- [时间序列分析 (Time Series Analysis)](docs/Time-Series-Analysis.md)
-- [HPC 性能指南 (HPC Performance)](docs/HPC-Performance.md)
+- [API设计哲学 (API Design Philosophy)](docs/zh/API-DESIGN-PHILOSOPHY.md)
+- [向量操作 (Vector Operations)](docs/zh/Vector-Operations.md)
+- [矩阵操作 (Matrix Operations)](docs/zh/Matrix-Operations.md)
+- [DataFrame 数据框操作 (DataFrame Operations)](docs/zh/DataFrame-Operations.md)
+- [数学工具类 (Math Utilities)](docs/zh/Math-Utilities.md)
+- [复数运算 (Complex Operations)](docs/zh/Complex-Operations.md)
+- [稀疏矩阵运算 (Sparse Operations)](docs/zh/Sparse-Operations.md)
+- [统计操作 (Statistics Operations)](docs/zh/Statistics-Operations.md)
+- [数据可视化 (Data Visualization)](docs/zh/Visualization-Plotting.md)
+- [机器学习 (Machine-Learning)](docs/zh/Machine-Learning.md)
+- [距离度量学习 (DML)](docs/zh/DML-Operations.md)
+- [优化算法 (Optimization Algorithms)](docs/zh/Optimization-Algorithms.md)
+- [自动微分 (Autodiff)](docs/zh/Autodiff-Reference.md)
+- [多目标线性规划 (MCLP)](docs/zh/MCLP-Operations.md)
+- [多目标二次规划 (MCQP)](docs/zh/MCQP-Operations.md)
+- [信号处理 (Signal Processing)](docs/zh/Signal-Processing.md)
+- [时间序列分析 (Time Series Analysis)](docs/zh/Time-Series-Analysis.md)
+- [HPC 性能指南 (HPC Performance)](docs/zh/HPC-Performance.md)
 
 ## 使用示例
 
-- [向量运算示例](docs/examples/Vector-Examples.md)
-- [矩阵运算示例](docs/examples/Matrix-Examples.md)
-- [DataFrame 数据框示例](docs/examples/DataFrame-Examples.md)
-- [数学工具类示例](docs/examples/Math-Utilities-Examples.md)
-- [统计操作示例](docs/examples/Statistics-Examples.md)
-- [数据可视化示例](docs/examples/Visualization-Plotting-Examples.md)
-- [机器学习示例](docs/examples/Machine-Learning-Examples.md)
-- [距离度量学习示例](docs/examples/DML-Examples.md)
-- [优化算法示例](docs/examples/Optimization-Examples.md)
-- [自动微分示例](docs/examples/Autodiff-Examples.md)
-- [多目标线性规划示例](docs/examples/MCLP-Examples.md)
-- [信号处理示例](docs/examples/Signal-Processing-Examples.md)
+- [向量运算示例](docs/zh/examples/Vector-Examples.md)
+- [矩阵运算示例](docs/zh/examples/Matrix-Examples.md)
+- [DataFrame 数据框示例](docs/zh/examples/DataFrame-Examples.md)
+- [数学工具类示例](docs/zh/examples/Math-Utilities-Examples.md)
+- [统计操作示例](docs/zh/examples/Statistics-Examples.md)
+- [数据可视化示例](docs/zh/examples/Visualization-Plotting-Examples.md)
+- [机器学习示例](docs/zh/examples/Machine-Learning-Examples.md)
+- [距离度量学习示例](docs/zh/examples/DML-Examples.md)
+- [优化算法示例](docs/zh/examples/Optimization-Examples.md)
+- [自动微分示例](docs/zh/examples/Autodiff-Examples.md)
+- [多目标线性规划示例](docs/zh/examples/MCLP-Examples.md)
+- [信号处理示例](docs/zh/examples/Signal-Processing-Examples.md)
 
 ## 项目结构
 
@@ -939,7 +941,7 @@ graph TB
 | Extended Rosenbrock, d=100 | **0.35** | — | 1.2 | — | 64.9 |
 | Extended Rosenbrock, d=500 | **3.1** | — | 2.2 | — | 69.3 |
 
-> 详细文档：[HPC 性能指南](docs/HPC-Performance.md)
+> 详细文档：[HPC 性能指南](docs/zh/HPC-Performance.md)
 
 以上测试结果表明，在大规模矩阵乘法等运算上，本库的纯Java实现相对于其它Java数值计算库（如Common-Math4.jar）有约 **10** 倍的性能领先。而在大规模矩阵分解（SVD / LU）等方面，本库的HPC版本相对纯Java实现又加速达 **3–12** 倍。
 

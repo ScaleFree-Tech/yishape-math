@@ -27,6 +27,9 @@ public class BandStopFilter extends AbstractSignalProcessor<Double> implements I
     private double lowCutoffFrequency;  // 低截止频率 / Low cutoff frequency
     private double highCutoffFrequency;  // 高截止频率 / High cutoff frequency
     private double samplingRate; // 采样率 / Sampling rate
+    // 实际设计由 ButterworthFilter 的 BAND_STOP 路径承担（模拟原型极点 → 带阻变换 → 双线性），
+    // 保证与 BandpassFilter 共用同一套归一化/预畸变约定，且 order 真正参与设计。
+    private ButterworthFilter design;
     
     /**
      * 构造函数 / Constructor
@@ -43,15 +46,27 @@ public class BandStopFilter extends AbstractSignalProcessor<Double> implements I
      */
     public BandStopFilter(int order, double lowCutoffFrequency, double highCutoffFrequency, double samplingRate) throws SignalProcessingException {
         super("Band-stop Filter", "1.0.0");
-        
+
         validateParameters(order, lowCutoffFrequency, highCutoffFrequency, samplingRate);
-        
+
         this.filterType = ISignalFilter.FilterType.BAND_STOP;
         this.implementationType = ISignalFilter.FilterImplementation.BUTTERWORTH;
         this.order = order;
         this.lowCutoffFrequency = lowCutoffFrequency;
         this.highCutoffFrequency = highCutoffFrequency;
         this.samplingRate = samplingRate;
+        this.design = buildDesign();
+    }
+
+    /**
+     * 构建底层巴特沃斯带阻设计 / Build underlying Butterworth band-stop design
+     */
+    private ButterworthFilter buildDesign() throws SignalProcessingException {
+        return new ButterworthFilter(
+                ISignalFilter.FilterType.BAND_STOP,
+                order,
+                new double[]{lowCutoffFrequency, highCutoffFrequency},
+                samplingRate);
     }
     
     /**
@@ -61,17 +76,22 @@ public class BandStopFilter extends AbstractSignalProcessor<Double> implements I
         if (order <= 0) {
             throw new SignalProcessingException("滤波器阶数必须大于0 / Filter order must be greater than 0");
         }
-        if (lowCutoffFrequency < 0) {
-            throw new SignalProcessingException("低截止频率必须大于等于0 / Low cutoff frequency must be greater than or equal to 0");
-        }
-        if (highCutoffFrequency <= lowCutoffFrequency) {
-            throw new SignalProcessingException("高截止频率必须大于低截止频率 / High cutoff frequency must be greater than low cutoff frequency");
-        }
         if (samplingRate <= 0) {
             throw new SignalProcessingException("采样率必须大于0 / Sampling rate must be greater than 0");
         }
-        if (highCutoffFrequency > samplingRate / 2) {
-            throw new SignalProcessingException("截止频率不能超过奈奎斯特频率 / Cutoff frequency cannot exceed Nyquist frequency");
+        // 与 ButterworthFilter/BandpassFilter 同一约定：截止频率必须严格落在 (0, nyquist)。
+        // 旧校验允许 low==0 / high==nyquist，会绕过底层设计的参数检查。
+        double nyquist = samplingRate / 2.0;
+        if (lowCutoffFrequency <= 0 || lowCutoffFrequency >= nyquist) {
+            throw new SignalProcessingException(
+                String.format("低截止频率必须在(0, %f)范围内 / Low cutoff frequency must be in (0, %f) range", nyquist, nyquist));
+        }
+        if (highCutoffFrequency <= 0 || highCutoffFrequency >= nyquist) {
+            throw new SignalProcessingException(
+                String.format("高截止频率必须在(0, %f)范围内 / High cutoff frequency must be in (0, %f) range", nyquist, nyquist));
+        }
+        if (lowCutoffFrequency >= highCutoffFrequency) {
+            throw new SignalProcessingException("低截止频率必须小于高截止频率 / Low cutoff frequency must be less than high cutoff frequency");
         }
     }
     
@@ -91,71 +111,8 @@ public class BandStopFilter extends AbstractSignalProcessor<Double> implements I
         if (signal == null || signal.length() == 0) {
             throw new SignalProcessingException("输入信号不能为空 / Input signal cannot be empty");
         }
-        
-        try {
-            int n = signal.length();
-            IVector<Double> output = signal.copy();
-            
-            // 简化的带阻滤波实现 / Simplified band-stop filter implementation
-            // 使用频率域的方法进行近似 / Use frequency domain method for approximation
-            
-            // 计算归一化频率 / Calculate normalized frequencies
-            double nyquist = samplingRate / 2.0;
-            double normalizedLow = lowCutoffFrequency / nyquist;
-            double normalizedHigh = highCutoffFrequency / nyquist;
-            
-            // 对于简化实现，使用时域差分方程 / For simplified implementation, use time-domain difference equation
-            // 这是一个二阶带阻滤波器的简化实现 / This is a simplified implementation of a second-order band-stop filter
-            if (order >= 2) {
-                // 简化的二阶带阻滤波器系数计算 / Simplified second-order band-stop filter coefficient calculation
-                double omega0 = 2 * Math.PI * Math.sqrt(normalizedLow * normalizedHigh); // 中心频率 / Center frequency
-                double bandwidth = 2 * Math.PI * (normalizedHigh - normalizedLow); // 带宽 / Bandwidth
-                
-                // 计算滤波器系数 / Calculate filter coefficients
-                double alpha = Math.sin(bandwidth) / 2.0;
-                double cosOmega0 = Math.cos(omega0);
-                
-                // 差分方程系数 / Difference equation coefficients
-                double b0 = 1.0;
-                double b1 = -2.0 * cosOmega0;
-                double b2 = 1.0;
-                double a0 = 1.0 + alpha;
-                double a1 = -2.0 * cosOmega0;
-                double a2 = 1.0 - alpha;
-                
-                // 归一化系数 / Normalize coefficients
-                b0 /= a0;
-                b1 /= a0;
-                b2 /= a0;
-                a1 /= a0;
-                a2 /= a0;
-                
-                // 应用滤波 / Apply filtering
-                if (n >= 2) {
-                    // 初始化前两个输出值 / Initialize first two output values
-                    output.set(0, signal.get(0));
-                    output.set(1, signal.get(1));
-                    
-                    // 应用差分方程 / Apply difference equation
-                    for (int i = 2; i < n; i++) {
-                        double value = b0 * signal.get(i) + 
-                                      b1 * signal.get(i-1) + 
-                                      b2 * signal.get(i-2) - 
-                                      a1 * output.get(i-1) - 
-                                      a2 * output.get(i-2);
-                        output.set(i, value);
-                    }
-                }
-            } else {
-                // 对于一阶滤波器，使用简化的实现 / For first-order filter, use simplified implementation
-                // 直接返回原信号作为近似 / Directly return original signal as approximation
-                return signal.copy();
-            }
-            
-            return output;
-        } catch (Exception e) {
-            throw new SignalProcessingException("带阻滤波处理失败 / Band-stop filtering failed", e);
-        }
+        // 委托给 ButterworthFilter 的 DF-I 递推（SISD: sequential IIR recursion, structurally serial）
+        return design.filter(signal);
     }
     
     @Override
@@ -186,83 +143,29 @@ public class BandStopFilter extends AbstractSignalProcessor<Double> implements I
         validateParameters(order, frequencies[0], frequencies[1], samplingRate);
         this.lowCutoffFrequency = frequencies[0];
         this.highCutoffFrequency = frequencies[1];
+        this.design = buildDesign();
     }
-    
+
     @Override
     public double getSamplingRate() {
         return samplingRate;
     }
-    
+
     @Override
     public void setSamplingRate(double samplingRate) throws SignalProcessingException {
         validateParameters(order, lowCutoffFrequency, highCutoffFrequency, samplingRate);
         this.samplingRate = samplingRate;
+        this.design = buildDesign();
     }
     
     @Override
     public ISignalFilter.FilterCoefficients getCoefficients() {
-        // 计算滤波器系数 / Calculate filter coefficients
-        double nyquist = samplingRate / 2.0;
-        double normalizedLow = lowCutoffFrequency / nyquist;
-        double normalizedHigh = highCutoffFrequency / nyquist;
-        
-        // 简化的系数计算 / Simplified coefficient calculation
-        double omega0 = 2 * Math.PI * Math.sqrt(normalizedLow * normalizedHigh); // 中心频率 / Center frequency
-        double bandwidth = 2 * Math.PI * (normalizedHigh - normalizedLow); // 带宽 / Bandwidth
-        
-        // 计算滤波器系数 / Calculate filter coefficients
-        double alpha = Math.sin(bandwidth) / 2.0;
-        double cosOmega0 = Math.cos(omega0);
-        
-        // 差分方程系数 / Difference equation coefficients
-        double b0 = 1.0;
-        double b1 = -2.0 * cosOmega0;
-        double b2 = 1.0;
-        double a0 = 1.0 + alpha;
-        double a1 = -2.0 * cosOmega0;
-        double a2 = 1.0 - alpha;
-        
-        // 归一化系数 / Normalize coefficients
-        b0 /= a0;
-        b1 /= a0;
-        b2 /= a0;
-        a1 /= a0;
-        a2 /= a0;
-        
-        return new ISignalFilter.FilterCoefficients(
-            new double[]{b0, b1, b2}, 
-            new double[]{1.0, a1, a2}
-        );
+        return design.getCoefficients();
     }
-    
+
     @Override
     public ISignalFilter.FrequencyResponse getFrequencyResponse(double[] frequencies) throws SignalProcessingException {
-        // 计算频率响应 / Calculate frequency response
-        double[] magnitude = new double[frequencies.length];
-        double[] phase = new double[frequencies.length];
-        
-        double nyquist = samplingRate / 2.0;
-        double normalizedLow = lowCutoffFrequency / nyquist;
-        double normalizedHigh = highCutoffFrequency / nyquist;
-        
-        // 简化的频率响应计算 / Simplified frequency response calculation
-        double omega0 = 2 * Math.PI * Math.sqrt(normalizedLow * normalizedHigh); // 中心频率 / Center frequency
-        double bandwidth = 2 * Math.PI * (normalizedHigh - normalizedLow); // 带宽 / Bandwidth
-        
-        for (int i = 0; i < frequencies.length; i++) {
-            double freq = frequencies[i];
-            double normalizedFreq = freq / nyquist;
-            double omega = 2 * Math.PI * normalizedFreq;
-            
-            // 计算频率响应 / Calculate frequency response
-            double delta = omega - omega0;
-            double response = Math.abs(delta) / (Math.abs(delta) + bandwidth/2);
-            
-            magnitude[i] = response;
-            phase[i] = -Math.PI/2; // 简化的相位响应 / Simplified phase response
-        }
-        
-        return new ISignalFilter.FrequencyResponse(frequencies, magnitude, phase);
+        return design.getFrequencyResponse(frequencies);
     }
     
     /**
@@ -281,6 +184,7 @@ public class BandStopFilter extends AbstractSignalProcessor<Double> implements I
     public void setLowCutoffFrequency(double lowCutoffFrequency) throws SignalProcessingException {
         validateParameters(order, lowCutoffFrequency, highCutoffFrequency, samplingRate);
         this.lowCutoffFrequency = lowCutoffFrequency;
+        this.design = buildDesign();
     }
     
     /**
@@ -299,6 +203,7 @@ public class BandStopFilter extends AbstractSignalProcessor<Double> implements I
     public void setHighCutoffFrequency(double highCutoffFrequency) throws SignalProcessingException {
         validateParameters(order, lowCutoffFrequency, highCutoffFrequency, samplingRate);
         this.highCutoffFrequency = highCutoffFrequency;
+        this.design = buildDesign();
     }
     
   
@@ -311,6 +216,7 @@ public class BandStopFilter extends AbstractSignalProcessor<Double> implements I
     public void setOrder(int order) throws SignalProcessingException {
         validateParameters(order, lowCutoffFrequency, highCutoffFrequency, samplingRate);
         this.order = order;
+        this.design = buildDesign();
     }
     
     @Override

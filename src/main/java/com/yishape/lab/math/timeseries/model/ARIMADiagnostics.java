@@ -97,9 +97,20 @@ public class ARIMADiagnostics implements ITimeSeriesDiagnostics {
     public double[] getGoodnessOfFitMetrics() {
         // 计算R² / Calculate R²
         double ssRes = residuals.multiply(residuals).sumValue();
-        double ssTot = originalData.subScalar(originalData.meanValue()).multiply(
-                      originalData.subScalar(originalData.meanValue())).sumValue();
-        double rSquared = 1.0 - (ssRes / ssTot);
+        double yMean = originalData.meanValue();
+        double ssTot = originalData.subScalar(yMean).multiply(
+                      originalData.subScalar(yMean)).sumValue();
+        double rSquared;
+        if (ssTot < 1e-15) {
+            // WHY: TSS=0 means constant series, R² is 0/0. sklearn force_finite
+            // maps a perfect fit to 1.0, imperfect to 0.0 — same contract as
+            // RereLinearRegression.computeR2Score (b967635).
+            double n = originalData.length();
+            double rmsRes = Math.sqrt(ssRes / n);
+            rSquared = rmsRes <= 1e-6 * Math.max(1.0, Math.abs(yMean)) ? 1.0 : 0.0;
+        } else {
+            rSquared = 1.0 - (ssRes / ssTot);
+        }
         
         // 调整R² / Adjusted R²
         int n = originalData.length();

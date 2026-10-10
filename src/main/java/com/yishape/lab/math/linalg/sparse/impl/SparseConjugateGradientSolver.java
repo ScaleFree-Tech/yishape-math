@@ -5,8 +5,12 @@ import com.yishape.lab.math.linalg.Linalg;
 import com.yishape.lab.math.linalg.sparse.ISparseLinearSolver;
 import com.yishape.lab.math.linalg.sparse.ISparseMatrix;
 import com.yishape.lab.math.linalg.sparse.ISparsePreconditioner;
+import com.yishape.lab.math.linalg.sparse.SparseILUPreconditioner;
+import com.yishape.lab.util.YishapeLogger;
 
 public class SparseConjugateGradientSolver implements ISparseLinearSolver {
+
+    private static final YishapeLogger log = YishapeLogger.getLogger(SparseConjugateGradientSolver.class);
 
     private final double tol;
     private final int maxIter;
@@ -46,6 +50,14 @@ public class SparseConjugateGradientSolver implements ISparseLinearSolver {
             throw new IllegalArgumentException("Dimension mismatch: A " + A.rows() + "x" + A.cols() + ", b " + b.length() + ", x0 " + x0.length());
         }
 
+        // Auto-factor an unfactored ILU preconditioner: solve() holds the system matrix,
+        // so a zero-state SparseILUPreconditioner (as returned by Linalg.sparseILU()) can be
+        // factored here instead of failing deep inside apply()/arraycopy.
+        if (precond instanceof SparseILUPreconditioner ilu && !ilu.isFactored()) {
+            log.warn("SparseILUPreconditioner was not factored before solve(); auto-factoring with the system matrix (n={})", n);
+            ilu.factor(A);
+        }
+
         double[] x = new double[n];
         double[] r = new double[n];
         double[] p = new double[n];
@@ -63,7 +75,7 @@ public class SparseConjugateGradientSolver implements ISparseLinearSolver {
 
         boolean hasPrecond = (precond != null);
         if (hasPrecond) {
-            double[] zArr = toArray(precond.apply(Linalg.vector(r)));
+            double[] zArr = applyPrecond(r, n);
             System.arraycopy(zArr, 0, z, 0, n);
             System.arraycopy(z, 0, p, 0, n);
         } else {
@@ -103,7 +115,7 @@ public class SparseConjugateGradientSolver implements ISparseLinearSolver {
 
             double rsNew;
             if (hasPrecond) {
-                double[] zNew = toArray(precond.apply(Linalg.vector(r)));
+                double[] zNew = applyPrecond(r, n);
                 System.arraycopy(zNew, 0, z, 0, n);
                 rsNew = dot(r, z);
             } else {
@@ -119,6 +131,16 @@ public class SparseConjugateGradientSolver implements ISparseLinearSolver {
 
         iterationCount = maxIter;
         return Linalg.vector(x);
+    }
+
+    private double[] applyPrecond(double[] r, int n) {
+        double[] zArr = toArray(precond.apply(Linalg.vector(r)));
+        if (zArr.length != n) {
+            throw new IllegalStateException(
+                    "Preconditioner returned vector of length " + zArr.length + " but system size is " + n
+                    + " (preconditioner type: " + precond.getClass().getName() + ")");
+        }
+        return zArr;
     }
 
     private static double dot(double[] a, double[] b) {

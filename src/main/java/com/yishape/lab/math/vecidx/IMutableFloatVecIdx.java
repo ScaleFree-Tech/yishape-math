@@ -77,7 +77,18 @@ public interface IMutableFloatVecIdx extends IVecIdx<Float> {
     /** 是否支持并发查询与更新。 */
     boolean isConcurrent();
 
-    /** 向索引中添加一条向量。 */
+    /**
+     * 向索引中添加一条向量。
+     *
+     * <p>ID 必须唯一：若 {@code id} 已存在，抛出 {@link IllegalArgumentException}
+     * （拒绝而非替换）。该契约由所有实现统一遵守（FlatHnsw、BruteForce、LSH、
+     * PQ、PQ+HNSW、KD-Tree、IVF、RereHnsw 等均检查重复）。需要更新向量时先
+     * {@link #remove(String)} 再 {@code add}。</p>
+     *
+     * @param id     非空唯一标识
+     * @param vector 非空，维度须等于 {@link #dimensions()}
+     * @throws IllegalArgumentException 维度不匹配，或 {@code id} 已存在
+     */
     void add(String id, IVector<Float> vector);
 
     /** 原子批量添加。默认实现逐条调用 add()。 */

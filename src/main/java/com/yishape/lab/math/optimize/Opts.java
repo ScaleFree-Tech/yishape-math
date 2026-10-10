@@ -4,6 +4,7 @@ import com.yishape.lab.math.optimize.linpg.IIntegerProg;
 import com.yishape.lab.math.optimize.linpg.ILinProgSolver;
 import com.yishape.lab.math.optimize.linpg.InteriorPointLinProgSolver;
 import com.yishape.lab.math.optimize.linpg.LpSolverType;
+import com.yishape.lab.math.optimize.linpg.RereIntegerProg;
 import com.yishape.lab.math.optimize.linpg.highs.HighsIntegerProg;
 import com.yishape.lab.math.optimize.linpg.simplex.RereSimplexLinProgSolver;
 import com.yishape.lab.math.optimize.newton.LBFGSType;
@@ -154,6 +155,22 @@ public class Opts implements Serializable{
     public static IOptimizer steepestDescent() {
         return new RereSteepestDescent();
     }
+
+    /**
+     * Create a strong-Wolfe line search with the given Armijo/curvature/initial-step parameters.
+     * 创建强 Wolfe 线搜索（c1/c2/初始步长可配）。
+     *
+     * <p>Returns the concrete type because {@link RereLineSearch} has no interface and
+     * call sites use its {@code search(...)} API directly.</p>
+     *
+     * @param c1 Armijo condition parameter / Armijo 条件参数
+     * @param c2 Wolfe curvature condition parameter / Wolfe 曲率条件参数
+     * @param initialStep initial step size / 初始步长
+     * @return line search instance configured with the given parameters
+     */
+    public static RereLineSearch lineSearch(double c1, double c2, double initialStep) {
+        return new RereLineSearch(c1, c2, initialStep);
+    }
     
     /**
      * Create an Online Adam optimizer.
@@ -182,6 +199,23 @@ public class Opts implements Serializable{
      */
     public static IOnlineOptimizer onlineAdam(double learningRate, double beta1, double beta2) {
         return new RereOnlineAdam(learningRate, (float) beta1, (float) beta2);
+    }
+
+    /**
+     * Create an Online Adam optimizer with full hyper-parameters.
+     * 创建在线 Adam 优化器（含 epsilon 与权重衰减）。
+     *
+     * @param learningRate 学习率 / Learning rate
+     * @param beta1 一阶矩衰减率，必须在[0, 1)范围内 / First moment decay rate, must be in [0, 1)
+     * @param beta2 二阶矩衰减率，必须在[0, 1)范围内 / Second moment decay rate, must be in [0, 1)
+     * @param epsilon 数值稳定性常数 / Numerical stability constant
+     * @param weightDecay 权重衰减 / Weight decay
+     * @return Online Adam optimizer instance / 在线Adam优化器实例
+     * @throws IllegalArgumentException 如果任何参数无效 / If any parameter is invalid
+     */
+    public static IOnlineOptimizer onlineAdam(double learningRate, double beta1, double beta2,
+            double epsilon, double weightDecay) {
+        return new RereOnlineAdam(learningRate, (float) beta1, (float) beta2, (float) epsilon, (float) weightDecay);
     }
     
     /**
@@ -221,6 +255,20 @@ public class Opts implements Serializable{
 
     public static IOnlineOptimizer onlineSGD() {
         return new RereOnlineSGD();
+    }
+
+    /**
+     * Create an Online SGD optimizer with momentum and weight decay.
+     * 创建在线 SGD 优化器（含动量与权重衰减）。
+     *
+     * @param learningRate 学习率，必须大于0 / Learning rate, must be greater than 0
+     * @param momentum 动量系数 / Momentum coefficient
+     * @param weightDecay 权重衰减 / Weight decay
+     * @return Online SGD optimizer instance / 在线SGD优化器实例
+     * @throws IllegalArgumentException 如果任何参数无效 / If any parameter is invalid
+     */
+    public static IOnlineOptimizer onlineSGD(double learningRate, float momentum, float weightDecay) {
+        return new RereOnlineSGD(learningRate, momentum, weightDecay);
     }
 
     /**
@@ -273,6 +321,22 @@ public class Opts implements Serializable{
     public static IIntegerProg intLinProgSolver() {
         //默认使用RUST HIGHS版本，出现问题时回退JAVA版本
         return new HighsIntegerProg();
+    }
+
+    /**
+     * Create an integer programming solver that branches over the given LP base solver.
+     * 创建以指定线性规划求解器为基求解器的整数规划求解器。
+     *
+     * <p>Named {@code integerProg} (not an {@code intLinProgSolver} overload) to keep the
+     * Highs-backed no-arg factory unambiguous. Returns the concrete type because
+     * {@code setMaxDepth}/{@code setGapTolerance}/{@code setTolerance} live only on
+     * {@link RereIntegerProg}, not on {@link IIntegerProg}.</p>
+     *
+     * @param baseSolver LP solver used at every branch-and-bound node / 分支定界各节点使用的线性规划求解器
+     * @return integer programming solver wrapping the given base solver
+     */
+    public static RereIntegerProg integerProg(ILinProgSolver baseSolver) {
+        return new RereIntegerProg(baseSolver);
     }
 
     /**

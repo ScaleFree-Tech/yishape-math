@@ -69,4 +69,16 @@ final class OptimizerParams {
         }
         return asDoubleCopy(src).getData();
     }
+
+    /**
+     * Extract raw float[] from any IVector backing (float/double/generic).
+     * Zero-copy when already float-backed; otherwise converts once via
+     * {@link #asFloatCopy} so {@code step()} accepts double gradients.
+     */
+    static float[] floatDataOf(IVector<?> src) {
+        if (src instanceof IFloatVector ff) {
+            return ff.getData();
+        }
+        return asFloatCopy(src).getData();
+    }
 }

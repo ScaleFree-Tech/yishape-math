@@ -5,7 +5,7 @@ import java.util.List;
 
 /**
  * Immutable result of a pure (copy-on-execute) native graph run — see
- * {@link GpuGraphExecutor#tryExecutePure} / {@link HpcGraphExecutor#tryExecutePure}.
+ * {@link GpuGraphExecutor#tryExecutePure}.
  *
  * <p>A native run snapshots the autodiff graph, executes forward+backward on the
  * native backend, and returns the scalar loss plus the per-leaf gradients aligned

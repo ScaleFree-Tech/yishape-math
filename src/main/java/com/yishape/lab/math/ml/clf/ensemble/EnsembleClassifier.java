@@ -80,11 +80,20 @@ public class EnsembleClassifier implements IClassifier {
     
     /**
      * 集成结果类
+     * <p>
+     * Accuracy fields are honest: after {@link EnsembleClassifier#fit}, {@link #accuracy} and
+     * {@link #classifierAccuracies} hold <em>training-set</em> accuracies of the ensemble and of
+     * each member. {@link EnsembleClassifier#predict} has no labels, so it sets
+     * {@code accuracy = Double.NaN} and {@code classifierAccuracies = null} rather than a fake
+     * {@code 0.0} placeholder. {@link #getTrainAccuracy()} is set only by {@code fit}.
+     * </p>
      */
     public static class EnsembleResult extends ClfResult {
         public String[] predictions;
         public IMatrix probabilities;
+        /** Ensemble accuracy; {@link Double.NaN} when unknown (e.g. predict without labels). */
         public double accuracy;
+        /** Per-member accuracies; {@code null} when unknown (e.g. predict without labels). */
         public Map<String, Double> classifierAccuracies;
         public int numEstimators;
         public String ensembleStrategy;
@@ -214,15 +223,28 @@ public class EnsembleClassifier implements IClassifier {
 
         this.isTrained = true;
 
+        // 训练集上的成员准确率 / Per-member train-set accuracies
+        Map<String, Double> memberAccuracies = new LinkedHashMap<>();
+        memberAccuracies.put("RandomForest", computeAccuracy(randomForest.predictBatch(features), labels));
+        memberAccuracies.put("LogisticRegression", computeAccuracy(logisticRegression.predictBatch(features), labels));
+        memberAccuracies.put("XGBoost", computeAccuracy(xgboost.predictBatch(features), labels));
+
         // 创建结果对象
         EnsembleResult er = new EnsembleResult();
         er.predictions = predictBatch(features);
         er.setNumClasses(classLabels.length);
         er.numEstimators = 3;
         er.ensembleStrategy = strategy.name();
+        double ensembleTrainAccuracy = computeAccuracy(er.predictions, labels);
+        er.classifierAccuracies = memberAccuracies;
+        er.accuracy = ensembleTrainAccuracy;
+        er.setTrainAccuracy(ensembleTrainAccuracy);
         this.result = er;
 
-        log.debug("Ensemble training completed!");
+        // 训练集上的集成指标 / Ensemble metrics on the training set
+        this.metrics = ClassificationMetrics.compute(labels, er.predictions);
+
+        log.debug("Ensemble training completed! trainAccuracy={}", ensembleTrainAccuracy);
 
         return this;
     }
@@ -279,13 +301,13 @@ public class EnsembleClassifier implements IClassifier {
                 throw new IllegalStateException("Unknown ensemble strategy: " + strategy);
         }
         
-        // 计算各分类器准确率（如果有真实标签的话，这里简化处理）
-        Map<String, Double> classifierAccuracies = new HashMap<>();
-        classifierAccuracies.put("RandomForest", 0.0);
-        classifierAccuracies.put("LogisticRegression", 0.0);
-        classifierAccuracies.put("XGBoost", 0.0);
-        
-        return new EnsembleResult(ensemblePredictions, ensembleProbs, 0.0, classifierAccuracies);
+        // 无真实标签：准确率未知，用 NaN / null 表达，而不是伪造的 0.0 占位值。
+        // No labels at predict time: accuracy is unknown — report NaN / null, not a fake 0.0.
+        EnsembleResult res = new EnsembleResult(ensemblePredictions, ensembleProbs, Double.NaN, null);
+        res.setNumClasses(classLabels.length);
+        res.numEstimators = 3;
+        res.ensembleStrategy = strategy.name();
+        return res;
     }
     
     /**

@@ -327,6 +327,14 @@ public class RereIntegerProg implements IIntegerProg {
     // 保存原始变量数量，用于在扩展目标函数向量后正确提取解 / Save original variable count for correctly extracting solution after extending objective vector
     private int originalVariableCount = -1;
 
+    /**
+     * {@link #solve} 在做松弛扩展前的用户变量数，供 {@link #solveWithNonNegativeEqualConstraints} 消费后复位。
+     * 延迟整数意图（{@link #setAllVariablesInteger()} / {@link #setAllVariablesBinary()}）只能落到这些变量上，
+     * 不能落到 {@link LinProgUtil#convertUbEqToEqConstraits} 追加的松弛变量——否则预算松弛被逼成 0/1，
+     * 问题被误判为不可行。
+     */
+    private int pendingUserVariableCount = -1;
+
     // 临时保存变量数量，用于在未解决问题前设置所有变量为二进制 / Temporarily save variable count for setting all variables as binary before problem is solved
     private int tempVariableCount = -1;
 
@@ -342,6 +350,11 @@ public class RereIntegerProg implements IIntegerProg {
             throw new IllegalArgumentException("Variable count must be positive");
         }
         this.tempVariableCount = variableCount;
+        // 立刻把延迟整数意图落到已声明的变量数上。若等到 solve() 再落，
+        // 届时 c 已被 convertUbEqToEqConstraits 扩展，松弛变量会被一并标成整数/0-1。
+        this.originalVariableCount = variableCount;
+        this.pendingUserVariableCount = variableCount;
+        ensureDeferredIntegerFlagsApplied(variableCount);
     }
 
     /**
@@ -439,8 +452,16 @@ public class RereIntegerProg implements IIntegerProg {
         // 预处理：紧缩变量边界和分析问题结构
         preprocessProblem(c, A_eq, b_eq);
 
-        // 保存原始变量数量
-        originalVariableCount = c.length();
+        // 保存原始变量数量：
+        // 外层 solve() 已按「未扩展的用户变量数」设定了 pendingUserVariableCount 时必须保留，
+        // 否则 convertUbEqToEqConstraits 生成的松弛变量会被当成原始变量，
+        // 并被延迟整数意图标成整数/0-1（预算松弛被逼成 0/1 → 问题误判不可行 → Infinity）。
+        if (pendingUserVariableCount > 0 && pendingUserVariableCount <= c.length()) {
+            originalVariableCount = pendingUserVariableCount;
+        } else {
+            originalVariableCount = c.length();
+        }
+        pendingUserVariableCount = -1;
 
         ensureDeferredIntegerFlagsApplied(originalVariableCount);
 
@@ -2120,6 +2141,9 @@ public class RereIntegerProg implements IIntegerProg {
         this.originalBUbRef = b_ub;
         // 记录原始变量数量
         this.originalVariableCount = c.length();
+        // 延迟整数意图（setAllVariablesInteger/Binary）只能落到用户变量上，
+        // 不能落到下面 convertUbEqToEqConstraits 追加的松弛变量上
+        this.pendingUserVariableCount = c.length();
         // 将不等式与等式约束统一转换为等式约束
         Tuple3<IVector, IMatrix, IVector> ss = LinProgUtil.convertUbEqToEqConstraits(c, A_ub, b_ub, A_eq, b_eq);
         // 基于globalInitX构造扩展热启动向量
@@ -2161,7 +2185,16 @@ public class RereIntegerProg implements IIntegerProg {
         // 只返回原始变量的解
         if (result.getOptimalPoint() != null && result.getOptimalPoint().length() > c.length()) {
             IVector originalSolution = result.getOptimalPoint().slice(0, c.length());
-            return new OptResult(result.getOptimalValue(), originalSolution);
+            // 必须保留原结果的收敛信息：直接 new OptResult(value, point) 会把失败结果
+            // 标成 converged=true / reason="Manual construction"，掩盖「无可行解」
+            return new OptResult.Builder(result.getOptimalValue(), originalSolution)
+                    .converged(result.isConverged())
+                    .convergenceReason(result.getConvergenceReason())
+                    .iterations(result.getIterations())
+                    .maxIterations(result.getMaxIterations())
+                    .executionTimeMs(result.getExecutionTimeMs())
+                    .functionEvaluations(result.getFunctionEvaluations())
+                    .build();
         }
         return result;
     }

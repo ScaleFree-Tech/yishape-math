@@ -4,15 +4,19 @@ import com.yishape.lab.math.linalg.IMatrix;
 import com.yishape.lab.math.linalg.IVector;
 import com.yishape.lab.math.linalg.Linalg;
 import com.yishape.lab.math.linalg.IndexExpressionParser;
+import com.yishape.lab.math.random.RngFactory;
+import com.yishape.lab.math.random.RngProvider;
+import com.yishape.lab.util.YishapeLogger;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
 
-import java.io.FileReader;
-import java.io.FileWriter;
 import java.io.IOException;
 import java.io.Serializable;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -58,6 +62,8 @@ public class DataFrame implements Serializable {
     /** 标记 nameIndex 是否需要重建 */
     private boolean nameIndexDirty = true;
 
+    private static final YishapeLogger log = YishapeLogger.getLogger(DataFrame.class);
+
     // ==================== 构造函数 ====================
 
     /**
@@ -81,7 +87,8 @@ public class DataFrame implements Serializable {
     // ==================== CSV 读写 ====================
 
     /**
-     * 从CSV文件读取数据，默认逗号分隔，有表头
+     * 从CSV文件读取数据，默认逗号分隔，有表头。
+     * 文件以 <b>UTF-8</b> 编码读取（与平台默认字符集无关）。
      * @param filePath 文件路径
      * @return 创建的DataFrame对象
      * @throws IOException 如果文件读取失败
@@ -91,11 +98,14 @@ public class DataFrame implements Serializable {
     }
 
     /**
-     * 从CSV文件读取数据
+     * 从CSV文件读取数据。
      * <p>
      * 数值型数据自动转换为 Double，Boolean 识别 "true"/"false"（不区分大小写）。
      * 空字符串或 "NA"/"NaN"/"null" 被视为缺失值，存储为 Double.NaN。
      * 解析过程为单次遍历，无需二次扫描。
+     * </p>
+     * <p>
+     * 文件以 <b>UTF-8</b> 编码读取（与平台默认字符集无关）。
      * </p>
      *
      * @param filePath 文件路径
@@ -114,7 +124,7 @@ public class DataFrame implements Serializable {
 
         DataFrame df = new DataFrame();
 
-        try (FileReader reader = new FileReader(filePath);
+        try (var reader = Files.newBufferedReader(Paths.get(filePath), StandardCharsets.UTF_8);
              CSVParser parser = new CSVParser(reader,
                      CSVFormat.DEFAULT.builder().setDelimiter(separator.charAt(0)).build())) {
 
@@ -235,7 +245,7 @@ public class DataFrame implements Serializable {
     }
 
     /**
-     * 写入CSV文件
+     * 写入CSV文件。输出以 <b>UTF-8</b> 编码（无 BOM，与平台默认字符集无关）。
      * @param filePath 文件路径
      * @param separator 分隔符
      * @throws IOException 如果文件写入失败
@@ -248,7 +258,7 @@ public class DataFrame implements Serializable {
             throw new IllegalArgumentException("分隔符不能为空 / Separator cannot be empty");
         }
 
-        try (FileWriter writer = new FileWriter(filePath);
+        try (var writer = Files.newBufferedWriter(Paths.get(filePath), StandardCharsets.UTF_8);
              CSVPrinter printer = new CSVPrinter(writer,
                      CSVFormat.DEFAULT.builder().setDelimiter(separator.charAt(0)).build())) {
 
@@ -278,7 +288,7 @@ public class DataFrame implements Serializable {
     }
 
     /**
-     * 写入CSV文件，默认逗号分隔
+     * 写入CSV文件，默认逗号分隔。输出以 <b>UTF-8</b> 编码（无 BOM）。
      * @param filePath 文件路径
      * @throws IOException 如果文件写入失败
      */
@@ -591,7 +601,15 @@ public class DataFrame implements Serializable {
     }
 
     /**
-     * 用列均值填充数值列的缺失值
+     * 用列均值填充<b>数值列</b>的缺失值（仅处理 Numeric/Integer 列）。
+     * <p>
+     * 均值为 NaN 感知：只对非缺失值求平均
+     * {@code mean = (sum of non-missing) / (count of non-missing)}。
+     * 若整列均为缺失值，则保持原样并输出 warn 日志。
+     * </p>
+     * <p>
+     * <b>非数值列（String/Boolean/DateTime）会被跳过</b>——本方法不做众数/常量填充。
+     * </p>
      * @return 新的DataFrame
      */
     public DataFrame fillNaWithMean() {
@@ -599,17 +617,39 @@ public class DataFrame implements Serializable {
         for (Column col : columns) {
             Column newCol = createColumnCopy(col);
             if (col.getColumnType().isNumeric()) {
-                IVector<Double> vec = col.toVec();
-                double mean = vec.meanValue();
-                List<Object> newData = new ArrayList<>();
+                // SISD: single-pass NaN-aware mean, scalar accumulate
+                double sum = 0.0;
+                int n = 0;
                 for (Object v : col.getData()) {
-                    if (v == null || (v instanceof Double d && Double.isNaN(d))) {
-                        newData.add(mean);
-                    } else {
-                        newData.add(v);
+                    if (v instanceof Number num) {
+                        double d = num.doubleValue();
+                        if (!Double.isNaN(d)) {
+                            sum += d;
+                            n++;
+                        }
                     }
+                    // null / non-Number treated as missing, skipped from the mean
                 }
-                newCol.setData(newData);
+                if (n == 0) {
+                    if (col.missingCount() > 0) {
+                        log.warn("fillNaWithMean: column '{}' has all values missing; leaving unchanged",
+                                col.getName());
+                    }
+                } else {
+                    double mean = sum / n;
+                    List<Object> newData = new ArrayList<>();
+                    for (Object v : col.getData()) {
+                        if (v == null || (v instanceof Number num && Double.isNaN(num.doubleValue()))) {
+                            newData.add(mean);
+                        } else {
+                            newData.add(v);
+                        }
+                    }
+                    newCol.setData(newData);
+                }
+            } else if (col.missingCount() > 0) {
+                log.warn("fillNaWithMean: skipping non-numeric column '{}' (type={}) with missing values",
+                        col.getName(), col.getColumnType());
             }
             result.addColumn(newCol);
         }
@@ -880,13 +920,34 @@ public class DataFrame implements Serializable {
     }
 
     /**
-     * 划分训练集和测试集。
-     * 使用固定随机种子确保可重现性，依赖 {@link Linalg#rand(int)} 打乱索引。
+     * 划分训练集和测试集（非确定性）。
+     * <p>
+     * 使用默认随机源打乱索引，<b>不保证可复现</b>。
+     * 需要确定性结果时请使用 {@link #trainTestSplit(double, long)}。
+     * </p>
      * @param trainRatio 训练集比例，{@code 0 < trainRatio <= 1}
      * @return 长度为 2 的数组，[0] 为训练集，[1] 为测试集
      * @throws IllegalArgumentException 如果比例不合法或数据不足
      */
     public DataFrame[] trainTestSplit(double trainRatio) {
+        return trainTestSplit(trainRatio, RngFactory.createDefault());
+    }
+
+    /**
+     * 划分训练集和测试集（确定性）。
+     * <p>
+     * 使用指定种子的随机源打乱索引，<b>相同种子产生相同的训练/测试划分</b>。
+     * </p>
+     * @param trainRatio 训练集比例，{@code 0 < trainRatio <= 1}
+     * @param seed 随机种子
+     * @return 长度为 2 的数组，[0] 为训练集，[1] 为测试集
+     * @throws IllegalArgumentException 如果比例不合法或数据不足
+     */
+    public DataFrame[] trainTestSplit(double trainRatio, long seed) {
+        return trainTestSplit(trainRatio, RngFactory.createSeeded(seed));
+    }
+
+    private DataFrame[] trainTestSplit(double trainRatio, RngProvider rng) {
         if (trainRatio <= 0 || trainRatio > 1) {
             throw new IllegalArgumentException("训练集比例必须在 (0, 1] 范围内 / Train ratio must be in (0, 1]");
         }
@@ -898,18 +959,7 @@ public class DataFrame implements Serializable {
         if (trainSize < 1) trainSize = 1;
         if (trainSize > rowCount) trainSize = rowCount;
 
-        // 生成打乱的索引
-        int[] allIndices = new int[rowCount];
-        for (int i = 0; i < rowCount; i++) allIndices[i] = i;
-
-        // Fisher-Yates shuffle
-        IVector<Double> rand = Linalg.rand(rowCount);
-        for (int i = rowCount - 1; i > 0; i--) {
-            int j = (int) (rand.get(i) * (i + 1));
-            int tmp = allIndices[i];
-            allIndices[i] = allIndices[j];
-            allIndices[j] = tmp;
-        }
+        int[] allIndices = shuffledIndices(rowCount, rng);
 
         int[] trainIndices = new int[trainSize];
         int[] testIndices = new int[rowCount - trainSize];
@@ -920,23 +970,31 @@ public class DataFrame implements Serializable {
     }
 
     /**
-     * 打乱数据行顺序（可重复）
+     * 打乱数据行顺序（确定性）。
+     * <p>
+     * 使用指定种子的随机源执行 Fisher-Yates 洗牌，
+     * <b>相同种子产生完全相同的行顺序</b>，不同种子产生不同顺序。
+     * </p>
      * @param seed 随机种子
      * @return 新的 DataFrame，行顺序已打乱
      */
     public DataFrame shuffle(long seed) {
-        int[] shuffled = new int[rowCount];
-        for (int i = 0; i < rowCount; i++) shuffled[i] = i;
+        return fancyGet(shuffledIndices(rowCount, RngFactory.createSeeded(seed)));
+    }
 
-        IVector<Double> rand = Linalg.rand(rowCount);
-        for (int i = rowCount - 1; i > 0; i--) {
-            int j = (int) (rand.get(i) * (i + 1));
-            int tmp = shuffled[i];
-            shuffled[i] = shuffled[j];
-            shuffled[j] = tmp;
+    /**
+     * Fisher-Yates 洗牌索引数组 {@code 0..n-1}，随机源由调用方提供。
+     */
+    private static int[] shuffledIndices(int n, RngProvider rng) {
+        int[] idx = new int[n];
+        for (int i = 0; i < n; i++) idx[i] = i;
+        for (int i = n - 1; i > 0; i--) {
+            int j = rng.nextInt(i + 1);
+            int tmp = idx[i];
+            idx[i] = idx[j];
+            idx[j] = tmp;
         }
-
-        return fancyGet(shuffled);
+        return idx;
     }
 
     // ==================== 列操作 ====================

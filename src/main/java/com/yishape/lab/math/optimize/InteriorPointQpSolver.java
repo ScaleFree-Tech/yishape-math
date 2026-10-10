@@ -13,12 +13,14 @@ import com.yishape.lab.util.YishapeLogger;
  * Enhanced Interior Point Method for Quadratic Programming
  *
  * <p>使用原始-对偶内点法（Primal-Dual Interior Point Method）求解凸二次规划问题。
+ * 不等式约束通过松弛变量转换为等式后，与等式约束统一进入 KKT 牛顿系统
+ * （每一行约束都有对应的原始残差与对偶乘子）。
  *
  * <p>标准形式：
  * minimize 1/2 * x^T * Q * x + c^T * x
  * subject to {@code A_ub * x <= b_ub}
  *            A_eq * x = b_eq
- *            x >= 0</p>
+ *            x &gt;= 0</p>
  *
  * @author lteb2
  */
@@ -30,6 +32,18 @@ public class InteriorPointQpSolver implements IQpSolver {
     private int maxIterations = 150;
     private double mu0 = 0.1;
     private boolean verbose = false;
+    private boolean adaptiveMu = true;
+
+    /** 迭代点发散阈值（无界/数值无界检测）/ Divergence threshold */
+    private static final double DIVERGENCE_THRESHOLD = 1e12;
+    /** 最小变量值 / Minimum variable value */
+    private static final double MIN_VARIABLE_VALUE = 1e-12;
+    /** 分数到边界安全因子 / Fraction-to-boundary safety factor */
+    private static final double STEP_FRACTION = 0.995;
+    /** 中心路径参数 sigma（mu = sigma * gap / totalVars）/ Centering parameter */
+    private static final double SIGMA = 0.2;
+    /** 初始变量值 / Initial variable value */
+    private static final double INITIAL_VARIABLE_VALUE = 1e-1;
 
     public InteriorPointQpSolver() {
     }
@@ -56,102 +70,132 @@ public class InteriorPointQpSolver implements IQpSolver {
         int numIneq = (A_ub != null) ? A_ub.rows() : 0;
         int numEq = (A_eq != null) ? A_eq.rows() : 0;
 
-        // 如果无约束，使用共轭梯度法直接求解
+        // 如果无约束，使用线性系统直接求解
         if (numIneq == 0 && numEq == 0) {
             return solveUnconstrained(Q, c, initX, startTime);
         }
 
-        // 扩展变量：原始变量 x + 松弛变量 s (对于不等式约束)
-        int totalVars = n + numIneq;
+        // 不得对原始 A_ub/b_ub 做 processNegativeBUb：把 a'x <= b 两边乘 -1 仍保留 <=
+        // 会得到 -a'x <= -b 即 a'x >= b，半空间方向翻转（仅在 convertUbEqToEqConstraits
+        // 的松弛后等式行上才是安全的）。松弛 s = b - A x 对 b < 0 同样成立，
+        // buildInitialPoint 已用 Math.max(INITIAL_VARIABLE_VALUE, s) 强制正松弛。
+        // Do NOT sign-flip raw inequality rows: negating a'x <= b while keeping <=
+        // inverts the half-space. Slack s = b - A x is valid for b < 0.
 
-        // 构建扩展问题
-        // minimize 1/2 * [x;s]^T * Q_ext * [x;s] + c_ext^T * [x;s]
-        // s >= 0
+        // 扩展变量：原始变量 x + 松弛变量 s（A_ub x + s = b_ub, s >= 0）
+        int totalVars = n + numIneq;
 
         IMatrix Q_ext = buildExtendedQ(Q, n, numIneq);
         IVector c_ext = buildExtendedC(c, n, numIneq);
 
-        // 构建扩展的不等式约束：A_ub * x <= b_ub  =>  A_ub * x + s = b_ub, s >= 0
-        IMatrix A_ub_ext = buildExtendedAub(A_ub, n, numIneq);
-        IVector b_ub_ext = b_ub != null ? b_ub.copy() : null;
+        // 全部约束统一为等式：A_all [x;s] = b_all
+        IMatrix A_all = buildAllEqualities(A_ub, A_eq, n, numIneq);
+        IVector b_all = buildAllRhs(b_ub, b_eq);
+        int m = (A_all != null) ? A_all.rows() : 0;
 
-        // 等式约束扩展（如果存在）
-        IMatrix A_eq_ext = buildExtendedAeq(A_eq, n, numIneq);
-        IVector b_eq_ext = b_eq != null ? b_eq.copy() : null;
-
-        // 初始化
-        IVector xExt = initX != null ? initX.copy() : Linalg.ones(totalVars);
-        ensurePositive(xExt);
-
-        // 对偶变量初始化
-        IVector y = numEq > 0 ? Linalg.zeros(numEq) : null;
+        // 初始化：严格正的 x、z；y = 0
+        IVector xExt = buildInitialPoint(initX, A_ub, b_ub, totalVars, n);
+        IVector y = Linalg.zeros(m);
         IVector z = Linalg.ones(totalVars);
-        ensurePositive(z);
 
         double mu = mu0;
         boolean converged = false;
         String convergenceReason = "";
         int iterations = 0;
 
+        IVector r_p = null;
+        IVector r_d = null;
+        double gap = Double.NaN;
+
         for (int iter = 0; iter < maxIterations; iter++) {
             iterations++;
 
-            // 计算残差
-            IVector r_p = computePrimalResidual(A_ub_ext, b_ub_ext, A_eq_ext, b_eq_ext, xExt);
-            IVector r_d = computeDualResidual(Q_ext, c_ext, A_eq_ext, y, z, xExt);
-            double r_cs = computeComplementarityGap(xExt, z, mu);
+            // KKT 残差（全部约束行统一参与）
+            r_p = b_all.sub(A_all.mmul(xExt));
+            IVector qx = Q_ext.mmul(xExt);
+            IVector aty = A_all.transpose().mmul(y);
+            r_d = c_ext.add(qx).sub(aty).sub(z);
+            gap = xExt.innerProductValue(z);
 
-            double primalError = norm(r_p);
-            double dualError = norm(r_d);
+            double primalError = infNorm(r_p);
+            double dualError = infNorm(r_d);
 
             if (verbose) {
                 double obj = computeObjective(Q, c, extractFirstN(xExt, n));
                 log.info(String.format("Iter %3d: |r_p|=%.2e |r_d|=%.2e gap=%.2e obj=%.6f",
-                        iter, primalError, dualError, r_cs, obj));
+                        iter, primalError, dualError, gap, obj));
             }
 
-            // 检查收敛
-            if (primalError < tolerance && dualError < tolerance && r_cs < tolerance) {
+            if (primalError < tolerance && dualError < tolerance && gap < tolerance) {
                 converged = true;
                 convergenceReason = "原始-对偶残差均收敛";
                 break;
             }
 
-            // 求解牛顿系统
-            NewtonResult nr = solveNewtonSystem(Q_ext, A_ub_ext, A_eq_ext, xExt, z, c_ext, y, mu);
-
-            if (!nr.feasible) {
+            if (!Double.isFinite(gap) || !Double.isFinite(primalError) || !Double.isFinite(dualError)) {
+                // 数值崩溃（例如非凸 Q，H 不正定）：诚实报告未收敛，不抛出以免拖垮调用方
+                // Numerical breakdown (e.g. non-convex Q with indefinite H): report
+                // non-convergence honestly instead of throwing.
+                log.warn("Interior point QP numerical breakdown at iteration {}: |r_p|={}, |r_d|={}, gap={}",
+                        iter, primalError, dualError, gap);
+                convergenceReason = "数值崩溃（H 可能非正定）/ Numerical breakdown (H may be indefinite)";
+                converged = false;
                 break;
             }
-
-            // 计算步长
-            double alphaX = computeStepSize(xExt, nr.dx, 1.0);
-            double alphaZ = computeStepSize(z, nr.dz, 1.0);
-
-            double alpha = Math.min(alphaX, alphaZ) * 0.95; // 安全因子
-
-            // 更新变量
-            xExt = xExt.add(nr.dx.multiplyByScalar(alpha));
-            z = z.add(nr.dz.multiplyByScalar(alpha));
-
-            if (y != null && nr.dy != null) {
-                y = y.add(nr.dy.multiplyByScalar(alpha));
+            if (infNorm(xExt) > DIVERGENCE_THRESHOLD) {
+                log.warn("Interior point QP diverged: |x|_inf={}, gap={}, iteration={}",
+                        infNorm(xExt), gap, iter);
+                throw new IllegalStateException(
+                        "内点法检测到问题无界或数值发散：|x|_inf=" + infNorm(xExt) + ", gap=" + gap
+                                + " / Interior point QP detected unbounded or diverging iterate");
             }
 
-            // 自适应障碍参数
+            // 牛顿步：完整 KKT 系统（含全部约束行的乘子）
+            // [H  -A'] [dx]   [g ]     H = Q + diag(z/x)
+            // [A   0 ] [dy] = [r_p]
             if (adaptiveMu) {
-                mu = Math.max(1e-9, mu * 0.5);
+                mu = Math.max(1e-12, SIGMA * gap / totalVars);
             }
+            IVector r_c = IVector.ones(totalVars).multiplyByScalar(mu).sub(xExt.multiply(z));
+            IVector g = r_d.multiplyByScalar(-1.0).add(r_c.divide(xExt));
+
+            IVector[] step = solveKkt(Q_ext, A_all, xExt, z, g, r_c, r_p);
+            IVector dx = step[0];
+            IVector dy = step[1];
+            IVector dz = step[2];
+
+            double alphaX = fractionToBoundary(xExt, dx);
+            double alphaZ = fractionToBoundary(z, dz);
+            double alpha = STEP_FRACTION * Math.min(alphaX, alphaZ);
+            if (alpha < 1e-12) {
+                alpha = 1e-12;
+            }
+
+            xExt = enforcePositive(xExt.add(dx.multiplyByScalar(alpha)));
+            y = y.add(dy.multiplyByScalar(alpha));
+            z = enforcePositive(z.add(dz.multiplyByScalar(alpha)));
         }
 
         if (!converged) {
             convergenceReason = String.format("达到最大迭代次数%d", iterations);
+            log.warn("Interior point QP did not converge: |r_p|_inf={}, |r_d|_inf={}, gap={}, iterations={}",
+                    r_p != null ? infNorm(r_p) : Double.NaN,
+                    r_d != null ? infNorm(r_d) : Double.NaN,
+                    gap, iterations);
         }
 
         // 提取原始变量
         IVector x = extractFirstN(xExt, n);
         double optimalValue = computeObjective(Q, c, x);
         double constraintViolation = computeConstraintViolation(A_ub, b_ub, A_eq, b_eq, x);
+
+        // WHY 1e-4 not KKT tolerance=1e-8: post-hoc gate on the ORIGINAL constraint
+        // system after slack elimination — deliberately looser than the solve tolerance.
+        if (constraintViolation > 1e-4) {
+            log.warn("Interior point QP final point violates constraints: maxViolation={}, x={}",
+                    constraintViolation, x);
+            converged = false;
+        }
 
         return new OptResult.Builder(optimalValue, x)
                 .converged(converged)
@@ -164,12 +208,9 @@ public class InteriorPointQpSolver implements IQpSolver {
 
     /**
      * 求解无约束凸QP
-     * 使用共轭梯度法求解 Q*x = -c
+     * 使用Q.solve()可自动路由到HPC优化路径
      */
     private OptResult solveUnconstrained(IMatrix Q, IVector c, IVector initX, long startTime) {
-        // 求解无约束凸QP: min 1/2*x'*Q*x + c'*x
-        // 最优解满足: Q*x = -c
-        // 使用Q.solve()可自动路由到HPC优化路径
         IVector negC = c.multiplyByScalar(-1.0);
         IVector xOpt = Q.solve(negC);
         double optimalValue = computeObjective(Q, c, xOpt);
@@ -182,37 +223,25 @@ public class InteriorPointQpSolver implements IQpSolver {
                 .build();
     }
 
-    private void ensurePositive(IVector v) {
-        for (int i = 0; i < v.length(); i++) {
-            double val = ((Number) v.get(i)).doubleValue();
-            if (val <= 0) v.set(i, 1.0);
-        }
-    }
-
     /**
-     * 构建扩展Q矩阵
+     * 构建扩展Q矩阵（松弛变量不在目标中，对应块为 0）
      */
     private IMatrix buildExtendedQ(IMatrix Q, int n, int numIneq) {
         int total = n + numIneq;
         double[][] data = new double[total][total];
 
-        // 复制Q到左上角
+        // 复制Q到左上角（结构块装配）
         for (int i = 0; i < n; i++) {
             for (int j = 0; j < n; j++) {
                 data[i][j] = ((Number) Q.get(i, j)).doubleValue();
             }
         }
-
-        // 对角线元素（对于松弛变量）
-        for (int i = n; i < total; i++) {
-            data[i][i] = 1e-6; // 小正数保证正定性
-        }
-
+        // 松弛变量块为 0：s 不出现在目标函数中
         return Linalg.matrix(data);
     }
 
     /**
-     * 构建扩展c向量
+     * 构建扩展c向量（松弛变量系数为 0）
      */
     private IVector buildExtendedC(IVector c, int n, int numIneq) {
         int total = n + numIneq;
@@ -226,386 +255,168 @@ public class InteriorPointQpSolver implements IQpSolver {
     }
 
     /**
-     * 构建扩展不等式约束矩阵
+     * 全部约束统一为等式行：[A_ub | I] 与 [A_eq | 0] 纵向拼接。
      */
-    private IMatrix buildExtendedAub(IMatrix A_ub, int n, int numIneq) {
-        if (A_ub == null) {
-            return null;
-        }
-
-        int m = A_ub.rows();
+    private IMatrix buildAllEqualities(IMatrix A_ub, IMatrix A_eq, int n, int numIneq) {
         int total = n + numIneq;
-        double[][] data = new double[m][total];
+        IMatrix ubPart = null;
+        IMatrix eqPart = null;
 
-        // 复制A_ub到左半部分
-        for (int i = 0; i < m; i++) {
-            for (int j = 0; j < n; j++) {
-                data[i][j] = ((Number) A_ub.get(i, j)).doubleValue();
-            }
-        }
-
-        // 添加单位矩阵块（对于松弛变量）
-        for (int i = 0; i < numIneq; i++) {
-            data[i][n + i] = 1.0;
-        }
-
-        return Linalg.matrix(data);
-    }
-
-    /**
-     * 构建扩展等式约束矩阵
-     */
-    private IMatrix buildExtendedAeq(IMatrix A_eq, int n, int numIneq) {
-        if (A_eq == null) {
-            return null;
-        }
-
-        int m = A_eq.rows();
-        int total = n + numIneq;
-        double[][] data = new double[m][total];
-
-        // 只取前n列（原始变量部分）
-        for (int i = 0; i < m; i++) {
-            for (int j = 0; j < n; j++) {
-                data[i][j] = ((Number) A_eq.get(i, j)).doubleValue();
-            }
-        }
-
-        return Linalg.matrix(data);
-    }
-
-    /**
-     * 求解牛顿系统
-     * [H   A'  I ][dx]   [-r_d]
-     * [A   0   0 ][dy] = [-r_p]
-     * [Z   0   X ][dz]   [-r_cs]
-     */
-    private NewtonResult solveNewtonSystem(IMatrix Q, IMatrix A_ub, IMatrix A_eq,
-                                          IVector x, IVector z,
-                                          IVector c, IVector y, double mu) {
-        int n = x.length();
-        int m_eq = (A_eq != null) ? A_eq.rows() : 0;
-
-        // 计算修正Hessian：H = Q + diag(z/x)
-        IMatrix H = computeModifiedHessian(Q, x, z);
-
-        // 计算右端项
-        IVector r_d = computeDualResidual(Q, c, A_eq, y, z, x);
-        IVector r_p = computePrimalResidual(A_ub, null, A_eq, null, x);
-
-        // 简化策略：先忽略等式约束的耦合，使用分解方法
-        // 解 H * dx = -r_d 得到 dx
-        IVector dx = solveSymmetricPositiveDefinite(H, r_d.multiplyByScalar(-1.0));
-
-        // 计算 dz = -(z + r_cs/x) + (z/x)*dx
-        double r_cs = computeComplementarityGap(x, z, mu);
-        IVector dz = Linalg.zeros(n);
-        for (int i = 0; i < n; i++) {
-            double xi = Math.max(((Number) x.get(i)).doubleValue(), 1e-8);
-            double zi = ((Number) z.get(i)).doubleValue();
-            double dxi = ((Number) dx.get(i)).doubleValue();
-            // dz_i = -(z_i + (r_cs - x_i*z_i)/x_i) + (z_i/x_i)*dx_i
-            //      = -z_i - (r_cs - x_i*z_i)/x_i + (z_i/x_i)*dx_i
-            //      = -r_cs/x_i + (z_i/x_i)*dx_i
-            dz.set(i, -r_cs / n / xi + (zi / xi) * dxi);
-        }
-
-        // 如果有等式约束，使用投影校正 dx
-        if (m_eq > 0 && A_eq != null) {
-            IVector dy = solveForEqualityMultipliers(H, A_eq, r_p, dx);
-            IVector corr = A_eq.transposeNew().mmul(dy);
-            dx = dx.sub(corr);
-            return new NewtonResult(true, dx, dz, dy);
-        }
-
-        return new NewtonResult(true, dx, dz, null);
-    }
-
-    /**
-     * 计算修正Hessian
-     */
-    private IMatrix computeModifiedHessian(IMatrix Q, IVector x, IVector z) {
-        int n = Q.rows();
-        double[][] data = new double[n][n];
-
-        for (int i = 0; i < n; i++) {
-            for (int j = 0; j < n; j++) {
-                data[i][j] = ((Number) Q.get(i, j)).doubleValue();
-            }
-        }
-
-        for (int i = 0; i < n; i++) {
-            double xi = Math.max(((Number) x.get(i)).doubleValue(), 1e-8);
-            double zi = Math.max(((Number) z.get(i)).doubleValue(), 1e-8);
-            data[i][i] += zi / xi;
-        }
-
-        return Linalg.matrix(data);
-    }
-
-    /**
-     * 使用共轭梯度法求解对称正定系统 H*x = b
-     */
-    private IVector solveSymmetricPositiveDefinite(IMatrix H, IVector b) {
-        int n = H.rows();
-        double[][] hData = new double[n][n];
-        for (int i = 0; i < n; i++) {
-            for (int j = 0; j < n; j++) {
-                hData[i][j] = ((Number) H.get(i, j)).doubleValue();
-            }
-        }
-
-        double[] x = new double[n];
-        double[] r = new double[n];
-        double[] p = new double[n];
-
-        // x = 0, r = b
-        for (int i = 0; i < n; i++) {
-            x[i] = 0;
-            r[i] = ((Number) b.get(i)).doubleValue();
-            p[i] = r[i];
-        }
-
-        double rs_old = dot(r, r);
-
-        for (int iter = 0; iter < n; iter++) {
-            // Hp = H * p
-            double[] hp = new double[n];
-            for (int i = 0; i < n; i++) {
+        if (A_ub != null && numIneq > 0) {
+            double[][] data = new double[numIneq][total];
+            for (int i = 0; i < numIneq; i++) {
                 for (int j = 0; j < n; j++) {
-                    hp[i] += hData[i][j] * p[j];
+                    data[i][j] = ((Number) A_ub.get(i, j)).doubleValue();
+                }
+                data[i][n + i] = 1.0;
+            }
+            ubPart = Linalg.matrix(data);
+        }
+        if (A_eq != null) {
+            int m = A_eq.rows();
+            double[][] data = new double[m][total];
+            for (int i = 0; i < m; i++) {
+                for (int j = 0; j < n; j++) {
+                    data[i][j] = ((Number) A_eq.get(i, j)).doubleValue();
                 }
             }
-
-            double pHp = dot(p, hp);
-            if (Math.abs(pHp) < 1e-12) {
-                break;
-            }
-
-            double alpha = rs_old / pHp;
-
-            for (int i = 0; i < n; i++) {
-                x[i] += alpha * p[i];
-                r[i] -= alpha * hp[i];
-            }
-
-            double rs_new = dot(r, r);
-            if (Math.sqrt(rs_new) < 1e-8) {
-                break;
-            }
-
-            double beta = rs_new / rs_old;
-            for (int i = 0; i < n; i++) {
-                p[i] = r[i] + beta * p[i];
-            }
-
-            rs_old = rs_new;
+            eqPart = Linalg.matrix(data);
         }
 
-        return Linalg.vector(x);
+        if (ubPart == null) {
+            return eqPart;
+        }
+        if (eqPart == null) {
+            return ubPart;
+        }
+        return eqPart.vstack(ubPart);
     }
 
-    private double dot(double[] a, double[] b) {
-        double sum = 0;
-        for (int i = 0; i < a.length; i++) {
-            sum += a[i] * b[i];
+    private IVector buildAllRhs(IVector b_ub, IVector b_eq) {
+        if (b_ub == null) {
+            return b_eq;
         }
-        return sum;
+        if (b_eq == null) {
+            return b_ub;
+        }
+        return b_eq.concat(b_ub);
     }
 
-    private double dot(IVector a, IVector b) {
-        double sum = 0;
-        for (int i = 0; i < a.length(); i++) {
-            sum += ((Number) a.get(i)).doubleValue() * ((Number) b.get(i)).doubleValue();
+    private IVector buildInitialPoint(IVector initX, IMatrix A_ub, IVector b_ub, int totalVars, int n) {
+        IVector xExt;
+        if (initX != null && initX.length() > 0) {
+            double[] vals = new double[totalVars];
+            int copy = Math.min(initX.length(), totalVars);
+            for (int i = 0; i < copy; i++) {
+                vals[i] = ((Number) initX.get(i)).doubleValue();
+            }
+            if (totalVars > n && A_ub != null && b_ub != null) {
+                IVector ax = A_ub.mmul(initX.slice(0, n));
+                for (int r = 0; r < totalVars - n; r++) {
+                    double s = ((Number) b_ub.get(r)).doubleValue() - ((Number) ax.get(r)).doubleValue();
+                    vals[n + r] = Math.max(INITIAL_VARIABLE_VALUE, s);
+                }
+            }
+            xExt = Linalg.vector(vals);
+        } else {
+            xExt = Linalg.ones(totalVars);
         }
-        return sum;
+        return enforcePositive(xExt);
     }
 
     /**
-     * 计算等式约束乘子
+     * 求解完整 KKT 牛顿系统。
+     * H = Q + diag(z/x)（正定：z/x &gt; 0）；Schur 补 S = A H^{-1} A'。
      */
-    private IVector solveForEqualityMultipliers(IMatrix H, IMatrix A_eq, IVector r_p, IVector dx) {
-        int m = A_eq.rows();
-        int n = H.rows();
-
-        // 简化为：dy = (A * H^{-1} * A')^{-1} * (A * H^{-1} * (-r_d) - r_p)
-        // 使用直接方法求解
-
-        double[][] aData = new double[m][n];
-        for (int i = 0; i < m; i++) {
-            for (int j = 0; j < n; j++) {
-                aData[i][j] = ((Number) A_eq.get(i, j)).doubleValue();
-            }
+    private IVector[] solveKkt(IMatrix Q, IMatrix A, IVector x, IVector z, IVector g, IVector r_c, IVector r_p) {
+        int total = x.length();
+        // H = Q + diag(z/x)
+        IMatrix H = Q.copy();
+        IVector zx = z.divide(x);
+        for (int i = 0; i < total; i++) {
+            H.set(i, i, ((Number) H.get(i, i)).doubleValue() + ((Number) zx.get(i)).doubleValue());
         }
 
-        // 计算 A * H^{-1}
-        double[][] ahInv = new double[m][n];
-        for (int i = 0; i < m; i++) {
-            IVector hiInvRow = solveSymmetricPositiveDefinite(H, extractRowAsVector(A_eq, i).multiplyByScalar(-1.0));
-            for (int j = 0; j < n; j++) {
-                ahInv[i][j] = ((Number) hiInvRow.get(j)).doubleValue();
-            }
-        }
+        IMatrix At = A.transpose();
 
-        // 计算 AHA = A * H^{-1} * A'
-        double[][] aha = new double[m][m];
-        for (int i = 0; i < m; i++) {
-            for (int j = 0; j < m; j++) {
-                for (int k = 0; k < n; k++) {
-                    aha[i][j] += ahInv[i][k] * aData[j][k];
+        // H^{-1} A' 与 H^{-1} g（IMatrix 多右端求解）
+        IMatrix HinvAt = H.solve(At);
+        IVector HinvG = H.solve(g);
+
+        // S = A * H^{-1} * A'
+        IMatrix S = A.mmul(HinvAt);
+        IVector rhs = r_p.sub(A.mmul(HinvG));
+
+        IVector dy;
+        try {
+            dy = S.solve(rhs);
+        } catch (RuntimeException singular) {
+            // 冗余约束行导致 S 奇异：阻尼后重试
+            double scale = 0.0;
+            for (int i = 0; i < S.rows(); i++) {
+                double d = Math.abs(((Number) S.get(i, i)).doubleValue());
+                if (d > scale) {
+                    scale = d;
                 }
             }
-        }
-
-        // 计算 RHS = A * H^{-1} * (-r_d) - r_p
-        double[] rhs = new double[m];
-        for (int i = 0; i < m; i++) {
-            rhs[i] = -((Number) r_p.get(i)).doubleValue();
-            for (int j = 0; j < n; j++) {
-                rhs[i] -= ahInv[i][j] * ((Number) dx.get(j)).doubleValue();
+            double eps = Math.max(1e-10, 1e-10 * scale);
+            IMatrix Sd = S.copy();
+            for (int i = 0; i < Sd.rows(); i++) {
+                Sd.set(i, i, ((Number) Sd.get(i, i)).doubleValue() + eps);
+            }
+            try {
+                dy = Sd.solve(rhs);
+            } catch (RuntimeException stillSingular) {
+                throw new IllegalStateException(
+                        "内点法 KKT 系统奇异（阻尼后仍不可解）/ Singular KKT system in interior point QP: "
+                                + stillSingular.getMessage(), stillSingular);
             }
         }
 
-        // 解 AHA * dy = rhs
-        double[] dy = solveSmallSystem(aha, rhs);
+        // dx = H^{-1} (A' dy + g)
+        IVector dx = HinvAt.mmul(dy).add(HinvG);
 
-        return Linalg.vector(dy);
+        // dz = (r_c - Z dx) / X
+        IVector dz = r_c.sub(z.multiply(dx)).divide(x);
+
+        return new IVector[]{dx, dy, dz};
     }
 
-    private IVector extractRowAsVector(IMatrix A, int row) {
-        double[] data = new double[A.cols()];
-        for (int j = 0; j < A.cols(); j++) {
-            data[j] = ((Number) A.get(row, j)).doubleValue();
+    // SISD: O(n) 迭代内小循环（夹紧/步长/范数），非热点逐元素算术；矩阵乘与线性求解走 IMatrix 设施
+    // SISD: O(n) per-iteration clamp/step/norm helpers — not elementwise hot-path
+    // arithmetic; matmuls and linear solves go through IMatrix facilities.
+    private IVector enforcePositive(IVector v) {
+        IVector out = v.copy();
+        for (int i = 0; i < out.length(); i++) {
+            double value = ((Number) out.get(i)).doubleValue();
+            if (value < MIN_VARIABLE_VALUE) {
+                out.set(i, MIN_VARIABLE_VALUE);
+            }
         }
-        return Linalg.vector(data);
+        return out;
     }
 
-    /**
-     * 解小型稠密线性系统
-     */
-    private double[] solveSmallSystem(double[][] A, double[] b) {
-        int n = b.length;
-        double[][] aug = new double[n][n + 1];
-
-        // 构造增广矩阵
-        for (int i = 0; i < n; i++) {
-            for (int j = 0; j < n; j++) {
-                aug[i][j] = A[i][j];
-            }
-            aug[i][n] = b[i];
-        }
-
-        // Gaussian elimination with partial pivoting
-        for (int col = 0; col < n; col++) {
-            // Find pivot
-            int maxRow = col;
-            for (int row = col + 1; row < n; row++) {
-                if (Math.abs(aug[row][col]) > Math.abs(aug[maxRow][col])) {
-                    maxRow = row;
-                }
-            }
-
-            // Swap rows
-            double[] temp = aug[col];
-            aug[col] = aug[maxRow];
-            aug[maxRow] = temp;
-
-            if (Math.abs(aug[col][col]) < 1e-12) {
-                continue;
-            }
-
-            // Eliminate
-            for (int row = col + 1; row < n; row++) {
-                double factor = aug[row][col] / aug[col][col];
-                for (int j = col; j <= n; j++) {
-                    aug[row][j] -= factor * aug[col][j];
-                }
+    private double fractionToBoundary(IVector v, IVector dv) {
+        double alpha = 1.0;
+        for (int i = 0; i < v.length(); i++) {
+            double vi = ((Number) v.get(i)).doubleValue();
+            double dvi = ((Number) dv.get(i)).doubleValue();
+            if (dvi < -1e-12) {
+                alpha = Math.min(alpha, -vi / dvi);
             }
         }
-
-        // Back substitution
-        double[] x = new double[n];
-        for (int i = n - 1; i >= 0; i--) {
-            x[i] = aug[i][n];
-            for (int j = i + 1; j < n; j++) {
-                x[i] -= aug[i][j] * x[j];
-            }
-            if (Math.abs(aug[i][i]) > 1e-12) {
-                x[i] /= aug[i][i];
-            }
-        }
-
-        return x;
+        return Math.max(alpha, 0.0);
     }
 
-    /**
-     * 计算原始可行性残差
-     */
-    private IVector computePrimalResidual(IMatrix A_ub, IVector b_ub, IMatrix A_eq, IVector b_eq, IVector x) {
-        int m_ub = (A_ub != null) ? A_ub.rows() : 0;
-        int m_eq = (A_eq != null) ? A_eq.rows() : 0;
-        int m = m_ub + m_eq;
-
-        if (m == 0) {
-            return Linalg.zeros(1);
-        }
-
-        double[] residual = new double[m];
-        int idx = 0;
-
-        if (A_ub != null && b_ub != null) {
-            for (int i = 0; i < m_ub; i++) {
-                double val = 0;
-                for (int j = 0; j < x.length(); j++) {
-                    val += ((Number) A_ub.get(i, j)).doubleValue() * ((Number) x.get(j)).doubleValue();
-                }
-                residual[idx++] = val - ((Number) b_ub.get(i)).doubleValue();
+    private double infNorm(IVector v) {
+        double max = 0.0;
+        for (int i = 0; i < v.length(); i++) {
+            double d = Math.abs(((Number) v.get(i)).doubleValue());
+            if (d > max) {
+                max = d;
             }
         }
-
-        if (A_eq != null && b_eq != null) {
-            for (int i = 0; i < m_eq; i++) {
-                double val = 0;
-                for (int j = 0; j < x.length(); j++) {
-                    val += ((Number) A_eq.get(i, j)).doubleValue() * ((Number) x.get(j)).doubleValue();
-                }
-                residual[idx++] = val - ((Number) b_eq.get(i)).doubleValue();
-            }
-        }
-
-        return Linalg.vector(residual);
-    }
-
-    /**
-     * 计算对偶可行性残差: r_d = Q*x + c - A_eq'*y - z
-     */
-    private IVector computeDualResidual(IMatrix Q, IVector c, IMatrix A_eq, IVector y, IVector z, IVector x) {
-        IVector qx = Q.mmul(x);
-        IVector rd = qx.add(c);
-
-        if (A_eq != null && y != null) {
-            IVector aty = A_eq.transposeNew().mmul(y);
-            rd = rd.sub(aty);
-        }
-
-        if (z != null) {
-            rd = rd.sub(z);
-        }
-
-        return rd;
-    }
-
-    /**
-     * 计算互补性间隙
-     */
-    private double computeComplementarityGap(IVector x, IVector z, double mu) {
-        double gap = 0;
-        for (int i = 0; i < x.length(); i++) {
-            double xi = ((Number) x.get(i)).doubleValue();
-            double zi = ((Number) z.get(i)).doubleValue();
-            gap += xi * zi;
-        }
-        return gap - x.length() * mu;
+        return max;
     }
 
     /**
@@ -624,50 +435,23 @@ public class InteriorPointQpSolver implements IQpSolver {
     private double computeConstraintViolation(IMatrix A_ub, IVector b_ub, IMatrix A_eq, IVector b_eq, IVector x) {
         double maxViolation = 0.0;
         if (A_ub != null && b_ub != null) {
-            for (int i = 0; i < A_ub.rows(); i++) {
-                double val = 0;
-                for (int j = 0; j < x.length(); j++) {
-                    val += ((Number) A_ub.get(i, j)).doubleValue() * ((Number) x.get(j)).doubleValue();
-                }
-                double violation = val - ((Number) b_ub.get(i)).doubleValue();
+            IVector residual = A_ub.mmul(x).sub(b_ub);
+            for (int i = 0; i < residual.length(); i++) {
+                double violation = ((Number) residual.get(i)).doubleValue();
                 maxViolation = Math.max(maxViolation, violation);
             }
         }
         if (A_eq != null && b_eq != null) {
-            for (int i = 0; i < A_eq.rows(); i++) {
-                double val = 0;
-                for (int j = 0; j < x.length(); j++) {
-                    val += ((Number) A_eq.get(i, j)).doubleValue() * ((Number) x.get(j)).doubleValue();
-                }
-                double violation = Math.abs(val - ((Number) b_eq.get(i)).doubleValue());
+            IVector residual = A_eq.mmul(x).sub(b_eq);
+            for (int i = 0; i < residual.length(); i++) {
+                double violation = Math.abs(((Number) residual.get(i)).doubleValue());
                 maxViolation = Math.max(maxViolation, violation);
             }
         }
+        for (int i = 0; i < x.length(); i++) {
+            maxViolation = Math.max(maxViolation, -((Number) x.get(i)).doubleValue());
+        }
         return maxViolation;
-    }
-
-    /**
-     * 计算步长
-     */
-    private double computeStepSize(IVector v, IVector dv, double bound) {
-        double alpha = bound;
-        for (int i = 0; i < v.length(); i++) {
-            double vi = ((Number) v.get(i)).doubleValue();
-            double dvi = ((Number) dv.get(i)).doubleValue();
-            if (dvi < -1e-12) {
-                alpha = Math.min(alpha, -0.99 * vi / dvi);
-            }
-        }
-        return Math.max(alpha, 1e-6);
-    }
-
-    private double norm(IVector v) {
-        double sum = 0;
-        for (int i = 0; i < v.length(); i++) {
-            double vi = ((Number) v.get(i)).doubleValue();
-            sum += vi * vi;
-        }
-        return Math.sqrt(sum);
     }
 
     /**
@@ -680,22 +464,4 @@ public class InteriorPointQpSolver implements IQpSolver {
         }
         return Linalg.vector(data);
     }
-
-    private static class NewtonResult {
-        boolean feasible;
-        IVector dx, dz, dy;
-
-        NewtonResult(boolean feasible) {
-            this.feasible = feasible;
-        }
-
-        NewtonResult(boolean feasible, IVector dx, IVector dz, IVector dy) {
-            this.feasible = feasible;
-            this.dx = dx;
-            this.dz = dz;
-            this.dy = dy;
-        }
-    }
-
-    private boolean adaptiveMu = true;
 }

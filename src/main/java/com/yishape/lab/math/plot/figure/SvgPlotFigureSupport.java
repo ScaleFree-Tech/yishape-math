@@ -3,6 +3,7 @@ package com.yishape.lab.math.plot.figure;
 import com.yishape.lab.math.plot.ChartConfig;
 import com.yishape.lab.math.plot.PlotException;
 import com.yishape.lab.util.Messages;
+import com.yishape.lab.util.YishapeLogger;
 import com.yishape.lab.math.plot.SeriesData;
 import com.yishape.lab.math.plot.svg.SvgPlot;
 
@@ -31,6 +32,8 @@ import java.util.List;
 
 /** {@link com.yishape.lab.math.plot.swing.SvgPlotFigureWindow} 共用：栅格化、导出与属性写入。 */
 public final class SvgPlotFigureSupport {
+
+    private static final YishapeLogger log = YishapeLogger.getLogger(SvgPlotFigureSupport.class);
 
     public static String windowTitle() { return Messages.get("plot.figure.window_title"); }
 
@@ -88,6 +91,9 @@ public final class SvgPlotFigureSupport {
             if (tryVectorPdf(plot, file)) {
                 return;
             }
+            // Silent raster fallback is a §1 violation: the caller asked for PDF and gets
+            // a raster embed with no vector content. Say so, every time.
+            log.warn("PDF export: vector path unavailable (batik-transcoder has no PDFTranscoder or transcode failed, see previous warn) — raster fallback taken, embedding PNG into PDF: {}", file);
             BufferedImage buf = rasterizePlot(plot);
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             ImageIO.write(buf, "png", baos);
@@ -115,7 +121,9 @@ public final class SvgPlotFigureSupport {
                 os.close();
             }
         } catch (Throwable t) {
-            // 回退栅格路径（warn 由上层异常策略覆盖；矢量失败不致命）
+            // Surface the real cause (missing PDFTranscoder class, reflective failure, I/O).
+            // Previously swallowed with zero logging — §1 silent failure.
+            log.warn("Vector PDF transcode failed; deleting partial file and returning false (caller will fall back)", t);
             if (file.exists()) {
                 //noinspection ResultOfMethodCallIgnored
                 file.delete();

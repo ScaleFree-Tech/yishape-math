@@ -5,8 +5,10 @@ import com.yishape.lab.math.linalg.IVector;
 import com.yishape.lab.math.linalg.Linalg;
 import com.yishape.lab.math.optimize.OptResult;
 import com.yishape.lab.math.optimize.linpg.ILinProgSolver;
+import com.yishape.lab.util.YishapeLogger;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 
@@ -35,6 +37,8 @@ import java.util.Objects;
  * @see IMclpSolver
  */
 public class RereAHP implements IMclpSolver {
+
+    private static final YishapeLogger log = YishapeLogger.getLogger(RereAHP.class);
 
     /** 成对比较矩阵 / Pairwise comparison matrix */
     private IMatrix comparisonMatrix;
@@ -119,11 +123,13 @@ public class RereAHP implements IMclpSolver {
         int numVariables = c[0].length();
 
         // 确保权重存在且数量与目标数量一致（预设置权重优先于默认等权重）
+        boolean usedEqualWeightFallback = false;
         if (weights == null || weights.length != numObjectives) {
             this.weights = new double[numObjectives];
             for (int i = 0; i < numObjectives; i++) {
                 weights[i] = 1.0 / numObjectives;
             }
+            usedEqualWeightFallback = true;
         }
 
         // 使用AHP权重进行加权求和求解
@@ -150,6 +156,23 @@ public class RereAHP implements IMclpSolver {
         objectiveValues.add(objVals);
         individualResults.add(result);
 
+        // 收敛原因：无比较矩阵时诚实报告权重回退且不声称 CR；有矩阵时报告真实 CR
+        String ahpNote;
+        if (comparisonMatrix == null) {
+            ahpNote = usedEqualWeightFallback
+                ? " | AHP权重回退：未提供成对比较矩阵，使用等权重；CR=N/A"
+                : " | AHP权重回退：未提供成对比较矩阵，使用权重" + Arrays.toString(weights) + "；CR=N/A";
+        } else if (Double.isNaN(consistencyRatio)) {
+            // setWeights 覆盖过权重：未经一致性检验，与"无矩阵"一样不得声称数值 CR
+            ahpNote = " | AHP权重由调用方指定，未经一致性检验；CR=N/A";
+        } else {
+            ahpNote = " | AHP权重已计算，一致性比率CR=" + String.format("%.4f", consistencyRatio);
+            if (consistencyRatio >= 0.1) {
+                log.warn("AHP pairwise comparison matrix is inconsistent: consistency ratio {} >= 0.1 "
+                        + "(acceptable threshold); derived weights may be unreliable", consistencyRatio);
+            }
+        }
+
         return new MclpResult.Builder()
             .solutions(solutions)
             .objectiveValues(objectiveValues)
@@ -161,12 +184,12 @@ public class RereAHP implements IMclpSolver {
             .solverType(solverType)
             .solverName(solverName)
             .converged(result.isConverged())
-            .convergenceReason(result.getConvergenceReason() + " | AHP权重已计算，一致性比率CR=" + String.format("%.4f", consistencyRatio))
+            .convergenceReason(result.getConvergenceReason() + ahpNote)
             .totalIterations(result.getIterations())
             .executionTimeMs(System.currentTimeMillis() - startTime)
             .idealPoint(idealPoint)
             .nadirPoint(nadirPoint)
-            .diversityMetric(1.0 - consistencyRatio) // 一致性越好，多样性指标越高
+            .diversityMetric(comparisonMatrix != null && !Double.isNaN(consistencyRatio) ? 1.0 - consistencyRatio : 0.0)
             .build();
     }
 
@@ -358,14 +381,19 @@ public class RereAHP implements IMclpSolver {
     /**
      * 设置预先计算好的权重（跳过AHP计算）
      *
+     * <p>不进行一致性检验：{@link #getConsistencyRatio()} / {@link #getConsistencyIndex()}
+     * 返回 {@link Double#NaN}（未计算），不返回 0.0。
+     *
      * @param weights 权重向量
      * @return this
      */
     public RereAHP setWeights(double[] weights) {
         Objects.requireNonNull(weights, "参数不能为 null");
         this.weights = weights.clone();
-        this.consistencyRatio = 0.0; // 假定已验证
-        this.consistencyIndex = 0.0;
+        // 用户直接指定权重 = 未经一致性检验。NaN 表示"未计算"；写成 0.0 会被读成
+        // "已验证一致"，solve() 随后会输出假的 CR=0.0000（item-31 同类诚实性缺陷）。
+        this.consistencyRatio = Double.NaN;
+        this.consistencyIndex = Double.NaN;
         return this;
     }
 
@@ -387,7 +415,7 @@ public class RereAHP implements IMclpSolver {
      * @return 是否通过一致性检验（{@code CR < 0.1}）
      */
     public boolean isConsistent() {
-        return consistencyRatio < 0.1;
+        return !Double.isNaN(consistencyRatio) && consistencyRatio < 0.1;
     }
 
     /**

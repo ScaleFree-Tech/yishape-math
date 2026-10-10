@@ -443,9 +443,17 @@ public class AD {
         return result;
     }
 
-    // ---- JIT operator fusion ----
+    // ---- operator fusion ----
 
-    /** Starts a fused element-wise op chain on vector {@code x}. / 在向量 {@code x} 上构建融合逐元素算子链。 */
+    /**
+     * Starts a fused element-wise op chain on vector {@code x}.
+     * 在向量 {@code x} 上构建融合逐元素算子链。
+     *
+     * @deprecated Use {@link #fuseTensor(IDiffTensor)} for tensor-native fused chains.
+     * {@code FusedOps} is retained for compatibility only: it evaluates the chain as a
+     * SIMD-interpreter sequence, not a JIT-compiled single kernel.
+     */
+    @Deprecated
     public static FusedOps fuse(IDiffVector x) {
         return new FusedOps(x);
     }
@@ -465,8 +473,8 @@ public class AD {
     /**
      * Starts a fused element-wise + reduction op chain on vector {@code x}.
      * The chain may include element-wise ops followed by a reduction terminator
-     * (softmax, normalize, layerNorm, sum, mean). All ops execute in a single
-     * forward/backward kernel.
+     * (softmax, normalize, layerNorm, sum, mean). Ops run as a chained
+     * SIMD-interpreter sequence over one buffer (not a JIT single kernel).
      *
      * <pre>{@code
      *   IDiffVector y = AD.fuseReduce(x).exp().relu().softmax();
@@ -480,7 +488,7 @@ public class AD {
      * Starts a fused element-wise + reduction op chain on tensor {@code t}.
      * The chain may include element-wise ops followed by an N-D reduction terminator
      * (softmax, sum, mean over a specific dimension or all elements).
-     * All ops execute in a single forward/backward kernel.
+     * Ops are materialized as one fused graph node at done().
      *
      * <pre>{@code
      *   IDiffTensor y = AD.fuseReduceTensor(t).exp().relu().sum(dim);
@@ -1050,6 +1058,10 @@ public class AD {
             throw new IllegalArgumentException(
                 "checkGradient loss function must return RereDiffVector, got: " + y.getClass().getSimpleName());
         }
+        // backward() accumulates into leaf grads; clear the checked input first so a
+        // repeated checkGradientDetailed on the same leaf does not double-count stale
+        // gradients from a prior analytic pass (register item 41).
+        x.zeroGradient();
         ry.backward();
         IFloatVector analytical = rx.getGradient();
         if (analytical == null) {

@@ -115,7 +115,8 @@ public class EinsumEmptyAndDiagonalTest {
         loss.backward();
         float[] analytic = a.grad().toFloatArray();
 
-        double eps = 1e-6;
+        // f32 ruling 2026-10-07: AD/DL is all-f32; eps=1e-6 FD on f32 losses is garbage
+        double eps = 1e-3;
         for (int idx = 0; idx < 9; idx++) {
             double[] p = aData.clone(); p[idx] += eps;
             double[] m = aData.clone(); p[idx] -= eps; m[idx] -= eps;
@@ -125,7 +126,8 @@ public class EinsumEmptyAndDiagonalTest {
             double lm = diagSqSum(m);
             double numeric = (lp - lm) / (2 * eps);
             // Only diagonal positions contribute; off-diagonal gradient is 0.
-            assertEquals(analytic[idx], numeric, 1e-5, "idx " + idx);
+            // f32 ruling 2026-10-07: AD/DL is all-f32; 1e-5 was f64-era
+            assertEquals(analytic[idx], numeric, Math.max(2e-2 * Math.abs(analytic[idx]), 5e-3), "idx " + idx);
         }
     }
 

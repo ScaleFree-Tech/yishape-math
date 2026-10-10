@@ -54,9 +54,15 @@ public class RetainGraphTest {
         f.backward(true);
         assertArrayEquals(new float[]{2.0f, 4.0f, 6.0f}, x.gradData(), TOL);
 
+        // WHY (documented in RereDiffTensor.backwardImpl): "PyTorch semantics: only
+        // clear NON-LEAF gradients. Leaves accumulate across backward() calls
+        // (micro-batch gradient accumulation); callers must invoke zeroGradient()/
+        // zeroGrad() explicitly between accumulation windows." So the second
+        // backward ADDS 2x again — it does not overwrite. Callers wanting a fresh
+        // window must zero the leaf grads between passes.
         f.backward(true);
-        assertArrayEquals(new float[]{2.0f, 4.0f, 6.0f}, x.gradData(), TOL,
-            "retainGraph=true must allow a second backward to reproduce gradients");
+        assertArrayEquals(new float[]{4.0f, 8.0f, 12.0f}, x.gradData(), TOL,
+            "retainGraph=true: leaves accumulate across backward() calls (2x + 2x = 4x)");
     }
 
     @Test
@@ -107,12 +113,17 @@ public class RetainGraphTest {
         // sanity: first backward reached x
         assertTrue(g1[0] > 0.0 && g1[1] > 0.0 && g1[2] > 0.0);
 
-        x.setGradData(new float[]{0.0f, 0.0f, 0.0f});  // clear accumulation
-        f.backward(false);
-        float[] g2 = x.gradData();
-        // grad must NOT have been recomputed (path through exp severed)
-        assertArrayEquals(new float[]{0.0f, 0.0f, 0.0f}, g2, TOL,
-            "after retainGraph=false, second backward must not reach the leaf (intermediate cleared)");
+        // WHY (documented in RereDiffTensor.assertGraphNotReleased, C4): the old
+        // contract let a second backward silently no-op (skip released nodes, leave
+        // stale/missing leaf grads). Production now fails LOUDLY instead —
+        // "Cannot backward through a graph whose intermediate nodes were already
+        // released by a previous backward(). Call backward(retainGraph=true) on the
+        // first pass, or combine the losses into a single scalar before backward()."
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+            () -> f.backward(false),
+            "after retainGraph=false, second backward must throw loudly (C4), not silently no-op");
+        assertTrue(ex.getMessage().contains("already released"),
+            "C4 message must say the graph was already released, got: " + ex.getMessage());
     }
 
     @Test
@@ -158,8 +169,12 @@ public class RetainGraphTest {
         f.backward(true);
         assertArrayEquals(new float[]{2.0f, 4.0f, 6.0f}, x.getGradient().getData(), TOL);
 
+        // WHY: same PyTorch leaf-accumulation semantics as retainGraphTrue_allowsSecondBackward
+        // (see RereDiffTensor.backwardImpl) — the vector facade delegates to the tensor
+        // graph, so the second backward accumulates 2x into the leaf rather than
+        // overwriting. Zero the leaf grads to start a fresh accumulation window.
         f.backward(true);
-        assertArrayEquals(new float[]{2.0f, 4.0f, 6.0f}, x.getGradient().getData(), TOL,
-            "retainGraph must work through the vector facade");
+        assertArrayEquals(new float[]{4.0f, 8.0f, 12.0f}, x.getGradient().getData(), TOL,
+            "retainGraph must work through the vector facade (leaf grads accumulate)");
     }
 }

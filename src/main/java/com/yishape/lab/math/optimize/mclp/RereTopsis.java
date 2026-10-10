@@ -32,6 +32,10 @@ import java.util.Objects;
  * - 考虑了解与理想解和负理想解的距离
  * - 适用于有明确偏好的决策场景
  *
+ * <p><strong>注</strong>：候选解来自多次 LP 求解。当 LP 存在退化顶点（多解最优面）
+ * 时，具体取到哪个顶点依赖底层 LP 后端的转轴规则，同一权重向量在不同后端
+ * 可能给出不同候选点；中间权重向量在目标数 n ≥ 2 时保证两两互异以最大化候选多样性。
+ *
  * @author lteb2
  * @see IMclpSolver
  */
@@ -160,21 +164,15 @@ public class RereTopsis implements IMclpSolver {
         // 选择最佳解
         int bestIndex = findBestSolution(closenessRatios);
 
-        // 构建最终结果
-        IVector optimalX = candidateSolutions.get(bestIndex);
-        double[] optimalObjVals = candidateObjectiveValues.get(bestIndex);
-
         // 计算理想点和反理想点
         double[] idealPoint = computeIdealPoint(c, A_ub, b_ub, A_eq, b_eq);
         double[] nadirPoint = computeNadirPoint(c, A_ub, b_ub, A_eq, b_eq);
 
-        List<IVector> solutions = new ArrayList<>();
-        List<double[]> objectiveValues = new ArrayList<>();
-        List<OptResult> individualResults = new ArrayList<>();
-
-        solutions.add(optimalX);
-        objectiveValues.add(optimalObjVals);
-        individualResults.add(candidateResults.get(bestIndex));
+        // 返回全部候选解（互异），TOPSIS 选中的那个由 selectedSolutionIndex 指出。
+        // 只回传一个解会丢掉中间权重扫描产生的多样性。
+        List<IVector> solutions = candidateSolutions;
+        List<double[]> objectiveValues = candidateObjectiveValues;
+        List<OptResult> individualResults = candidateResults;
 
         int totalIterations = candidateResults.stream()
             .mapToInt(OptResult::getIterations)
@@ -191,13 +189,14 @@ public class RereTopsis implements IMclpSolver {
             .solverType(solverType)
             .solverName(solverName)
             .converged(true)
-            .convergenceReason("TOPSIS选择最佳解，贴近度=" + String.format("%.4f", closenessRatios[bestIndex]))
+            .convergenceReason("TOPSIS选择最佳解，贴近度=" + String.format("%.4f", closenessRatios[bestIndex])
+                    + "（候选解 " + solutions.size() + " 个）")
             .totalIterations(totalIterations)
             .executionTimeMs(System.currentTimeMillis() - startTime)
             .idealPoint(idealPoint)
             .nadirPoint(nadirPoint)
             .diversityMetric(closenessRatios[bestIndex])
-            .selectedSolutionIndex(0)
+            .selectedSolutionIndex(bestIndex)
             .build();
     }
 
@@ -211,18 +210,9 @@ public class RereTopsis implements IMclpSolver {
         int numObjectives = c.length;
         int numToAdd = Math.max(3, numObjectives); // 至少添加numObjectives个中间解
 
-        // 生成中间权重
-        for (int i = 0; i < numToAdd; i++) {
-            double[] intermediateWeights = new double[numObjectives];
-            for (int j = 0; j < numObjectives; j++) {
-                // 生成0.2到0.8之间的权重
-                intermediateWeights[j] = 0.2 + 0.6 * (i + 1) / (numToAdd + 1.0);
-            }
-            // 归一化
-            double sum = 0.0;
-            for (double w : intermediateWeights) sum += w;
-            for (int j = 0; j < numObjectives; j++) intermediateWeights[j] /= sum;
+        List<double[]> intermediateWeightRows = generateIntermediateWeights(numObjectives, numToAdd);
 
+        for (double[] intermediateWeights : intermediateWeightRows) {
             // 求解
             IVector weightedC = computeWeightedObjective(c, intermediateWeights);
             OptResult result = baseSolver.solve(weightedC, A_ub, b_ub, A_eq, b_eq, initX);
@@ -251,6 +241,46 @@ public class RereTopsis implements IMclpSolver {
                 }
             }
         }
+    }
+
+    /**
+     * 生成互异的中间权重向量（包级可见，便于测试锁定多样性契约）。
+     *
+     * <p>行 i 在目标 {@code i % n} 上倾斜：在均匀基底 {@code 1/n} 上给主目标加
+     * {@code delta_i = 0.5*(i+1)/(numToAdd+1)} 后重新归一化。delta 随 i 严格递增，
+     * 因此不同主目标的行在主目标分量上必然不同，因此当 n ≥ 2 时所有行两两互异
+     * （n = 1 时概率向量恒为 [1]，无法互异）。
+     *
+     * <p>每行都是合法概率向量（各分量 ≥ 0，和为 1）；当 {@code n ≥ 3} 时不含全均匀
+     * {@code 1/n} 行（主目标分量严格大于 1/n）。
+     *
+     * @param numObjectives 目标数量（≥1）
+     * @param numToAdd 需要生成的权重行数（≥1）
+     * @return 互异权重向量列表
+     */
+    List<double[]> generateIntermediateWeights(int numObjectives, int numToAdd) {
+        List<double[]> rows = new ArrayList<>(Math.max(0, numToAdd));
+        if (numObjectives <= 0 || numToAdd <= 0) {
+            return rows;
+        }
+        for (int i = 0; i < numToAdd; i++) {
+            int primary = i % numObjectives;
+            double delta = 0.5 * (i + 1) / (numToAdd + 1.0);
+            double[] w = new double[numObjectives];
+            double sum = 0.0;
+            for (int j = 0; j < numObjectives; j++) {
+                w[j] = 1.0 / numObjectives;
+            }
+            w[primary] += delta;
+            for (double v : w) {
+                sum += v;
+            }
+            for (int j = 0; j < numObjectives; j++) {
+                w[j] /= sum;
+            }
+            rows.add(w);
+        }
+        return rows;
     }
 
     /**

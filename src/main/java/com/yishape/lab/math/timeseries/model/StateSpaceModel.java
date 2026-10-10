@@ -118,8 +118,24 @@ public class StateSpaceModel {
             innovations.add(innovation.copy());
             logLikelihoods.add(logLikelihood);
         }
-        
-        return new KalmanFilterResult(filteredStates, filteredCovariances, predictedStates, 
+
+        // Persist filter output into the instance fields. The lists above are locals that
+        // shadow the field names; without this copy forecast()/smooth() always see empty
+        // fields and throw even after a successful filter run.
+        this.filteredStates.clear();
+        this.filteredStates.addAll(filteredStates);
+        this.filteredCovariances.clear();
+        this.filteredCovariances.addAll(filteredCovariances);
+        this.predictedStates.clear();
+        this.predictedStates.addAll(predictedStates);
+        this.predictedCovariances.clear();
+        this.predictedCovariances.addAll(predictedCovariances);
+        this.innovations.clear();
+        this.innovations.addAll(innovations);
+        this.logLikelihoods.clear();
+        this.logLikelihoods.addAll(logLikelihoods);
+
+        return new KalmanFilterResult(filteredStates, filteredCovariances, predictedStates,
                                     predictedCovariances, innovations, logLikelihoods);
     }
     

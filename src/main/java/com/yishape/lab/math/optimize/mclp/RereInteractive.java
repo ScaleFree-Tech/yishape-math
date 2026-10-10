@@ -5,6 +5,8 @@ import com.yishape.lab.math.linalg.IVector;
 import com.yishape.lab.math.linalg.Linalg;
 import com.yishape.lab.math.optimize.OptResult;
 import com.yishape.lab.math.optimize.linpg.ILinProgSolver;
+import com.yishape.lab.util.Messages;
+import com.yishape.lab.util.YishapeLogger;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -39,6 +41,8 @@ import java.util.Objects;
  * @see IMclpSolver
  */
 public class RereInteractive implements IMclpSolver {
+
+    private static final YishapeLogger log = YishapeLogger.getLogger(RereInteractive.class);
 
     /** 默认最大迭代次数 / Default maximum iterations */
     private static final int DEFAULT_MAX_ITERATIONS = 10;
@@ -89,8 +93,17 @@ public class RereInteractive implements IMclpSolver {
 
         /**
          * 获取决策者的期望值（目标函数值）
+         * Get the decision maker's aspiration levels (target objective values).
          *
-         * @return 期望值数组
+         * <p>{@link RereInteractive#solve(IVector[], IMatrix, IVector, IMatrix, IVector, IVector)}
+         * invokes this method exactly once before
+         * the main interaction loop. A non-null, non-empty return becomes the
+         * initial aspiration levels (taking precedence over
+         * {@link RereInteractive#setAspirationLevels(double[])} and the ideal-point
+         * default). Returning {@code null} or an empty array keeps the existing
+         * default path.</p>
+         *
+         * @return 期望值数组 / aspiration levels, or {@code null} to use defaults
          */
         double[] getAspirationLevels();
     }
@@ -152,10 +165,10 @@ public class RereInteractive implements IMclpSolver {
     /**
      * 使用回调的构造函数
      *
-     * @param callback 决策者回调
+     * @param decisionMaker 决策者回调
      */
-    public RereInteractive(DecisionMakerCallback callback) {
-        this.callback = callback;
+    public RereInteractive(DecisionMakerCallback decisionMaker) {
+        this.callback = decisionMaker;
         this.baseSolver = ILinProgSolver.of();
         this.maxIterations = DEFAULT_MAX_ITERATIONS;
         this.tolerance = DEFAULT_TOLERANCE;
@@ -164,11 +177,11 @@ public class RereInteractive implements IMclpSolver {
     /**
      * 使用回调和底层求解器的构造函数
      *
-     * @param callback 决策者回调
+     * @param decisionMaker 决策者回调
      * @param baseSolver 底层求解器
      */
-    public RereInteractive(DecisionMakerCallback callback, ILinProgSolver baseSolver) {
-        this.callback = callback;
+    public RereInteractive(DecisionMakerCallback decisionMaker, ILinProgSolver baseSolver) {
+        this.callback = decisionMaker;
         this.baseSolver = baseSolver;
         this.maxIterations = DEFAULT_MAX_ITERATIONS;
         this.tolerance = DEFAULT_TOLERANCE;
@@ -190,13 +203,46 @@ public class RereInteractive implements IMclpSolver {
 
         int numObjectives = c.length;
         int numVariables = c[0].length();
+
+        // setWeights is called before solve(), when the objective count is unknown;
+        // the length-vs-dimension contract is enforced here where both are known.
+        if (weights != null && weights.length != numObjectives) {
+            throw new IllegalArgumentException(
+                    Messages.get("optimize.mclp.weights_length_mismatch",
+                            "weights", weights.length, numObjectives));
+        }
         int numOriginalConstraints = (A_ub != null ? A_ub.rows() : 0) + (A_eq != null ? A_eq.rows() : 0);
 
         // 步骤1：计算理想点
         double[] idealPoint = computeIdealPoint(c, A_ub, b_ub, A_eq, b_eq);
         double[] nadirPoint = computeNadirPoint(c, A_ub, b_ub, A_eq, b_eq);
 
-        // 初始化参考点（如果未设置，使用理想点）
+        // 初始化参考点：回调在场时先取决策者期望值（循环前恰好一次）；
+        // 回调返回 null/空则回落到 setAspirationLevels 字段或理想点默认值。
+        // Initialise reference point: when a callback is present, consult
+        // DecisionMakerCallback.getAspirationLevels() exactly once before the
+        // main loop. A non-null/non-empty return is the decision maker's opening
+        // preference and becomes the initial aspiration levels. Null/empty keeps
+        // the existing default path (setAspirationLevels field, else ideal point).
+        if (callback != null) {
+            double[] callbackAspirations = callback.getAspirationLevels();
+            if (callbackAspirations != null && callbackAspirations.length > 0) {
+                if (callbackAspirations.length != numObjectives) {
+                    throw new IllegalArgumentException(
+                            "callback aspiration levels length " + callbackAspirations.length
+                                    + " must match objective count " + numObjectives);
+                }
+                aspirationLevels = callbackAspirations.clone();
+                if (log.isDebugEnabled()) {
+                    log.debug("Initial aspiration levels taken from callback: {}",
+                            java.util.Arrays.toString(aspirationLevels));
+                }
+            } else {
+                if (log.isDebugEnabled()) {
+                    log.debug("Callback returned null/empty aspiration levels; using default path");
+                }
+            }
+        }
         if (aspirationLevels == null) {
             aspirationLevels = idealPoint.clone();
         }
@@ -265,6 +311,11 @@ public class RereInteractive implements IMclpSolver {
 
                 if (response.adjustAspiration && response.newAspirationLevels != null) {
                     // 调整期望值
+                    if (response.newAspirationLevels.length != numObjectives) {
+                        throw new IllegalArgumentException(
+                                "response newAspirationLevels length " + response.newAspirationLevels.length
+                                        + " must match objective count " + numObjectives);
+                    }
                     aspirationLevels = response.newAspirationLevels.clone();
                     // 更新权重以反映新的期望
                     updateWeightsFromAspiration(idealPoint, aspirationLevels, weights);
@@ -272,6 +323,11 @@ public class RereInteractive implements IMclpSolver {
 
                 if (response.adjustWeights && response.newWeights != null) {
                     // 调整权重
+                    if (response.newWeights.length != numObjectives) {
+                        throw new IllegalArgumentException(
+                                Messages.get("optimize.mclp.weights_length_mismatch",
+                                        "newWeights", response.newWeights.length, numObjectives));
+                    }
                     weights = response.newWeights.clone();
                 }
             } else {
@@ -473,11 +529,11 @@ public class RereInteractive implements IMclpSolver {
     /**
      * 设置回调
      *
-     * @param callback 决策者回调
+     * @param decisionMaker 决策者回调
      * @return this
      */
-    public RereInteractive setCallback(DecisionMakerCallback callback) {
-        this.callback = callback;
+    public RereInteractive setCallback(DecisionMakerCallback decisionMaker) {
+        this.callback = decisionMaker;
         return this;
     }
 
@@ -514,6 +570,9 @@ public class RereInteractive implements IMclpSolver {
      */
     public RereInteractive setAspirationLevels(double[] aspirationLevels) {
         Objects.requireNonNull(aspirationLevels, "参数不能为 null");
+        if (aspirationLevels.length == 0) {
+            throw new IllegalArgumentException("aspirationLevels 不能为空 / aspirationLevels must not be empty");
+        }
         this.aspirationLevels = aspirationLevels.clone();
         return this;
     }
@@ -521,12 +580,15 @@ public class RereInteractive implements IMclpSolver {
     /**
      * 设置权重
      *
-     * @param weights 权重向量
+     * @param newWeights 权重向量，长度必须与目标数量一致（在 {@link #solve} 入口校验）
      * @return this
      */
-    public RereInteractive setWeights(double[] weights) {
-        Objects.requireNonNull(weights, "参数不能为 null");
-        this.weights = weights.clone();
+    public RereInteractive setWeights(double[] newWeights) {
+        Objects.requireNonNull(newWeights, "参数不能为 null");
+        if (newWeights.length == 0) {
+            throw new IllegalArgumentException(Messages.get("optimize.mclp.weights_empty", "weights"));
+        }
+        this.weights = newWeights.clone();
         return this;
     }
 

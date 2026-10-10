@@ -19,6 +19,14 @@ public class SparseILUPreconditioner implements ISparsePreconditioner {
         this(0.0);
     }
 
+    /**
+     * Whether {@link #factor(ISparseMatrix)} has been called and produced a usable factorization.
+     * An unfactored instance cannot {@link #apply(IVector)}.
+     */
+    public boolean isFactored() {
+        return rowPtr != null && n > 0;
+    }
+
     @Override
     public void factor(ISparseMatrix A) {
         if (!(A instanceof ISparseMatrix.RereSparseDoubleMatrix r)) {
@@ -96,6 +104,16 @@ public class SparseILUPreconditioner implements ISparsePreconditioner {
 
     @Override
     public IVector<Double> apply(IVector<Double> r) {
+        if (!isFactored()) {
+            throw new IllegalStateException(
+                    "SparseILUPreconditioner is not factored: call factor(ISparseMatrix A) before apply(r). "
+                    + "Linalg.sparseILU() returns an unfactored instance by design; solvers auto-factor it "
+                    + "when they hold the system matrix.");
+        }
+        if (r == null || r.length() != n) {
+            throw new IllegalArgumentException(
+                    "Residual length " + (r == null ? -1 : r.length()) + " does not match factored size " + n);
+        }
         double[] y = new double[n];
         double[] z = new double[n];
         double[] rArr = new double[n];

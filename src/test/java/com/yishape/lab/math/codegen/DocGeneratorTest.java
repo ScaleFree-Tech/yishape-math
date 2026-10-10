@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * Phase 4.2 Step 4.1 — smoke test for {@link DocGenerator}.
  *
- * <p>Regenerates {@code docs/op_schema.md} from {@link OpRegistry} and asserts
+ * <p>Regenerates {@code docs/en/op_schema.md} from {@link OpRegistry} and asserts
  * the output is well-formed and in sync with the registry. Because
  * {@link DocGenerator#generate} is idempotent (it only writes when content
  * changes), running this test leaves the working tree clean iff the committed
@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.*;
 public class DocGeneratorTest {
 
     private static final Path OP_SCHEMA_MD =
-        Paths.get("docs/op_schema.md").toAbsolutePath();
+        Paths.get("docs/en/op_schema.md").toAbsolutePath();
 
     @Test
     void regenerateProducesInSyncDoc() throws Exception {

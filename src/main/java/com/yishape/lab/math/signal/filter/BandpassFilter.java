@@ -1,7 +1,6 @@
 package com.yishape.lab.math.signal.filter;
 
 import com.yishape.lab.math.linalg.IVector;
-import com.yishape.lab.math.linalg.Linalg;
 import com.yishape.lab.math.signal.core.AbstractSignalProcessor;
 import com.yishape.lab.math.signal.core.SignalProcessingException;
 
@@ -29,6 +28,9 @@ public class BandpassFilter extends AbstractSignalProcessor<Double> implements I
     private double[] cutoffFrequencies; // [lowFreq, highFreq]
     private double samplingRate;
     private FilterCoefficients coefficients;
+    // 实际设计与递归由 ButterworthFilter 的 BAND_PASS 路径承担，
+    // 避免在本类重复一份高阶 Direct Form 递归（极点聚集时展开系数病态会发散）。
+    private ButterworthFilter design;
     
     /**
      * 构造函数 / Constructor
@@ -101,42 +103,21 @@ public class BandpassFilter extends AbstractSignalProcessor<Double> implements I
     
     /**
      * 计算巴特沃斯带通滤波器系数 / Compute Butterworth bandpass filter coefficients
+     * <p>
+     * 低通→带通变换（模拟原型极点 → s 平面带通变换 → 双线性变换）由
+     * {@link ButterworthFilter} 的 BAND_PASS 路径统一实现，此处直接复用，
+     * 以保证极点公式与归一化约定只有一份实现。
+     * </p>
      */
     private FilterCoefficients computeButterworthBandpassCoefficients() throws SignalProcessingException {
-        double lowFreq = cutoffFrequencies[0];
-        double highFreq = cutoffFrequencies[1];
-        
-        // 归一化频率 / Normalize frequencies
-        double w0 = 2 * Math.PI * Math.sqrt(lowFreq * highFreq) / samplingRate;
-        double bw = 2 * Math.PI * (highFreq - lowFreq) / samplingRate;
-        
-        // 计算原型低通滤波器系数 / Calculate prototype low-pass filter coefficients
-        ButterworthFilter prototype = new ButterworthFilter(order, 1.0, 2.0);
-        FilterCoefficients prototypeCoeffs = prototype.getCoefficients();
-        
-        // 变换到带通 / Transform to bandpass
-        return transformLowpassToBandpass(prototypeCoeffs, w0, bw);
-    }
-    
-    /**
-     * 将低通滤波器变换为带通滤波器 / Transform low-pass filter to bandpass filter
-     */
-    private FilterCoefficients transformLowpassToBandpass(FilterCoefficients lpCoeffs, double w0, double bw) {
-        // 简化实现 - 实际应用中需要更复杂的变换
-        // Simplified implementation - more complex transformation needed in practice
-        
-        // 对于带通滤波器，阶数翻倍
-        int bpOrder = order * 2;
-        double[] numerator = new double[bpOrder + 1];
-        double[] denominator = new double[bpOrder + 1];
-        
-        // 设置系数为示例值
-        for (int i = 0; i <= bpOrder; i++) {
-            numerator[i] = (i == 0) ? 1.0 : 0.0;
-            denominator[i] = 1.0;
-        }
-        
-        return new FilterCoefficients(numerator, denominator);
+        // 用调用方真实的 lo/hi/fs 委托给 ButterworthFilter 的 LP→BP 变换。
+        // 旧实现构造 prototype = new ButterworthFilter(order, 1.0, 2.0)（fs=2 ⇒ nyquist=1，
+        // 而 cutoff=1 触发 validateParameters 拒绝），构造即抛异常；且 transformLowpassToBandpass
+        // 是占位桩（numerator=[1,0…], denominator=[1,1,…,1]）。两者一并由真实变换取代。
+        ButterworthFilter bandpassDesign = new ButterworthFilter(
+                FilterType.BAND_PASS, order, cutoffFrequencies, samplingRate);
+        this.design = bandpassDesign;
+        return bandpassDesign.getCoefficients();
     }
     
     /**
@@ -155,43 +136,8 @@ public class BandpassFilter extends AbstractSignalProcessor<Double> implements I
         if (signal == null || signal.length() == 0) {
             throw new SignalProcessingException("输入信号不能为空 / Input signal cannot be empty");
         }
-        
-        try {
-            // 获取滤波器系数 / Get filter coefficients
-            double[] numerator = coefficients.getNumerator();
-            double[] denominator = coefficients.getDenominator();
-            
-            int n = signal.length();
-            IVector<Double> output = Linalg.zeros(n);
-            
-            // Direct Form II 实现 / Direct Form II implementation
-            double[] delays = new double[Math.max(numerator.length, denominator.length)];
-            
-            for (int i = 0; i < n; i++) {
-                // 计算输入项 / Calculate input terms
-                double sum = 0;
-                for (int j = 0; j < numerator.length && i - j >= 0; j++) {
-                    sum += numerator[j] * signal.get(i - j);
-                }
-                
-                // 减去反馈项 / Subtract feedback terms
-                for (int j = 1; j < denominator.length; j++) {
-                    sum -= denominator[j] * delays[j - 1];
-                }
-                
-                // 更新延迟线 / Update delay line
-                for (int j = delays.length - 1; j > 0; j--) {
-                    delays[j] = delays[j - 1];
-                }
-                delays[0] = sum;
-                
-                output.set(i, sum);
-            }
-            
-            return output;
-        } catch (Exception e) {
-            throw new SignalProcessingException("滤波处理失败 / Filtering failed", e);
-        }
+        // 委托给 ButterworthFilter 的二阶级联递推，与 BandStopFilter 同一实现
+        return design.filter(signal);
     }
     
     @Override
@@ -272,24 +218,8 @@ public class BandpassFilter extends AbstractSignalProcessor<Double> implements I
      */
     @Override
     public FrequencyResponse getFrequencyResponse(double[] frequencies) throws SignalProcessingException {
-        // 简化的频率响应计算 / Simplified frequency response calculation
-        double[] magnitude = new double[frequencies.length];
-        double[] phase = new double[frequencies.length];
-        
-        double lowFreq = cutoffFrequencies[0];
-        double highFreq = cutoffFrequencies[1];
-        
-        for (int i = 0; i < frequencies.length; i++) {
-            double freq = frequencies[i];
-            if (freq >= lowFreq && freq <= highFreq) {
-                magnitude[i] = 1.0; // 通带内 / In passband
-            } else {
-                magnitude[i] = 0.0; // 阻带内 / In stopband
-            }
-            phase[i] = 0.0;
-        }
-        
-        return new FrequencyResponse(frequencies, magnitude, phase);
+        // 由真实系数求 H(e^{jw})，与 ButterworthFilter.getFrequencyResponse 同一约定。
+        return design.getFrequencyResponse(frequencies);
     }
     
     @Override

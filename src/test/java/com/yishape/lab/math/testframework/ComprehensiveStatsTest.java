@@ -1084,12 +1084,15 @@ public class ComprehensiveStatsTest {
         // cov(X,Y) for perfectly correlated data should be positive
         assertTrue(cov > 0, "Covariance should be positive for positively correlated data");
 
-        // For y = 2*x, cov(x,y) = 2*var(x)
-        // var(x) for {1,2,3,4,5}: population = 2.0, sample = 2.5
-        // The implementation uses population variance (divides by n)
-        // centeredX = {-2,-1,0,1,2}, centeredY = {-4,-2,0,2,4}
-        // innerProduct = 8+2+0+2+8 = 20, cov = 20/5 = 4.0
-        double expectedCov = 4.0;
+        // WHY sample (÷n-1), not population (÷n): Stats.cov / RereDoubleVector.cov apply
+        // Bessel's correction, matching RereDoubleMatrix.covarianceFromCentered, pandas
+        // df.cov(), R cov(), and numpy np.cov(ddof=1). The unbiased sample covariance is
+        // the standard estimator; population ÷n is biased for finite samples.
+        // For y = 2*x, cov(x,y) = 2*var(x); centeredX = {-2,-1,0,1,2},
+        // centeredY = {-4,-2,0,2,4}; innerProduct = 20; sample cov = 20/(5-1) = 5.0
+        // (population would be 20/5 = 4.0). cov(X,X) = var(X) then holds:
+        // cov(x,x) = 10/4 = 2.5 = var(x) under the same ÷(n-1) convention.
+        double expectedCov = 5.0;
         assertApprox("corr_cov", "cov_basic", cov, expectedCov, LOOSE_EPS);
     }
 

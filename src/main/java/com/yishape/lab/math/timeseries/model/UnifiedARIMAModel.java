@@ -148,31 +148,9 @@ public class UnifiedARIMAModel implements ITimeSeriesModel {
     
     @Override
     public double forecastOneStep() throws IllegalStateException {
-        if (state != ModelState.FITTED) {
-            throw new IllegalStateException("模型未拟合");
-        }
-
-        if (p == 0 && q == 0) {
-            if (d == 0) {
-                return originalData.meanValue();
-            }
-            return originalData.get(originalData.length() - 1);
-        }
-        
-        // 简化的单步预测实现 / Simplified one-step forecast implementation
-        double value = 0.0;
-        
-        // AR部分 / AR part
-        for (int j = 0; j < Math.min(p, originalData.length()); j++) {
-            value += arCoeffs.get(j) * originalData.get(originalData.length() - j - 1);
-        }
-        
-        // MA部分（简化） / MA part (simplified)
-        for (int j = 0; j < Math.min(q, residuals.length()); j++) {
-            value += maCoeffs.get(j) * residuals.get(residuals.length() - j - 1);
-        }
-        
-        return value;
+        // Delegate to the multi-step recursion so one-step and multi-step forecasts
+        // share the same ARIMA(p,d,q) semantics (differenced-scale AR + zero-future MA).
+        return forecast(1).get(0);
     }
     
     @Override
@@ -199,16 +177,89 @@ public class UnifiedARIMAModel implements ITimeSeriesModel {
             }
             return forecast;
         }
-        
-        // 简化的多步预测：MA 未来新息置 0；仅用已得预测值递推 AR 部分 / Simplified: zero future innovations
-        for (int i = 0; i < steps; i++) {
-            double value = 0.0;
-            for (int j = 0; j < Math.min(p, i); j++) {
-                value += arCoeffs.get(j) * forecast.get(i - j - 1);
-            }
-            forecast.set(i, value);
+
+        // ARIMA(p,d,q) multi-step point forecast.
+        //
+        // Choice: seed the recursion on the d-times-differenced series (where the AR/MA
+        // coefficients were estimated) with a mean-parameterized AR part and zero future
+        // innovations for MA, then integrate back to the original scale. A naive recursion
+        // on forecast[] alone is inductively zero (forecast[0] has an empty AR window and
+        // every later step is a linear combination of already-zero values).
+        IVector<Double> series = originalData;
+        for (int i = 0; i < d; i++) {
+            series = difference(series);
         }
-        
+        int n = series.length();
+        int maxLag = Math.max(p, q);
+        double mu = series.meanValue();
+
+        // History buffer: observed differenced series followed by h-step forecasts
+        double[] z = new double[n + steps];
+        for (int i = 0; i < n; i++) {
+            z[i] = series.get(i);
+        }
+
+        // Residuals on the differenced scale must use the SAME mean-parameterized
+        // convention as the AR leg below (z_t − mu = Σ φ_j(z_{t-j}−mu) + e_t + …).
+        // Centering before the residual recursion makes calculateResiduals produce
+        // mean-param residuals; the un-centered form carries a mu*(1−Σφ) bias into
+        // the MA contribution when q>0 and mu≠0.
+        // SISD: one-pass centering, not a numeric hot loop
+        double[] centered = new double[n];
+        for (int i = 0; i < n; i++) {
+            centered[i] = z[i] - mu;
+        }
+        IVector<Double> diffResid = calculateResiduals(Linalg.vector(centered), arCoeffs, maCoeffs);
+
+        // SISD: sequential AR recursion — step h depends on earlier forecast entries
+        for (int h = 0; h < steps; h++) {
+            double value = mu;
+            // AR part, mean-parameterized: (z_t - mu) = sum phi_j (z_{t-j-1} - mu) + ...
+            for (int j = 0; j < p; j++) {
+                int lagIdx = n + h - j - 1;
+                if (lagIdx >= 0 && lagIdx < z.length) {
+                    value += arCoeffs.get(j) * (z[lagIdx] - mu);
+                }
+            }
+            // MA part: future innovations are zero; only observed residuals contribute
+            for (int j = 0; j < q; j++) {
+                int timeIdx = n + h - j - 1;
+                if (timeIdx >= maxLag && timeIdx < n) {
+                    value += maCoeffs.get(j) * diffResid.get(timeIdx - maxLag);
+                }
+                // else: burn-in or future innovation contributes 0
+            }
+            z[n + h] = value;
+        }
+
+        if (d == 0) {
+            for (int i = 0; i < steps; i++) {
+                forecast.set(i, z[n + i]);
+            }
+            return forecast;
+        }
+
+        // Inverse differencing: accumulate h-step forecasts of Delta^d y back to y.
+        // SISD: sequential inverse-differencing accumulation
+        double[] integ = new double[steps];
+        for (int i = 0; i < steps; i++) {
+            integ[i] = z[n + i];
+        }
+        for (int level = 0; level < d; level++) {
+            IVector<Double> lev = originalData;
+            for (int i = 0; i < d - 1 - level; i++) {
+                lev = difference(lev);
+            }
+            double acc = lev.get(lev.length() - 1);
+            for (int i = 0; i < steps; i++) {
+                acc += integ[i];
+                integ[i] = acc;
+            }
+        }
+        for (int i = 0; i < steps; i++) {
+            forecast.set(i, integ[i]);
+        }
+
         return forecast;
     }
     
@@ -245,9 +296,12 @@ public class UnifiedARIMAModel implements ITimeSeriesModel {
         LocalDateTime[] timePoints = generateTimePoints(steps);
         
         // 计算误差指标 / Calculate error metrics
-        double[] errorMetrics = new double[4]; // MSE, MAE, MAPE, RMSE
-        // 这里可以添加实际的误差计算逻辑
-        
+        // In-sample metrics against mean-parameterized fitted values — the same model
+        // the point-forecast recursion describes. calculateForecastError returns
+        // [MSE, MAE, MAPE, RMSE]; all four slots are filled honestly so auto-forecast
+        // ranking no longer sees placeholder zeros or zero-mean-fit inflation.
+        double[] errorMetrics = calculateForecastError(originalData, fittedValues);
+
         return new TimeSeriesForecastResult(forecast, lowerBound, upperBound, forecastStd,
                                           confidenceLevel, ModelType.ARIMA, timePoints, errorMetrics);
     }
@@ -501,8 +555,11 @@ public class UnifiedARIMAModel implements ITimeSeriesModel {
         }
         int dn = diffData.length();
         int maxLag = Math.max(p, q);
+        double mu = dn > 0 ? diffData.meanValue() : 0.0;
 
         // 计算差分序列的拟合值 / Compute fitted values on differenced series
+        // Mean-parameterized: zhat_t = mu + sum phi_j (z_{t-j} - mu) + sum theta_j e_{t-j}
+        // (same convention as the forecast recursion — Yule-Walker estimates on mean-centered ACF)
         IVector<Double> fittedDiff = Linalg.zeros(dn);
         IVector<Double> residDiff = Linalg.zeros(Math.max(0, dn - maxLag));
 
@@ -510,10 +567,11 @@ public class UnifiedARIMAModel implements ITimeSeriesModel {
             fittedDiff.set(i, diffData.get(i));
         }
 
+        // SISD: sequential AR+MA fitted recursion
         for (int i = maxLag; i < dn; i++) {
-            double predicted = 0.0;
+            double predicted = mu;
             for (int j = 0; j < p; j++) {
-                predicted += arCoeffs.get(j) * diffData.get(i - j - 1);
+                predicted += arCoeffs.get(j) * (diffData.get(i - j - 1) - mu);
             }
             for (int j = 0; j < q; j++) {
                 predicted += maCoeffs.get(j) * residDiff.get(i - maxLag - j - 1);

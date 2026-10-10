@@ -291,7 +291,9 @@ public final class LdmlPairwiseDml implements ISupervisedDml {
             IDiffTensor L = w.asTensor(r, d);
             IDiffTensor U = AD.tensor(flatten(uData, uData.length, d), uData.length, d);
             IDiffTensor Lu = U.mmul(L.transpose());
-            IDiffTensor dist = Lu.square().mmul(AD.onesTensor(r));
+            // sum over embedding axis = squared L2 norm of each row; previously
+            // mmul(ones) which mmul's 2D-only API rejects (rank-1 ones).
+            IDiffTensor dist = Lu.square().sum(1, false);
             IDiffVector distVec = dist.flattenValue();
             IDiffVector z = distVec.rsub((float) bias);
             IDiffVector sigZ = z.sigmoid();
@@ -305,13 +307,15 @@ public final class LdmlPairwiseDml implements ISupervisedDml {
 
         @Override
         public double computeObjective(IVector xv) {
-            IDiffVector var = new RereDiffVector((IFloatVector) xv);
+            // Convert once at entry (E4 pattern): optimizers may hand over
+            // IDoubleVector (RereLBFGS) or IFloatVector — never cast.
+            IDiffVector var = new RereDiffVector(xv.toFloatArray());
             return buildLoss(var).getValue().get(0);
         }
 
         @Override
         public IVector computeGradient(IVector xv) {
-            IDiffVector var = new RereDiffVector((IFloatVector) xv);
+            IDiffVector var = new RereDiffVector(xv.toFloatArray());
             IDiffVector loss = buildLoss(var);
             loss.backward();
             IFloatVector g = var.getGradient();

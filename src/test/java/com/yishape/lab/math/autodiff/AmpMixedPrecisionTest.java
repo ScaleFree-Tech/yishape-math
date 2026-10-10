@@ -272,11 +272,24 @@ public class AmpMixedPrecisionTest {
         // Without autocast: returns same tensor
         assertSame(tensor, AutocastContext.maybeCast(tensor));
 
-        // With autocast: converts to FloatDiffTensor
+        // WHY (H15): requiresGrad() defaults to true in RereDiffTensor. Casting a
+        // requires-grad tensor would copy its value into a brand-new FloatDiffTensor
+        // LEAF with no graph edges, silently dropping every gradient (params below a
+        // maybeCast would stop learning). So maybeCast must return it unchanged.
         try (AutocastContext ctx = new AutocastContext()) {
-            IDiffTensor cast = AutocastContext.maybeCast(tensor);
-            assertInstanceOf(FloatDiffTensor.class, cast);
-            assertArrayEquals(tensor.toFloatArray(), cast.toFloatArray(), 1e-5f);
+            assertSame(tensor, AutocastContext.maybeCast(tensor),
+                "H15: requiresGrad tensor must NOT be cast — the cast would detach the graph");
+        }
+
+        // H15 second branch: a frozen (no-grad) tensor has no graph to break, so the
+        // autocast precision reduction is allowed to happen. Covers both H15 branches.
+        RereDiffTensor frozen = new RereDiffTensor(new double[]{1.0, 2.0, 3.0}, 3);
+        frozen.setRequiresGrad(false);
+        try (AutocastContext ctx = new AutocastContext()) {
+            IDiffTensor cast = AutocastContext.maybeCast(frozen);
+            assertInstanceOf(FloatDiffTensor.class, cast,
+                "H15: !requiresGrad tensor IS cast under autocast (nothing to preserve)");
+            assertArrayEquals(frozen.toFloatArray(), cast.toFloatArray(), 1e-5f);
         }
     }
 

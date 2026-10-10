@@ -3,6 +3,7 @@
 
 Usage:
     python scripts/split_bilingual_docs.py INPUT.md --en-out EN.md --zh-out ZH.md
+    python scripts/split_bilingual_docs.py --parity A B
     python scripts/split_bilingual_docs.py --self-test
 
 Deterministic: same input -> same outputs (outputs are overwritten). Blocks that
@@ -10,6 +11,20 @@ exist in only one language are copied into the other tree prefixed with a
 `TODO-i18n` marker; the quality pass replaces each marker with a translation.
 A report listing every marker is written to
 target/doc-split-report/<en-out-name>.report.md (override with --report).
+The report also carries an en/zh parity verdict (see --parity).
+
+--parity A B compares two EXISTING paths without splitting (the batch
+pipeline's cross-check step). Two files -> one pair. Two dirs -> every
+matching relative `*.md` path. Exit 0 = all pairs parity-equal, 1 = any
+mismatch, 2 = usage error.
+
+Parity counting definitions (pinned in --self-test):
+- fence = one fenced block per the canonical rule in scripts/doc_fences.py
+  (any info string; ```` closes ```).
+- link  = one `](target)` occurrence — each inline markdown link or image
+  (`[text](target)` / `![alt](target)`); anchors included; external and
+  internal alike. A badge `[![alt](img)](target)` contributes both targets.
+  Empty targets (`]()`) are not counted.
 
 Marker shapes (Task 2+ tooling must recognise all five):
 - `> **TODO-i18n:** untranslated en block — original below:` blockquote
@@ -41,7 +56,13 @@ from __future__ import annotations
 
 import argparse
 import re
+import sys
 from pathlib import Path
+
+# Canonical fence/link counting lives in doc_fences.py (same rule as
+# scripts/check_doc_links.py and DocSnippetExtractor.java).
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import doc_fences  # noqa: E402
 
 HAN = re.compile(r"[一-鿿㐀-䶿]")
 # CJK punctuation counts as Chinese-script evidence: `SGD、Adam` is zh-side
@@ -650,6 +671,106 @@ def run_self_tests() -> int:
         assert TODO not in en and TODO not in zh, (en, zh)
         assert "code line needs review" in rep, rep
 
+    # --- --parity: en/zh fence+link count parity (design 对照校验) ---
+
+    @case("parity: equal pair reports PARITY_OK and exits 0")
+    def _():
+        import tempfile, io, contextlib
+        with tempfile.TemporaryDirectory() as td:
+            a = Path(td) / "a.md"
+            b = Path(td) / "b.md"
+            a.write_text("```java\nint x = 1;\n```\n[t](a.md)\n", encoding="utf-8")
+            b.write_text("```java\nint x = 1;\n```\n[t](a.md)\n", encoding="utf-8")
+            buf = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf):
+                    rc = main(["--parity", str(a), str(b)])
+            except SystemExit as e:
+                rc = e.code if e.code is not None else 1
+            assert rc == 0, (rc, buf.getvalue())
+            assert "PARITY_OK" in buf.getvalue(), buf.getvalue()
+
+    @case("parity: fence-count mismatch reports PARITY_MISMATCH and exits 1")
+    def _():
+        import tempfile, io, contextlib
+        with tempfile.TemporaryDirectory() as td:
+            a = Path(td) / "a.md"
+            b = Path(td) / "b.md"
+            a.write_text("```java\nint x = 1;\n```\n```java\nint y = 2;\n```\n",
+                         encoding="utf-8")
+            b.write_text("```java\nint x = 1;\n```\n", encoding="utf-8")
+            buf = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf):
+                    rc = main(["--parity", str(a), str(b)])
+            except SystemExit as e:
+                rc = e.code if e.code is not None else 1
+            assert rc == 1, (rc, buf.getvalue())
+            assert "PARITY_MISMATCH fences en=2 zh=1" in buf.getvalue(), buf.getvalue()
+
+    @case("parity: link-count mismatch reports PARITY_MISMATCH and exits 1")
+    def _():
+        import tempfile, io, contextlib
+        with tempfile.TemporaryDirectory() as td:
+            a = Path(td) / "a.md"
+            b = Path(td) / "b.md"
+            a.write_text("[t](a.md) [u](b.md)\n", encoding="utf-8")
+            b.write_text("[t](a.md)\n", encoding="utf-8")
+            buf = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf):
+                    rc = main(["--parity", str(a), str(b)])
+            except SystemExit as e:
+                rc = e.code if e.code is not None else 1
+            assert rc == 1, (rc, buf.getvalue())
+            assert "links en=2 zh=1" in buf.getvalue(), buf.getvalue()
+
+    @case("parity: dir mode names the bad pair among good ones and exits 1")
+    def _():
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            da, db = Path(td) / "en", Path(td) / "zh"
+            da.mkdir()
+            db.mkdir()
+            (da / "Good.md").write_text("[t](x.md)\n", encoding="utf-8")
+            (db / "Good.md").write_text("[t](x.md)\n", encoding="utf-8")
+            (da / "Bad.md").write_text("[t](x.md)\n", encoding="utf-8")
+            (db / "Bad.md").write_text("[t](x.md) [u](y.md)\n", encoding="utf-8")
+            import io, contextlib
+            buf = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf):
+                    rc = main(["--parity", str(da), str(db)])
+            except SystemExit as e:
+                rc = e.code if e.code is not None else 1
+            out = buf.getvalue()
+            assert rc == 1, (rc, out)
+            assert "PARITY_MISMATCH" in out and "Bad.md" in out, out
+            assert "PARITY_OK" in out and "Good.md" in out, out
+
+    @case("parity: usage error exits 2")
+    def _():
+        for argv in (["--parity"], ["--parity", "only-one"],
+                     ["--parity", "a", "b", "c"]):
+            try:
+                rc = main(argv)
+            except SystemExit as e:
+                rc = e.code if e.code is not None else 1
+            assert rc == 2, (argv, rc)
+
+    @case("parity: split report carries per-tree counts and the verdict line")
+    def _():
+        md = ("## 概述 / Overview\n\n"
+              "这是中文介绍段落，描述功能与用法。\n\n"
+              "This is the English intro paragraph describing features and usage.\n")
+        en, zh, rep = split_document(md)
+        counts_en, counts_zh = pair_counts(en), pair_counts(zh)
+        assert f"parity counts fences en={counts_en[0]} zh={counts_zh[0]}" in rep, rep
+        assert f"links en={counts_en[1]} zh={counts_zh[1]}" in rep, rep
+        verdict = parity_verdict(counts_en, counts_zh)
+        assert verdict in rep, (verdict, rep)
+        assert verdict == "PARITY_OK", (verdict, rep)
+
     failures = 0
     for name, fn in cases:
         try:
@@ -667,22 +788,31 @@ def run_self_tests() -> int:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("input", nargs="?", help="bilingual markdown file")
+    ap.add_argument("paths", nargs="*", metavar="PATH",
+                    help="split mode: INPUT.md; --parity mode: two paths A B "
+                         "(two files or two dirs)")
     ap.add_argument("--en-out", help="output path for the English version")
     ap.add_argument("--zh-out", help="output path for the Chinese version")
     ap.add_argument("--report", help="report path (default: target/doc-split-report/<en-out>.report.md)")
+    ap.add_argument("--parity", action="store_true",
+                    help="compare two existing paths (files or dirs) for "
+                         "en/zh fence+link count parity and exit 0/1/2")
     ap.add_argument("--self-test", action="store_true", help="run embedded tests and exit")
     args = ap.parse_args(argv)
     if args.self_test:
         return run_self_tests()
-    if not (args.input and args.en_out and args.zh_out):
-        ap.error("input, --en-out and --zh-out are required unless --self-test")
+    if args.parity:
+        if len(args.paths) != 2:
+            ap.error("--parity requires exactly two paths (two files or two dirs)")
+        return run_parity(args.paths[0], args.paths[1])
+    if not (len(args.paths) == 1 and args.en_out and args.zh_out):
+        ap.error("input, --en-out and --zh-out are required unless --self-test or --parity")
     if args.en_out == args.zh_out:
         ap.error("--en-out and --zh-out must be different paths")
     try:
-        text = Path(args.input).read_text(encoding="utf-8")
+        text = Path(args.paths[0]).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as e:
-        ap.error(f"cannot read {args.input}: {e}")
+        ap.error(f"cannot read {args.paths[0]}: {e}")
     en, zh, report = split_document(text)
     report_path = Path(args.report) if args.report else Path("target/doc-split-report") / (Path(args.en_out).name + ".report.md")
     try:
@@ -696,7 +826,7 @@ def main(argv=None) -> int:
     except OSError as e:
         ap.error(f"cannot write outputs: {e}")
     markers = en.count(TODO) + zh.count(TODO)
-    print(f"split {args.input}: en={len(en.splitlines())} lines, zh={len(zh.splitlines())} lines, "
+    print(f"split {args.paths[0]}: en={len(en.splitlines())} lines, zh={len(zh.splitlines())} lines, "
           f"markers={markers}, report={report_path}")
     return 0
 
@@ -1387,7 +1517,9 @@ def split_document(text: str):
                 zh.append(marker_para("en", lines))
                 report.append(f"[block {i} para] translate to zh: {lines[0][:60]}")
             i += 1
-    return render(en), render(zh), render_report(report, blocks)
+    en_text = render(en)
+    zh_text = render(zh)
+    return en_text, zh_text, render_report(report, blocks, en_text, zh_text)
 
 
 def render(parts) -> str:
@@ -1396,9 +1528,87 @@ def render(parts) -> str:
     return "\n\n".join("\n".join(g).rstrip() for g in parts).strip() + "\n"
 
 
-def render_report(entries, blocks) -> str:
-    head = [f"# split report — {len(entries)} item(s), {len(blocks)} block(s)", ""]
+# --- en/zh parity (design: 两树的代码块数量、链接数量应相等，不等则报警) ---
+
+
+def pair_counts(text: str) -> tuple[int, int]:
+    """-> (fence_count, link_count) per the --parity counting definitions.
+
+    fence = fenced block per the canonical rule (scripts/doc_fences.py).
+    link  = one `](target)` occurrence (inline link or image; anchors and
+    external targets alike). See module docstring.
+    """
+    lines = text.splitlines()
+    return doc_fences.count_fences(lines), doc_fences.count_links(lines)
+
+
+def parity_verdict(counts_a: tuple[int, int], counts_b: tuple[int, int]) -> str:
+    """`PARITY_OK` or `PARITY_MISMATCH fences en=N zh=M links en=N zh=M`."""
+    fa, la = counts_a
+    fb, lb = counts_b
+    if fa == fb and la == lb:
+        return "PARITY_OK"
+    return f"PARITY_MISMATCH fences en={fa} zh={fb} links en={la} zh={lb}"
+
+
+def render_report(entries, blocks, en_text: str, zh_text: str) -> str:
+    counts_en = pair_counts(en_text)
+    counts_zh = pair_counts(zh_text)
+    verdict = parity_verdict(counts_en, counts_zh)
+    head = [
+        f"# split report — {len(entries)} item(s), {len(blocks)} block(s)",
+        "",
+        f"parity counts fences en={counts_en[0]} zh={counts_zh[0]}"
+        f" links en={counts_en[1]} zh={counts_zh[1]}",
+        verdict,
+        "",
+    ]
     return "\n".join(head + entries).rstrip() + "\n"
+
+
+def run_parity(path_a: str, path_b: str) -> int:
+    """Compare two existing paths for fence+link count parity.
+
+    Two files -> one pair. Two dirs -> every matching relative `*.md` path
+    (a rel path present in only one dir is a mismatch). Exit 0 = all pairs
+    parity-equal, 1 = any mismatch, 2 = usage error.
+    """
+    a, b = Path(path_a), Path(path_b)
+    if not a.exists() or not b.exists():
+        print(f"PARITY_USAGE path not found: {path_a if not a.exists() else path_b}")
+        return 2
+    if a.is_file() and b.is_file():
+        pairs = [(a, b)]
+    elif a.is_dir() and b.is_dir():
+        rels_a = {p.relative_to(a).as_posix() for p in a.rglob("*.md")}
+        rels_b = {p.relative_to(b).as_posix() for p in b.rglob("*.md")}
+        pairs = [(a / r, b / r) for r in sorted(rels_a | rels_b)]
+    else:
+        print("PARITY_USAGE need two files or two directories")
+        return 2
+    mismatches = 0
+    for pa, pb in pairs:
+        if not pa.exists() or not pb.exists():
+            missing = pa if not pa.exists() else pb
+            print(f"PARITY_MISMATCH missing {missing} {pa} {pb}")
+            mismatches += 1
+            continue
+        try:
+            ta = pa.read_text(encoding="utf-8")
+            tb = pb.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            print(f"PARITY_USAGE cannot read {pa} / {pb}: {e}")
+            return 2
+        ca, cb = pair_counts(ta), pair_counts(tb)
+        verdict = parity_verdict(ca, cb)
+        if verdict == "PARITY_OK":
+            print(f"{verdict} {pa} {pb} fences={ca[0]} links={ca[1]}")
+        else:
+            print(f"{verdict} {pa} {pb}")
+            mismatches += 1
+    if a.is_dir():
+        print(f"{len(pairs)} pair(s): {len(pairs) - mismatches} ok, {mismatches} mismatch")
+    return 1 if mismatches else 0
 
 
 if __name__ == "__main__":

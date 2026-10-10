@@ -3,8 +3,8 @@ package com.yishape.lab.math.plot;
 /**
  * 图表导出/展示能力（IPlot 拆分后的导出子接口）。
  * <p>能力说明：{@code saveAsPdf} 在 SVG 后端经 Batik/PDFBox 栅格化导出
- * （2026-10-02 LOOP4 接通，曾无条件抛异常）；{@code toJson} 在 SVG 后端抛
- * {@link UnsupportedOperationException}。空图导出一律抛 {@link PlotException}。</p>
+ * （2026-10-02 LOOP4 接通，曾无条件抛异常）。{@code saveAs*} 与 {@code toBase64Png} 空图抛 {@link PlotException}；
+ * {@code toJson}/{@code toHtml}/{@code toBase64Svg} 空图不抛。</p>
  */
 public interface ChartExport {
 

@@ -2,6 +2,7 @@ package com.yishape.lab.math.timeseries;
 
 import com.yishape.lab.math.linalg.IVector;
 import com.yishape.lab.math.linalg.Linalg;
+import com.yishape.lab.util.YishapeLogger;
 
 /**
  * 时间序列工具类 / Time Series Utilities Class
@@ -20,6 +21,8 @@ import com.yishape.lab.math.linalg.Linalg;
  * @since 1.0
  */
 public class TimeSeriesUtils {
+
+    private static final YishapeLogger log = YishapeLogger.getLogger(TimeSeriesUtils.class);
 
     // ========== 统计量计算 / Statistical Calculations ==========
 
@@ -240,8 +243,18 @@ Calculate ratio of standard deviation to mean, measuring relative variability.
         
         // 计算R² / Calculate R-squared
         double ssRes = detrended.multiply(detrended).sumValue();
-        double ssTot = data.subScalar(data.meanValue()).multiply(data.subScalar(data.meanValue())).sumValue();
-        double rSquared = 1.0 - (ssRes / ssTot);
+        double yMean = data.meanValue();
+        double ssTot = data.subScalar(yMean).multiply(data.subScalar(yMean)).sumValue();
+        double rSquared;
+        if (ssTot < 1e-15) {
+            // WHY: TSS=0 means constant series, R² is 0/0. sklearn force_finite
+            // maps a perfect fit to 1.0, imperfect to 0.0 — same contract as
+            // RereLinearRegression.computeR2Score (b967635).
+            double rmsRes = Math.sqrt(ssRes / n);
+            rSquared = rmsRes <= 1e-6 * Math.max(1.0, Math.abs(yMean)) ? 1.0 : 0.0;
+        } else {
+            rSquared = 1.0 - ssRes / ssTot;
+        }
         
         return new TrendResult(slope, intercept, rSquared, trend, detrended);
     }
@@ -474,33 +487,198 @@ Calculate ratio of standard deviation to mean, measuring relative variability.
     /**
      * 检查平稳性 / Check stationarity
      * <p>
-     * 使用简化的方法检查时间序列的平稳性。
-     * Use simplified method to check stationarity of time series.
+     * Augmented Dickey-Fuller (ADF) unit-root test. Returns {@code true} when the
+     * unit-root null is rejected at the 1% level (evidence of stationarity).
+     * This is the single shared implementation; {@code TimeSeriesAnalyzer}
+     * delegates here.
+     * </p>
+     * <p>
+     * WHY ADF: the previous half-mean comparison (relative to |m1+m2|) exploded
+     * whenever the denominator was near zero, and the Analyzer's fixed
+     * {@code |dMean| < 0.1*std} threshold fired on ordinary white-noise
+     * fluctuations. Both false-positived at 40-95% on n=240 Gaussian noise.
      * </p>
      *
      * @param data 时间序列数据 / Time series data
      * @return 是否平稳 / Whether stationary
      */
     public static boolean checkStationarity(IVector<Double> data) {
-        // 简化的平稳性检验 / Simplified stationarity test
-        // 实际应用中应使用ADF检验等 / In practice, ADF test should be used
-        
         int n = data.length();
-        int half = n / 2;
-        
-        // 比较前半部分和后半部分的均值 / Compare means of first and second half
-        double mean1 = data.slice(0, half).meanValue();
-        double mean2 = data.slice(half, n).meanValue();
+        // WHY: too few points to fit the ADF regression; treating short series as
+        // stationary avoids over-differencing them in auto-preprocess.
+        if (n < 12) {
+            return true;
+        }
 
-        // 比较前半部分和后半部分的方差 / Compare variances of first and second half
-        double var1 = data.slice(0, half).varValue();
-        double var2 = data.slice(half, n).varValue();
-        
-        // 简化的判断标准 / Simplified criteria
-        double meanDiff = Math.abs(mean1 - mean2) / Math.abs(mean1 + mean2);
-        double varDiff = Math.abs(var1 - var2) / (var1 + var2);
-        
-        return meanDiff < 0.1 && varDiff < 0.5; // 简化的阈值 / Simplified thresholds
+        double[] y = new double[n];
+        // SISD: single-pass stats accumulate
+        for (int i = 0; i < n; i++) {
+            y[i] = data.get(i);
+        }
+
+        // Constant series is stationary (and the regression would be singular).
+        double mean = 0.0;
+        // SISD: single-pass stats accumulate
+        for (int i = 0; i < n; i++) {
+            mean += y[i];
+        }
+        mean /= n;
+        double var = 0.0;
+        // SISD: single-pass stats accumulate
+        for (int i = 0; i < n; i++) {
+            double d = y[i] - mean;
+            var += d * d;
+        }
+        if (var < 1e-24) {
+            return true;
+        }
+
+        // WHY: Schwert (1989) max lag 12*(n/100)^(1/4) over-parameterizes short
+        // series; a quarter-root rule with a small cap keeps the regression
+        // well-posed (k = lag+2 regressors, m = n-lag-1 observations).
+        int lag = Math.min(8, Math.max(1, (int) Math.floor(Math.pow(n, 0.25))));
+        double tStat = adfTStatistic(y, lag);
+
+        // WHY: MacKinnon (1994) 1% critical value for the ADF regression with a
+        // constant and no deterministic trend, n≈250 (-3.43 at 1%, -2.86 at 5%).
+        // The 1% level keeps the false-stationary rate on unit-root series far
+        // below the 5% budget while white-noise ADF statistics are typically
+        // below -8, so power is unaffected.
+        return tStat < -3.43;
+    }
+
+    /**
+     * ADF t-statistic for gamma in
+     * {@code dy_t = alpha + gamma*y_{t-1} + sum_{i=1..lag} delta_i*dy_{t-i} + e_t}.
+     * H0: gamma = 0 (unit root). Returns the OLS t-ratio of gamma.
+     */
+    private static double adfTStatistic(double[] y, int lag) {
+        int n = y.length;
+        // regression sample t = lag+1 .. n-1
+        int m = n - (lag + 1);
+        int k = 2 + lag; // alpha, gamma, delta_1..delta_lag
+        if (m <= k + 1) {
+            return 0.0;
+        }
+
+        // SISD: single-pass stats accumulate for OLS normal equations (k<=10)
+        double[][] xtx = new double[k][k];
+        double[] xty = new double[k];
+        double[][] X = new double[m][k];
+        double[] z = new double[m];
+
+        for (int i = 0; i < m; i++) {
+            int t = lag + 1 + i;
+            z[i] = y[t] - y[t - 1];
+            X[i][0] = 1.0;
+            X[i][1] = y[t - 1];
+            for (int j = 0; j < lag; j++) {
+                X[i][2 + j] = y[t - 1 - j] - y[t - 2 - j];
+            }
+        }
+
+        // SISD: single-pass stats accumulate
+        for (int i = 0; i < m; i++) {
+            for (int a = 0; a < k; a++) {
+                xty[a] += X[i][a] * z[i];
+                for (int b = a; b < k; b++) {
+                    xtx[a][b] += X[i][a] * X[i][b];
+                }
+            }
+        }
+        for (int a = 0; a < k; a++) {
+            for (int b = 0; b < a; b++) {
+                xtx[a][b] = xtx[b][a];
+            }
+        }
+
+        // SISD: k<=10 Gauss-Jordan, not worth dispatch overhead
+        double[][] inv = invertSmall(xtx);
+        if (inv == null) {
+            // Degraded path: cannot form the ADF statistic (collinear regressors).
+            log.warn("ADF regression matrix singular (n={}, lag={}); reporting non-stationary", n, lag);
+            return 0.0;
+        }
+
+        double[] beta = new double[k];
+        // SISD: single-pass stats accumulate
+        for (int a = 0; a < k; a++) {
+            for (int b = 0; b < k; b++) {
+                beta[a] += inv[a][b] * xty[b];
+            }
+        }
+
+        double rss = 0.0;
+        // SISD: single-pass stats accumulate
+        for (int i = 0; i < m; i++) {
+            double fit = 0.0;
+            for (int a = 0; a < k; a++) {
+                fit += X[i][a] * beta[a];
+            }
+            double e = z[i] - fit;
+            rss += e * e;
+        }
+        double s2 = rss / (m - k);
+        double seGamma = Math.sqrt(Math.max(0.0, s2 * inv[1][1]));
+        if (!(seGamma > 0.0)) {
+            return 0.0;
+        }
+        return beta[1] / seGamma;
+    }
+
+    /**
+     * Invert a small dense symmetric positive-definite-ish matrix via Gauss-Jordan
+     * with partial pivoting. Returns null if singular.
+     * WHY: k<=10 for ADF; hand-rolled to avoid Linalg allocation/decomposition
+     * overhead and singular-matrix exceptions in a statistical helper.
+     */
+    private static double[][] invertSmall(double[][] a) {
+        int k = a.length;
+        double[][] aug = new double[k][2 * k];
+        for (int i = 0; i < k; i++) {
+            System.arraycopy(a[i], 0, aug[i], 0, k);
+            aug[i][k + i] = 1.0;
+        }
+        for (int col = 0; col < k; col++) {
+            int pivot = col;
+            double best = Math.abs(aug[col][col]);
+            for (int r = col + 1; r < k; r++) {
+                double v = Math.abs(aug[r][col]);
+                if (v > best) {
+                    best = v;
+                    pivot = r;
+                }
+            }
+            if (best < 1e-14) {
+                return null;
+            }
+            if (pivot != col) {
+                double[] tmp = aug[col];
+                aug[col] = aug[pivot];
+                aug[pivot] = tmp;
+            }
+            double p = aug[col][col];
+            for (int j = 0; j < 2 * k; j++) {
+                aug[col][j] /= p;
+            }
+            for (int r = 0; r < k; r++) {
+                if (r == col) {
+                    continue;
+                }
+                double f = aug[r][col];
+                if (f == 0.0) {
+                    continue;
+                }
+                for (int j = 0; j < 2 * k; j++) {
+                    aug[r][j] -= f * aug[col][j];
+                }
+            }
+        }
+        double[][] inv = new double[k][k];
+        for (int i = 0; i < k; i++) {
+            System.arraycopy(aug[i], k, inv[i], 0, k);
+        }
+        return inv;
     }
 
     // ========== 数据预处理 / Data Preprocessing ==========

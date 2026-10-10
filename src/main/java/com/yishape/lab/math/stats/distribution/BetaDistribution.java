@@ -1,6 +1,7 @@
 package com.yishape.lab.math.stats.distribution;
 
 import com.yishape.lab.math.RereMathUtil;
+import com.yishape.lab.util.YishapeLogger;
 import java.io.Serializable;
 import com.yishape.lab.math.linalg.IDoubleVector;
 
@@ -21,15 +22,17 @@ import com.yishape.lab.math.linalg.IDoubleVector;
 public class BetaDistribution implements IContinuousDistribution, Serializable {
     
     private static final long serialVersionUID = 1L;
-    
+
+    private static final YishapeLogger log = YishapeLogger.getLogger(BetaDistribution.class);
+
     /** 形状参数α / Shape parameter α */
     private final double alpha;
     
     /** 形状参数β / Shape parameter β */
     private final double beta;
     
-    /** Beta函数值B(α,β)的缓存 / Cached value of Beta function B(α,β) */
-    private final double betaFunction;
+    /** ln B(α,β) 的缓存：log 空间避免大参数 gamma 溢出（B(α,β) 本身可超出 double 范围） */
+    private final double logBetaFunction;
     
     /** 均值 / Mean */
     private final double mean;
@@ -58,7 +61,8 @@ public class BetaDistribution implements IContinuousDistribution, Serializable {
         
         this.alpha = alpha;
         this.beta = beta;
-        this.betaFunction = RereMathUtil.beta(alpha, beta);
+        this.logBetaFunction = RereMathUtil.logGamma(alpha) + RereMathUtil.logGamma(beta)
+                - RereMathUtil.logGamma(alpha + beta);
         
         // 计算统计量
         this.mean = alpha / (alpha + beta);
@@ -97,7 +101,7 @@ public class BetaDistribution implements IContinuousDistribution, Serializable {
             return 0.0;
         }
         
-        double logPdf = (alpha - 1.0) * Math.log(x) + (beta - 1.0) * Math.log(1.0 - x) - Math.log(betaFunction);
+        double logPdf = (alpha - 1.0) * Math.log(x) + (beta - 1.0) * Math.log(1.0 - x) - logBetaFunction;
         return Math.exp(logPdf);
     }
     
@@ -121,7 +125,9 @@ public class BetaDistribution implements IContinuousDistribution, Serializable {
         if (x == 0.0) return 0.0;
         if (x == 1.0) return 1.0;
         
-        return RereMathUtil.incompleteBeta(alpha, beta, x) / betaFunction;
+        // 权威稳定实现（连分式）：旧路径 incompleteBeta/beta 在 α 或 β<1 的奇异区间上
+        // 自适应 Simpson 可挂死，α+β 大时 beta() gamma 溢出 → NaN
+        return RereMathUtil.regularizedIncompleteBeta(alpha, beta, x);
     }
     
     /**
@@ -146,31 +152,33 @@ public class BetaDistribution implements IContinuousDistribution, Serializable {
     }
     
     /**
-     * 使用二分法计算逆Beta CDF
-     * Calculate inverse Beta CDF using binary search
+     * log 空间二分求逆 Beta CDF。
+     * <p>旧实现为线性空间二分 + |cdf−p|&lt;1e-6 <b>绝对</b>早退：小分位数停在
+     * cdf≈1e-6 的 x 处而非真值（Beta(1,1).ppf(1e-100) 返回 ~1e-6，错 94 个数量级），
+     * 且精度受 pdf 斜率限制。log 宽度 ≤1e-12 ⇒ x 相对精度 1e-12，与分位数量级无关
+     * （与 FDistribution.inverseFCDF 同一收敛约定）。</p>
      */
     private double inverseBetaCDF(double p) {
-        double low = 0.0;
-        double high = 1.0;
-        double tolerance = 1e-6;
-        int maxIter = 100;
-        
-        for (int i = 0; i < maxIter; i++) {
-            double mid = (low + high) / 2.0;
-            double cdfValue = cdf(mid);
-            
-            if (Math.abs(cdfValue - p) < tolerance) {
-                return mid;
+        double logLeft = Math.log(Math.ulp(0.0)); // 最小正 double（5e-324）
+        double logRight = 0.0;                    // Beta 支撑 x ∈ (0,1]
+        for (int i = 0; i < 200; i++) {
+            if (logRight - logLeft <= 1e-12) {
+                break;
             }
-            
+            double logMid = (logLeft + logRight) / 2.0;
+            double cdfValue = cdf(Math.exp(logMid));
+            if (Double.isNaN(cdfValue)) {
+                log.warn("NaN in Beta CDF during inverse bisection: alpha={}, beta={}, p={}, logMid={}",
+                        alpha, beta, p, logMid);
+                return Double.NaN;
+            }
             if (cdfValue < p) {
-                low = mid;
+                logLeft = logMid;
             } else {
-                high = mid;
+                logRight = logMid;
             }
         }
-        
-        return (low + high) / 2.0;
+        return Math.exp((logLeft + logRight) / 2.0);
     }
     
     /**

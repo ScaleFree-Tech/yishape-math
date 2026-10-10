@@ -681,9 +681,17 @@ public class CointegrationAnalysis {
      */
     private static double calculateRSquared(IVector<Double> y, IVector<Double> fitted) {
         double ssRes = y.sub(fitted).multiply(y.sub(fitted)).sumValue();
-        double ssTot = y.subScalar(y.meanValue()).multiply(y.subScalar(y.meanValue())).sumValue();
-        
-        if (ssTot == 0) return 0.0;
+        double yMean = y.meanValue();
+        double ssTot = y.subScalar(yMean).multiply(y.subScalar(yMean)).sumValue();
+
+        if (ssTot < 1e-15) {
+            // WHY: TSS=0 means constant y; returning 0.0 unconditionally scored a
+            // perfect fit as worst fit. sklearn force_finite: perfect → 1.0,
+            // imperfect → 0.0 with scale-aware tolerance — same contract as
+            // RereLinearRegression.computeR2Score (b967635).
+            double rmsRes = Math.sqrt(ssRes / y.length());
+            return rmsRes <= 1e-6 * Math.max(1.0, Math.abs(yMean)) ? 1.0 : 0.0;
+        }
         return 1 - ssRes / ssTot;
     }
     

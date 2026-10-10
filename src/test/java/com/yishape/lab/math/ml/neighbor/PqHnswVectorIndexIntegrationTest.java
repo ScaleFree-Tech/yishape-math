@@ -40,10 +40,14 @@ class PqHnswVectorIndexIntegrationTest {
                 {1.0f, 1.0f, 1.0f}
         };
         String[] ids = {"a", "b", "c", "d"};
-        VecSearchOption opts = VecSearchOption.DEFAULT;
+        // WHY: VI.resolveAuto routes n<1000 → BRUTE_FORCE (documented in VI javadoc),
+        // so VecSearchOption.DEFAULT (AUTO) would never produce PqHnswFloatVecIdx here.
+        // This test's purpose is PQ+HNSW float-index integration — request PQ_HNSW explicitly.
+        VecSearchOption opts = VecSearchOption.pqHnsw(8, 100, 2, false);
 
         IMutableFloatVecIdx idx = VI.build(data, ids, EuclideanMetric.FLOAT, opts);
-        assertTrue(idx instanceof PqHnswFloatVecIdx);
+        assertTrue(idx instanceof PqHnswFloatVecIdx,
+            "explicit PQ_HNSW must build PqHnswFloatVecIdx, got " + idx.getClass().getSimpleName());
         assertEquals(3, idx.dimensions());
         assertEquals(4, idx.size());
         assertTrue(idx.isApproximate());
@@ -70,10 +74,13 @@ class PqHnswVectorIndexIntegrationTest {
                 {1.0, 1.0, 1.0}
         };
         String[] ids = {"d0", "d1", "d2", "d3"};
-        VecSearchOption opts = VecSearchOption.DEFAULT;
+        // WHY: AUTO routes n<1000 → BRUTE_FORCE (VI.resolveAuto); request PQ_HNSW explicitly
+        // so this test actually exercises PqHnswDoubleVecIdx.
+        VecSearchOption opts = VecSearchOption.pqHnsw(8, 100, 2, false);
 
         IMutableDoubleVecIdx idx = VI.build(data, ids, EuclideanMetric.DOUBLE, opts);
-        assertTrue(idx instanceof PqHnswDoubleVecIdx);
+        assertTrue(idx instanceof PqHnswDoubleVecIdx,
+            "explicit PQ_HNSW must build PqHnswDoubleVecIdx, got " + idx.getClass().getSimpleName());
         assertEquals(3, idx.dimensions());
         assertEquals(4, idx.size());
 
@@ -96,10 +103,13 @@ class PqHnswVectorIndexIntegrationTest {
                 {1.0f, 1.0f, 1.0f, 1.0f}
         };
         String[] ids = {"a", "b", "c", "d", "e"};
-        VecSearchOption opts = VecSearchOption.DEFAULT;
+        // WHY: AUTO routes n<1000 → BRUTE_FORCE (VI.resolveAuto). Request PQ_HNSW with
+        // OPQ=true explicitly so this test exercises the OPQ variant of PqHnswFloatVecIdx.
+        VecSearchOption opts = VecSearchOption.pqHnsw(8, 100, 4, true);
 
         IMutableFloatVecIdx idx = VI.build(data, ids, EuclideanMetric.FLOAT, opts);
-        assertTrue(idx instanceof PqHnswFloatVecIdx);
+        assertTrue(idx instanceof PqHnswFloatVecIdx,
+            "explicit PQ_HNSW(opq=true) must build PqHnswFloatVecIdx, got " + idx.getClass().getSimpleName());
         assertEquals(4, idx.dimensions());
         assertEquals(5, idx.size());
 

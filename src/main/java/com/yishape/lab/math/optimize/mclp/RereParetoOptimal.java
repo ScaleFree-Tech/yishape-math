@@ -181,7 +181,8 @@ public class RereParetoOptimal implements IMclpSolver {
         // 步骤5：计算Pareto前沿质量指标
         double diversityMetric = computeDiversityMetric(paretoObjectiveValues, idealPoint, nadirPoint);
         double paretoCoverage = computeParetoCoverage(paretoObjectiveValues, idealPoint, nadirPoint);
-        double hypervolume = computeHypervolume(paretoObjectiveValues, nadirPoint);
+        // 与其他求解器共用同一公式（MclpResult 未显式设置时也会走这条路径）
+        double hypervolume = MclpUtil.computeHypervolume(paretoObjectiveValues, nadirPoint);
 
         int totalIterations = individualResults.stream()
             .mapToInt(OptResult::getIterations)
@@ -453,38 +454,6 @@ public class RereParetoOptimal implements IMclpSolver {
 
         // 简化的覆盖率计算
         return range > 0 ? Math.min(1.0, paretoFront.size() / (10.0 * ideal.length)) : 0.0;
-    }
-
-    /**
-     * 计算超体积（仅适用于双目标问题）
-     * <p>假设前沿已按第一目标升序排列且非支配，第二目标严格递减。
-     * 超体积 = Σ_i (f1_{i+1} - f1_i) × (ref_f2 - f2_i)，其中 f1_{n} = ref_f1。
-     */
-    private double computeHypervolume(List<double[]> paretoFront, double[] referencePoint) {
-        if (paretoFront.size() == 0 || referencePoint == null) {
-            return 0.0;
-        }
-
-        if (referencePoint.length != 2) {
-            return 0.0;
-        }
-
-        List<double[]> sorted = new ArrayList<>(paretoFront);
-        sorted.sort(Comparator.comparingDouble(a -> a[0]));
-
-        double hypervolume = 0.0;
-        for (int i = 0; i < sorted.size(); i++) {
-            double f1_i = sorted.get(i)[0];
-            double f2_i = sorted.get(i)[1];
-            double f1_next = (i + 1 < sorted.size()) ? sorted.get(i + 1)[0] : referencePoint[0];
-            double width = f1_next - f1_i;
-            double height = referencePoint[1] - f2_i;
-            if (width > 0 && height > 0) {
-                hypervolume += width * height;
-            }
-        }
-
-        return hypervolume;
     }
 
     /**

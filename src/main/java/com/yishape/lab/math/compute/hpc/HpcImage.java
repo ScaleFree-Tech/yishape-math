@@ -2,7 +2,8 @@ package com.yishape.lab.math.compute.hpc;
 
 /**
  * HPC-accelerated image processing (decode, resize, crop, normalize).
- * Follows the same optional-native pattern as {@link HpcIm2col}.
+ * Follows the compute/hpc optional-native pattern（原 {@code HpcIm2col} 参照物已随
+ * HPC DL 裁撤删除 2026-10-01；本类为非图语义原语，属保留面）.
  */
 public final class HpcImage {
 

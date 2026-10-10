@@ -12,6 +12,7 @@ import com.yishape.lab.math.signal.core.SignalUtilities;
 import com.yishape.lab.math.signal.factory.SignalProcessorFactory;
 import com.yishape.lab.util.Tuple2;
 import com.yishape.lab.util.Tuple3;
+import com.yishape.lab.util.YishapeLogger;
 
 /**
  * 信号分析包装器 / Signal Analysis Wrapper.
@@ -19,15 +20,30 @@ import com.yishape.lab.util.Tuple3;
  */
 public class AnalyzeWrapper {
 
+    private static final YishapeLogger log = YishapeLogger.getLogger(AnalyzeWrapper.class);
+
+    /**
+     * 功率谱密度 / Power spectral density.
+     * <p>
+     * 返回 {@code (频率轴, 功率谱)}。频率轴由采样率与功率谱长度构造（0 ~ Nyquist，单位随 samplingRate，通常 Hz），
+     * 与 {@link #spectrum} 的频率轴约定一致。
+     * Returns {@code (frequency axis, power spectrum)}. The frequency axis is built from the
+     * sampling rate and the power-spectrum length (0 ~ Nyquist, units follow samplingRate,
+     * typically Hz), consistent with {@link #spectrum}.
+     * </p>
+     */
     public Tuple2<IVector<Double>, IVector<Double>> powerSpectralDensity(
             IVector<Double> signal, int windowSize, double overlap, double samplingRate) {
         try {
             ISignalAnalyzer<Double> analyzer = SignalProcessorFactory.getInstance().createAnalyzer("psd");
             ISignalAnalyzer.AnalysisParameters params = new ISignalAnalyzer.AnalysisParameters()
                 .windowSize(windowSize).overlap(overlap).samplingRate(samplingRate);
-            ISignalAnalyzer.AnalysisResult<Tuple2<IVector<Double>, IVector<Double>>> result =
+            // Analyzer returns the power vector only; frequency axis is composed here.
+            ISignalAnalyzer.AnalysisResult<IVector<Double>> result =
                 analyzer.analyze(signal, ISignalAnalyzer.AnalysisType.POWER_SPECTRUM, params);
-            return result.getResult();
+            IVector<Double> power = result.getResult();
+            IVector<Double> frequencies = Linalg.linspace(0.0, samplingRate / 2.0, power.length());
+            return new Tuple2<>(frequencies, power);
         } catch (Exception e) {
             throw new RuntimeException("Failed to calculate power spectral density", e);
         }
@@ -258,7 +274,72 @@ public class AnalyzeWrapper {
         return IMatrix.of(result);
     }
 
+    /**
+     * 信噪比（双参数） / Signal-to-noise ratio (two-argument).
+     * <p>
+     * 计算 {@code 10*log10(mean(signal²) / mean(noise²))}，使用调用方提供的噪声向量。
+     * 若两者功率均为 0，返回 {@link Double#NaN}（0/0 未定义）；
+     * 若仅 {@code mean(noise²) == 0}，返回 {@link Double#POSITIVE_INFINITY}（无噪声，SNR 无穷大）。
+     * Computes {@code 10*log10(mean(signal²) / mean(noise²))} from the caller-supplied noise
+     * vector. If both signal and noise have zero power, returns {@link Double#NaN}
+     * (undefined 0/0); if only {@code mean(noise²) == 0}, returns {@link Double#POSITIVE_INFINITY}
+     * (noiseless, infinite SNR).
+     * </p>
+     * <p>
+     * 单向量 FFT 噪底启发式估计仍由 {@code SpectrumAnalyzer} 的 {@code AnalysisType.SNR}
+     * 提供，本方法不使用该启发式。 / The single-vector FFT noise-floor heuristic remains on
+     * {@code SpectrumAnalyzer}'s {@code AnalysisType.SNR}; this method does not use it.
+     * </p>
+     *
+     * @throws IllegalArgumentException 如果 {@code signal} 或 {@code noise} 为 null 或空
+     *         / if {@code signal} or {@code noise} is null or empty
+     */
     public double signalToNoiseRatio(IVector<Double> signal, IVector<Double> noise) {
+        if (signal == null || noise == null) {
+            throw new IllegalArgumentException("signal and noise must not be null");
+        }
+        if (signal.length() == 0 || noise.length() == 0) {
+            throw new IllegalArgumentException("signal and noise must not be empty");
+        }
+        // mean-of-squares via accelerated vector ops (no hand-written elementwise loops)
+        double signalPower = signal.square().meanValue();
+        double noisePower = noise.square().meanValue();
+        if (noisePower == 0.0) {
+            if (signalPower == 0.0) {
+                log.warn("signalToNoiseRatio: both signal and noise have zero power, returning NaN (undefined 0/0)");
+                return Double.NaN;
+            }
+            log.warn("signalToNoiseRatio: noise has zero power, returning +Infinity (signalPower={})", signalPower);
+            return Double.POSITIVE_INFINITY;
+        }
+        return 10.0 * Math.log10(signalPower / noisePower);
+    }
+
+    /**
+     * 信噪比（单向量 FFT 噪底启发式） / Signal-to-noise ratio (single-vector FFT noise-floor heuristic).
+     * <p>
+     * 对单条信号估计 SNR：将频谱噪底作为噪声功率的启发式估计，
+     * 适用于无独立噪声向量时的信号质量评估。本方法走保留的 {@code SpectrumAnalyzer}
+     * {@code AnalysisType.SNR} 路径；精确双向量公式见
+     * {@link #signalToNoiseRatio(IVector, IVector)}。
+     * Estimates SNR for a single signal: the spectral noise floor serves as a heuristic
+     * estimate of noise power, for signal-quality assessment when no separate noise vector
+     * is available. This is the preserved {@code SpectrumAnalyzer} {@code AnalysisType.SNR}
+     * path; see {@link #signalToNoiseRatio(IVector, IVector)} for the exact two-vector formula.
+     * </p>
+     *
+     * @param signal 信号数据 / Signal data
+     * @return 启发式 SNR 估计（dB） / heuristic SNR estimate (dB)
+     * @throws IllegalArgumentException 如果 {@code signal} 为 null 或空
+     *         / if {@code signal} is null or empty
+     */
+    public static double signalToNoiseRatio(IVector<Double> signal) {
+        if (signal == null) {
+            throw new IllegalArgumentException("signal must not be null");
+        }
+        if (signal.length() == 0) {
+            throw new IllegalArgumentException("signal must not be empty");
+        }
         try {
             ISignalAnalyzer<Double> analyzer = SignalProcessorFactory.getInstance().createAnalyzer("spectrum");
             ISignalAnalyzer.AnalysisParameters params = new ISignalAnalyzer.AnalysisParameters();

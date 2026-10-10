@@ -546,18 +546,16 @@ public class TimeSeriesAnalyzer {
 
     /**
      * 检查平稳性 / Check Stationarity
+     * <p>
+     * Delegates to {@link TimeSeriesUtils#checkStationarity(IVector)} (ADF
+     * unit-root test). This class used to carry a near-duplicate half-mean
+     * heuristic with a fixed {@code |dMean| < 0.1*std} cutoff that flagged ~41%
+     * of white-noise series as non-stationary; the shared ADF is the single
+     * source of truth.
+     * </p>
      */
     private boolean checkStationarity(IVector<Double> data) {
-        // 简化的平稳性检验 / Simplified stationarity test
-        double std = data.stdValue();
-
-        // 检查均值是否稳定 / Check if mean is stable
-        int n = data.length();
-        int half = n / 2;
-        double mean1 = data.slice(0, half).meanValue();
-        double mean2 = data.slice(half, n).meanValue();
-
-        return Math.abs(mean1 - mean2) < 0.1 * std;
+        return TimeSeriesUtils.checkStationarity(data);
     }
 
     /**
@@ -588,7 +586,17 @@ public class TimeSeriesAnalyzer {
             ssTot += (y - yMean) * (y - yMean);
             ssRes += (y - yPred) * (y - yPred);
         }
-        double rSquared = 1.0 - (ssRes / ssTot);
+        double rSquared;
+        if (ssTot < 1e-15) {
+            // WHY: TSS=0 means constant series, R² is 0/0. sklearn force_finite
+            // maps a perfect fit to 1.0, imperfect to 0.0. "Perfect" tolerates
+            // regression round-off (~1e-14 SSE), not just bit-exact 0 — same
+            // contract as RereLinearRegression.computeR2Score (b967635).
+            double rmsRes = Math.sqrt(ssRes / n);
+            rSquared = rmsRes <= 1e-6 * Math.max(1.0, Math.abs(yMean)) ? 1.0 : 0.0;
+        } else {
+            rSquared = 1.0 - (ssRes / ssTot);
+        }
 
         return new double[]{slope, intercept, rSquared};
     }
@@ -669,10 +677,30 @@ public class TimeSeriesAnalyzer {
 
     /**
      * 检验季节性 / Test Seasonality
+     * <p>
+     * Applies a white-noise floor to the phase-mean variance ratio. Returns true
+     * only when the observed strength clearly exceeds what pure noise produces.
+     * </p>
+     * <p>
+     * WHY a noise floor: the raw strength is
+     * {@code var(phaseMeans)/var(data)}. Under white noise each phase mean
+     * averages only {@code n/period} samples, so
+     * {@code E[strength] = period/n} — at n=24, period=12 that is 0.5, and the
+     * old fixed cutoff of 0.1 flagged 100% of short noise series (and ~2.5% at
+     * n=240). Requiring 2.5x the null expectation puts the cutoff near the
+     * 99% null quantile (measured white-noise FP &lt;= 1% for n=24..240), while
+     * a pure sine of length &gt;= 4 periods has strength ≈ 1 and is still
+     * detected.
+     * </p>
      */
     private boolean testSeasonality(IVector<Double> data, int period) {
+        int n = data.length();
+        if (period <= 0 || n < 2 * period) {
+            return false;
+        }
         double seasonalStrength = calculateSeasonalStrength(data, period);
-        return seasonalStrength > 0.1; // 阈值可调整 / Threshold can be adjusted
+        double noiseFloor = 2.5 * period / n;
+        return seasonalStrength > noiseFloor;
     }
 
     /**

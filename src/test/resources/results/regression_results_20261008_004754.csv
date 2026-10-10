@@ -1,0 +1,3 @@
+module|testName|subTest|status|error|relError|javaResult|message|timeMs
+regression|regression|singular_matrix_detection_newdata|PASS|0.000000e+00|0.000000e+00|||0
+regression|regression|timeseries_dimensions_newdata|PASS|0.000000e+00|0.000000e+00|||0

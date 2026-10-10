@@ -2,8 +2,10 @@ target/
 .claude/
 .cursor/
 .git/
+.mvn/
 .vscode/
 .obsidian/
+.superpowers/
 images_javafx/
 images_javafx_svg/
 plot-visual-audit/
@@ -14,7 +16,6 @@ test_docs/
 ppt/
 backups/
 refs/
-src/main/java/org/
 private_docs/
 debug_output.txt
 test_docs/

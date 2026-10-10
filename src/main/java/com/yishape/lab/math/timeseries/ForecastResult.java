@@ -4,6 +4,7 @@ import com.yishape.lab.math.linalg.IMatrix;
 import com.yishape.lab.math.linalg.IVector;
 import com.yishape.lab.math.timeseries.model.ITimeSeriesForecastResult;
 import com.yishape.lab.math.timeseries.model.ITimeSeriesModel;
+import com.yishape.lab.util.YishapeLogger;
 
 /**
  * 预测结果类 / Forecasting Result Class
@@ -22,6 +23,8 @@ import com.yishape.lab.math.timeseries.model.ITimeSeriesModel;
  * @since 1.0
  */
 public class ForecastResult implements ITimeSeriesForecastResult {
+
+    private static final YishapeLogger log = YishapeLogger.getLogger(ForecastResult.class);
 
     /** 预测值 / Forecast values */
     public final IVector<Double> forecast;
@@ -158,10 +161,32 @@ public class ForecastResult implements ITimeSeriesForecastResult {
 
     @Override
     public ITimeSeriesModel.ModelType getModelType() {
-        try {
-            return ITimeSeriesModel.ModelType.valueOf(modelType);
-        } catch (IllegalArgumentException e) {
-            return ITimeSeriesModel.ModelType.ARIMA;
+        // WHY a table instead of valueOf: TimeSeriesForecasting labels results with
+        // short legacy names ("LR", "SES", "SMA", ...) that are not enum constants.
+        // The old valueOf+catch fell back to ARIMA for every one of them, so
+        // auto-forecast — which correctly picks the lowest-MSE candidate — reported
+        // ARIMA even when SES or LINEAR_TREND won the race. Map the labels explicitly.
+        switch (modelType) {
+            case "SMA":
+                return ITimeSeriesModel.ModelType.SIMPLE_MA;
+            case "ES":
+            case "SES":
+                return ITimeSeriesModel.ModelType.EXPONENTIAL_SMOOTHING;
+            case "LR":
+            case "Seasonal":
+                // Seasonal = linear fit on deseasonalized data + seasonal overlay
+                return ITimeSeriesModel.ModelType.LINEAR_TREND;
+            case "HoltWinters":
+                return ITimeSeriesModel.ModelType.HOLT_WINTERS;
+            case "StateSpace":
+                return ITimeSeriesModel.ModelType.STATE_SPACE;
+            default:
+                try {
+                    return ITimeSeriesModel.ModelType.valueOf(modelType);
+                } catch (IllegalArgumentException e) {
+                    log.warn("getModelType: unknown modelType label '{}', falling back to ARIMA", modelType);
+                    return ITimeSeriesModel.ModelType.ARIMA;
+                }
         }
     }
 

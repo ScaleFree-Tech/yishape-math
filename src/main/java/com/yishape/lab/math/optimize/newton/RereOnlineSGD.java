@@ -172,7 +172,7 @@ public class RereOnlineSGD implements IOnlineOptimizer {
         updateLearningRate();
 
         float[] p = ((com.yishape.lab.math.linalg.IFloatVector) currentParams).getData();
-        float[] g = ((com.yishape.lab.math.linalg.IFloatVector) gradient).getData();
+        float[] g = OptimizerParams.floatDataOf(gradient);
         int n = p.length;
 
         float[] newP = new float[n];

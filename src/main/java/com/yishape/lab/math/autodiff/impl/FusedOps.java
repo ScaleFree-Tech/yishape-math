@@ -12,15 +12,23 @@ import jdk.incubator.vector.VectorOperators;
 import jdk.incubator.vector.VectorSpecies;
 
 /**
- * Fused element-wise operator chain on a single vector (single forward/backward kernel).
- * 单向量融合逐元素算子链（单次前向/反向内核）。
+ * Element-wise operator chain on a single vector, evaluated as a chained
+ * SIMD-interpreter sequence — NOT a JIT-compiled single kernel.
+ * 单向量逐元素算子链，以链式 SIMD 解释器方式求值，并非 JIT 编译的单一内核。
  *
- * <p>Built via {@link com.yishape.lab.math.optimize.autodiff.AD#fuse(IDiffVector)} or
+ * <p>Each recorded op is applied in order over the buffer (with a vectorized fast
+ * path for a single SIMD-friendly unary). Despite the historical "fused" name,
+ * the chain is not compiled into one forward/backward kernel.
+ * 每条记录的算子按顺序作用于缓冲区（单条 SIMD 友好一元运算有向量化快速路径）。
+ * 尽管历史上名为 "fused"，该链并不会被编译为单次前向/反向内核。</p>
+ *
+ * <p>Built via {@link com.yishape.lab.math.autodiff.AD#fuse(IDiffVector)} or
  * {@link TracerDiffVector} auto-fusion.
- * 通过 {@link com.yishape.lab.math.optimize.autodiff.AD#fuse(IDiffVector)} 或
+ * 通过 {@link com.yishape.lab.math.autodiff.AD#fuse(IDiffVector)} 或
  * {@link TracerDiffVector} 自动融合构建。</p>
  *
- * @deprecated Use {@link TensorFusedOps} for tensor-native fused operations.
+ * @deprecated Use {@code AD.fuseTensor} / {@link TensorFusedOps} for tensor-native
+ * fused operations. Kept for compatibility only.
  */
 @Deprecated
 public class FusedOps {

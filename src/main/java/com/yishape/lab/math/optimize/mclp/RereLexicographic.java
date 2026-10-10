@@ -19,16 +19,21 @@ import java.util.Objects;
  * 2. 在该最优值的约束下，优化第二重要目标
  * 3. 重复上述过程直到所有目标都被优化
  *
- * <p>数学形式：
+ * <p>数学形式（epsilon-松弛，不等式 pin）：
  * minimize c_1^T * x
  * subject to constraints
- *       c_1^T * x = z_1* (第一目标最优值)
  *
  * minimize c_2^T * x
  * subject to constraints
- *       c_1^T * x = z_1*
- *       c_2^T * x = z_2* (第二目标最优值)
+ *       c_1^T * x &lt;= z_1* + eps (第一目标最优值 + 容差)
+ *
+ * minimize c_3^T * x
+ * subject to constraints
+ *       c_1^T * x &lt;= z_1* + eps
+ *       c_2^T * x &lt;= z_2* + eps
  * ...</p>
+ *
+ * <p>理想点/反理想点始终在<strong>原始</strong>约束下计算，不受逐步添加的 pin 影响。</p>
  *
  * <p>特点：
  * - 适用于目标有明确优先级顺序的场景
@@ -119,7 +124,9 @@ public class RereLexicographic implements IMclpSolver {
         List<OptResult> individualResults = new ArrayList<>();
         List<IVector> parameterHistory = new ArrayList<>();
 
-        // 保存原始约束（用于第二遍重放）
+        // 保存原始约束（用于理想/反理想点计算与第二遍重放；绝不使用带 pin 的副本）
+        IMatrix originalAub = A_ub;
+        IVector originalBub = b_ub;
         IMatrix originalAeq = A_eq;
         IVector originalBeq = b_eq;
 
@@ -127,7 +134,7 @@ public class RereLexicographic implements IMclpSolver {
         IVector currentX = initX != null ? initX.copy() : Linalg.ones(numVariables);
         int totalIterations = 0;
 
-        // 依次优化各目标，逐步添加松弛约束
+        // 依次优化各目标，逐步添加松弛不等式约束（c_i^T x <= z_i* + eps）
         for (int p = 0; p < numObjectives; p++) {
             int objIdx = priorityOrder[p];
 
@@ -143,11 +150,11 @@ public class RereLexicographic implements IMclpSolver {
             totalIterations += result.getIterations();
 
             double relaxedValue = optimalValue + tolerance * Math.max(1.0, Math.abs(optimalValue));
-            IMatrix newAeq = addEpsilonConstraint(A_eq, c[objIdx], relaxedValue);
-            IVector newBeq = addEpsilonBound(b_eq, relaxedValue);
+            IMatrix newAub = addEpsilonConstraint(A_ub, c[objIdx], relaxedValue);
+            IVector newBub = addEpsilonBound(b_ub, relaxedValue);
 
-            A_eq = newAeq;
-            b_eq = newBeq;
+            A_ub = newAub;
+            b_ub = newBub;
 
             currentX = optimalX;
             parameterHistory.add(optimalX.copy());
@@ -162,15 +169,17 @@ public class RereLexicographic implements IMclpSolver {
         solutions.add(finalSolution);
         objectiveValues.add(finalObjVals);
 
-        // 第二遍：使用原始约束重新构建，逐步添加松弛约束以记录中间结果
+        // 第二遍：使用原始约束重新构建，逐步添加松弛不等式约束以记录中间结果
         IVector tempX = initX != null ? initX.copy() : Linalg.ones(numVariables);
+        IMatrix tempAub = originalAub;
+        IVector tempBub = originalBub;
         IMatrix tempAeq = originalAeq;
         IVector tempBeq = originalBeq;
 
         for (int p = 0; p < numObjectives; p++) {
             int objIdx = priorityOrder[p];
 
-            OptResult result = baseSolver.solve(c[objIdx], A_ub, b_ub, tempAeq, tempBeq, tempX);
+            OptResult result = baseSolver.solve(c[objIdx], tempAub, tempBub, tempAeq, tempBeq, tempX);
 
             if (result.isConverged()) {
                 tempX = result.getOptimalPoint();
@@ -188,20 +197,20 @@ public class RereLexicographic implements IMclpSolver {
                 }
 
                 double relaxedValue = optimalValues[objIdx] + tolerance * Math.max(1.0, Math.abs(optimalValues[objIdx]));
-                tempAeq = addEpsilonConstraint(tempAeq, c[objIdx], relaxedValue);
-                tempBeq = addEpsilonBound(tempBeq, relaxedValue);
+                tempAub = addEpsilonConstraint(tempAub, c[objIdx], relaxedValue);
+                tempBub = addEpsilonBound(tempBub, relaxedValue);
             }
         }
 
-        // 计算理想点和反理想点
-        double[] idealPoint = computeIdealPoint(c, A_ub, b_ub, A_eq, b_eq);
-        double[] nadirPoint = computeNadirPoint(c, A_ub, b_ub, A_eq, b_eq);
+        // 理想/反理想点必须在原始（未 pin）约束下计算，否则 pin 会把可行域压成单点/空集
+        double[] idealPoint = computeIdealPoint(c, originalAub, originalBub, originalAeq, originalBeq);
+        double[] nadirPoint = computeNadirPoint(c, originalAub, originalBub, originalAeq, originalBeq);
 
         return new MclpResult.Builder()
             .solutions(solutions)
             .objectiveValues(objectiveValues)
             .numObjectives(numObjectives)
-            .numConstraints((A_ub != null ? A_ub.rows() : 0) + (A_eq != null ? A_eq.rows() : 0))
+            .numConstraints((originalAub != null ? originalAub.rows() : 0) + (originalAeq != null ? originalAeq.rows() : 0))
             .numVariables(numVariables)
             .priorityOrder(priorityOrder)
             .solverType(solverType)
@@ -217,35 +226,35 @@ public class RereLexicographic implements IMclpSolver {
     }
 
     /**
-     * 添加epsilon约束到现有等式约束
+     * 添加 epsilon 不等式约束行（c^T * x &lt;= relaxedValue）到现有不等式约束
      */
-    private IMatrix addEpsilonConstraint(IMatrix existingAeq, IVector c, double optimalValue) {
-        if (existingAeq == null) {
+    private IMatrix addEpsilonConstraint(IMatrix existingAub, IVector c, double relaxedValue) {
+        if (existingAub == null) {
             return Linalg.matrix(new double[][]{c.toDoubleArray()});
         }
-        // 添加一行 c^T * x <= optimalValue + epsilon
-        int existingRows = existingAeq.rows();
+        // 添加一行 c^T * x <= relaxedValue
+        int existingRows = existingAub.rows();
         double[][] newData = new double[existingRows + 1][];
         for (int i = 0; i < existingRows; i++) {
-            newData[i] = existingAeq.getRow(i).toDoubleArray();
+            newData[i] = existingAub.getRow(i).toDoubleArray();
         }
         newData[existingRows] = c.toDoubleArray();
         return Linalg.matrix(newData);
     }
 
     /**
-     * 添加epsilon约束右端值
+     * 添加 epsilon 不等式约束右端值（与 {@link #addEpsilonConstraint} 配对）
      */
-    private IVector addEpsilonBound(IVector existingBeq, double optimalValue) {
-        if (existingBeq == null) {
-            return Linalg.vector(optimalValue);
+    private IVector addEpsilonBound(IVector existingBub, double relaxedValue) {
+        if (existingBub == null) {
+            return Linalg.vector(relaxedValue);
         }
-        int existingLen = existingBeq.length();
+        int existingLen = existingBub.length();
         double[] newData = new double[existingLen + 1];
         for (int i = 0; i < existingLen; i++) {
-            newData[i] = (Double) existingBeq.get(i);
+            newData[i] = (Double) existingBub.get(i);
         }
-        newData[existingLen] = optimalValue;
+        newData[existingLen] = relaxedValue;
         return Linalg.vector(newData);
     }
 

@@ -101,7 +101,7 @@ public class RereOnlineAdagrad implements IOnlineOptimizer {
 
         float[] p = ((com.yishape.lab.math.linalg.IFloatVector) currentParams).getData();
         float[] GArr = ((com.yishape.lab.math.linalg.IFloatVector) G).getData();
-        float[] g = ((com.yishape.lab.math.linalg.IFloatVector) gradient).getData();
+        float[] g = OptimizerParams.floatDataOf(gradient);
         int n = p.length;
 
         float[] newG = new float[n];
