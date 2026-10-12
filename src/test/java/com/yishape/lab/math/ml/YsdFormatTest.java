@@ -311,20 +311,115 @@ public class YsdFormatTest {
         archive.putParam("p1", new double[]{1.0, 2.0, 3.0}, new int[]{3});
         YsdFormat.save(archive, file);
 
-        // Target model: p1 with 4 elements (architecture changed).
-        // loadParams should replace the entry with a new 3-element array.
+        // Target model: p1 with 4 elements. This is an architecture mismatch,
+        // not a lazy placeholder (the target array is already allocated).
+        //
+        // Previously this silently resized the target to 3 elements and
+        // reported 1 loaded — i.e. `Module.load()` quietly changed the weight
+        // shape and everything downstream trained/inferring on the wrong shape
+        // with no signal. Shape must be right or refused (project P0).
         Map<String, double[]> targetParams = new LinkedHashMap<>();
         double[] dst1 = {0.0, 0.0, 0.0, 0.0};
         targetParams.put("p1", dst1);
 
         YsdArchive loaded = YsdFormat.load(file);
-        int count = YsdFormat.loadParams(loaded, targetParams, null);
-        // Size mismatch → replaced with source-sized array (1 loaded)
+        assertThrows(IllegalArgumentException.class,
+                () -> YsdFormat.loadParams(loaded, targetParams, null),
+                "a size mismatch against an allocated target must be rejected, never silently resized");
+        // The target array must be left exactly as it was.
+        assertEquals(4, targetParams.get("p1").length);
+    }
+
+    @Test
+    void testLoadParamsSizeMismatchMessageNamesParameterAndSizes() throws IOException {
+        ensureTestDir();
+        Path file = TEST_DIR.resolve("size_mismatch_msg.ysd");
+        YsdArchive archive = YsdArchive.create();
+        archive.putParam("conv1.weight", new double[]{1.0, 2.0, 3.0}, new int[]{3});
+        YsdFormat.save(archive, file);
+
+        Map<String, double[]> targetParams = new LinkedHashMap<>();
+        targetParams.put("conv1.weight", new double[]{0.0, 0.0, 0.0, 0.0, 0.0});
+
+        YsdArchive loaded = YsdFormat.load(file);
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> YsdFormat.loadParams(loaded, targetParams, null));
+        // The message has to name the parameter and both sizes, or the failure
+        // is undebuggable in a 200-parameter model.
+        assertTrue(ex.getMessage().contains("conv1.weight"),
+                "message must name the parameter: " + ex.getMessage());
+        assertTrue(ex.getMessage().contains("3"),
+                "message must report the saved size: " + ex.getMessage());
+        assertTrue(ex.getMessage().contains("5"),
+                "message must report the target size: " + ex.getMessage());
+    }
+
+    @Test
+    void testLoadParamsShapeMismatchSameSizeIsRejected() throws IOException {
+        ensureTestDir();
+        Path file = TEST_DIR.resolve("shape_mismatch.ysd");
+        YsdArchive archive = YsdArchive.create();
+        // Same element count, different shape — the size check alone cannot
+        // see this, and the old code silently overwrote the target shape too.
+        archive.putParam("w", new double[]{1.0, 2.0, 3.0, 4.0, 5.0, 6.0}, new int[]{2, 3});
+        YsdFormat.save(archive, file);
+
+        Map<String, double[]> targetParams = new LinkedHashMap<>();
+        targetParams.put("w", new double[]{0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+        Map<String, int[]> targetShapes = new LinkedHashMap<>();
+        targetShapes.put("w", new int[]{3, 2});
+
+        YsdArchive loaded = YsdFormat.load(file);
+        assertThrows(IllegalArgumentException.class,
+                () -> YsdFormat.loadParams(loaded, targetParams, targetShapes),
+                "[2,3] vs [3,2] is an architecture mismatch and must be rejected");
+        assertArrayEquals(new int[]{3, 2}, targetShapes.get("w"),
+                "a rejected load must not rewrite the target's declared shape");
+    }
+
+    @Test
+    void testLoadParamsLazyPlaceholderResizes() throws IOException {
+        ensureTestDir();
+        Path file = TEST_DIR.resolve("lazy_placeholder.ysd");
+        YsdArchive archive = YsdArchive.create();
+        archive.putParam("linear.weight", new double[]{1.0, 2.0, 3.0, 4.0, 5.0, 6.0}, new int[]{2, 3});
+        YsdFormat.save(archive, file);
+
+        // Lazy placeholder: the target has NOT been allocated yet — a length-0
+        // array. This is the one case where taking the archive's size is the
+        // documented behaviour (see ModuleSerializer.loadYsd sync-back loop and
+        // Linear's no-arg YSD constructor).
+        Map<String, double[]> targetParams = new LinkedHashMap<>();
+        targetParams.put("linear.weight", new double[0]);
+        Map<String, int[]> targetShapes = new LinkedHashMap<>();
+        targetShapes.put("linear.weight", new int[]{0, 0});
+
+        YsdArchive loaded = YsdFormat.load(file);
+        int count = YsdFormat.loadParams(loaded, targetParams, targetShapes);
         assertEquals(1, count);
-        // The map entry is now a different array of size 3
-        double[] result = targetParams.get("p1");
-        assertEquals(3, result.length);
-        assertArrayEquals(new double[]{1.0, 2.0, 3.0}, result, 1e-9);
+        double[] result = targetParams.get("linear.weight");
+        assertEquals(6, result.length);
+        assertArrayEquals(new double[]{1.0, 2.0, 3.0, 4.0, 5.0, 6.0}, result, 1e-9);
+        assertArrayEquals(new int[]{2, 3}, targetShapes.get("linear.weight"),
+                "a materialised placeholder adopts the archive's shape");
+    }
+
+    @Test
+    void testLoadParamsExactMatchIsUnchanged() throws IOException {
+        ensureTestDir();
+        Path file = TEST_DIR.resolve("exact_match.ysd");
+        YsdArchive archive = YsdArchive.create();
+        archive.putParam("w", new double[]{1.0, 2.0, 3.0}, new int[]{3});
+        YsdFormat.save(archive, file);
+
+        Map<String, double[]> targetParams = new LinkedHashMap<>();
+        double[] dst = {0.0, 0.0, 0.0};
+        targetParams.put("w", dst);
+
+        YsdArchive loaded = YsdFormat.load(file);
+        int count = YsdFormat.loadParams(loaded, targetParams, null);
+        assertEquals(1, count);
+        assertArrayEquals(new double[]{1.0, 2.0, 3.0}, dst, 1e-9);
     }
 
     @Test

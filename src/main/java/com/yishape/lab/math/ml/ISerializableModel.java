@@ -22,7 +22,10 @@ import java.util.Map;
  * <ul>
  *   <li>Parameters in the archive but not in the model → skipped</li>
  *   <li>Parameters in the model but not in the archive → keep default</li>
- *   <li>Name + size match → loaded; size mismatch → warning + skipped</li>
+ *   <li>Name + size match → loaded. A size or shape disagreement is never
+ *       papered over by resizing: {@link YsdFormat#loadParams} rejects it,
+ *       and only an unallocated lazy placeholder may adopt the archive's
+ *       shape</li>
  * </ul>
  * This means adding/removing fields or changing model architecture does not
  * break existing saved models — unlike Java serialization or {@code @type}-based

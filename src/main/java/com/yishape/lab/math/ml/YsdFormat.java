@@ -33,14 +33,19 @@ import java.util.zip.ZipOutputStream;
  * <h3>Compatibility</h3>
  * {@link #loadParams(YsdArchive, Map, Map)} matches by parameter <b>name</b>:
  * <ul>
- *   <li>Name matches + same size → copy in-place</li>
- *   <li>Name matches + different size → replace with newly-allocated array
- *       (handles lazy-init placeholders with length-0 arrays)</li>
+ *   <li>Name matches + matching shape → copy in-place</li>
+ *   <li>Name matches + <b>unallocated lazy placeholder</b> target → target is
+ *       materialised from the file (this is the only case that may adopt the
+ *       file's shape)</li>
+ *   <li>Name matches + any other size or shape disagreement →
+ *       {@link IllegalArgumentException}</li>
  *   <li>In file, not in target → skipped</li>
  *   <li>In target, not in file → keeps default value</li>
  * </ul>
- * This is the core of forward/backward compatibility: class structure can change
- * without breaking existing saved models.
+ * This is the core of forward/backward compatibility: parameters can be added
+ * or removed without breaking existing saved models. A parameter that exists on
+ * both sides must agree — a silent resize would hand a differently-shaped weight
+ * to training and inference with no signal.
  *
  * <h3>Thread safety</h3>
  * This class is stateless — all methods are static. Concurrent reads are safe;
@@ -231,20 +236,34 @@ public final class YsdFormat {
      *
      * <p>This is the core compatibility mechanism:
      * <ul>
-     *   <li>Matching names + same size → copy data in-place</li>
-     *   <li>Matching names + different size → replace target array entry with a
-     *       newly-allocated copy (handles lazy-init placeholders with length 0)</li>
+     *   <li>Matching names + matching shape → copy data in-place</li>
+     *   <li>Matching names + <b>lazy placeholder</b> target (not yet allocated:
+     *       zero-length data or a shape with a zero dimension) → the target is
+     *       materialised from the archive</li>
+     *   <li>Matching names + any other size or shape disagreement →
+     *       {@link IllegalArgumentException}</li>
      *   <li>Archive-only names → skipped (old parameter removed from model)</li>
      *   <li>Target-only names → keep default (new parameter added to model)</li>
      * </ul>
      *
-     * <p>The {@code targetParams} map is mutated: mismatched-size entries are
-     * replaced with new arrays. Shape entries are also updated.</p>
+     * <p><b>Why mismatches throw.</b> The placeholder branch is the only place
+     * a target is allowed to take the archive's shape. Everywhere else a
+     * disagreement means the archive was saved from a different architecture,
+     * and resizing would quietly hand downstream training and inference a
+     * differently-shaped weight with no signal — exactly the failure
+     * {@code Module.load()} must never produce. Shape is either right or
+     * refused.</p>
+     *
+     * <p>The {@code targetParams} map is mutated: a placeholder entry is
+     * replaced with a newly-allocated array. A target shape is written only
+     * when its data was actually loaded.</p>
      *
      * @param archive      the loaded YSD archive
      * @param targetParams target model's named parameters (name → data array, mutated)
      * @param targetShapes target model's named shapes (name → int[], mutated)
      * @return number of parameters successfully loaded
+     * @throws IllegalArgumentException when a non-placeholder target's size or
+     *         shape disagrees with the archive
      */
     public static int loadParams(YsdArchive archive,
                                   Map<String, double[]> targetParams,
@@ -270,32 +289,78 @@ public final class YsdFormat {
                 continue;
             }
 
-            if (src.length == dst.length) {
-                System.arraycopy(src, 0, dst, 0, dst.length);
-                loaded++;
-            } else if (src.length > 0) {
-                // Size mismatch: allocate new array and replace in map
-                // (handles lazy-init placeholders with length-0 arrays)
+            int[] srcShape = (srcShapes != null) ? srcShapes.get(name) : null;
+            int[] dstShape = (targetShapes != null) ? targetShapes.get(name) : null;
+            boolean placeholder = isUnallocatedPlaceholder(dst, dstShape);
+
+            if (src.length == 0) {
+                // Zero-length source: nothing to load (shouldn't happen in practice)
+                YishapeLogger.getLogger(YsdFormat.class)
+                        .warn("YSD load: parameter '{}' has empty source data — skipped", name);
+                continue;
+            }
+
+            if (src.length != dst.length) {
+                if (!placeholder) {
+                    throw new IllegalArgumentException(
+                            "Parameter '" + name + "' size mismatch: saved=" + src.length
+                            + ", model=" + dst.length
+                            + " — the archive was written from a different architecture"
+                            + " (only an unallocated lazy placeholder may adopt the archive's shape)");
+                }
                 double[] newData = new double[src.length];
                 System.arraycopy(src, 0, newData, 0, src.length);
                 targetEntry.setValue(newData);
                 loaded++;
-            } else {
-                // Zero-length source: skip silently (shouldn't happen in practice)
-                YishapeLogger.getLogger(YsdFormat.class)
-                        .warn("YSD load: parameter '{}' has empty source data — skipped", name);
-            }
-
-            // Update shape if available
-            if (targetShapes != null && srcShapes != null) {
-                int[] srcShape = srcShapes.get(name);
-                if (srcShape != null) {
+                if (targetShapes != null && srcShape != null) {
                     targetShapes.put(name, srcShape.clone());
                 }
+                continue;
+            }
+
+            if (!placeholder && srcShape != null && dstShape != null
+                    && !java.util.Arrays.equals(srcShape, dstShape)) {
+                throw new IllegalArgumentException(
+                        "Parameter '" + name + "' shape mismatch: saved="
+                        + java.util.Arrays.toString(srcShape)
+                        + ", model=" + java.util.Arrays.toString(dstShape)
+                        + " — same element count but a different shape is still a"
+                        + " different architecture");
+            }
+
+            System.arraycopy(src, 0, dst, 0, dst.length);
+            loaded++;
+            if (targetShapes != null && srcShape != null) {
+                targetShapes.put(name, srcShape.clone());
             }
         }
 
         return loaded;
+    }
+
+    /**
+     * Whether a target parameter is an unallocated lazy placeholder, i.e. a
+     * slot the model has deliberately not sized yet and that is therefore
+     * allowed to adopt the archive's shape.
+     *
+     * <p>Two encodings are in use downstream and both must be recognised: a
+     * zero-length data array (a YSD-deserialization constructor's stub), and a
+     * shape carrying a zero dimension ({@code Parameter.lazy(out, 0)} — its
+     * data is also zero-length, but the shape is the authoritative signal).</p>
+     *
+     * <p>A <i>allocated</i> lazy parameter is deliberately NOT a placeholder:
+     * e.g. {@code Parameter.lazy(out)} materialises a zero-filled bias of
+     * length {@code out}. If the archive disagrees with that length the
+     * architecture changed and the load must be refused.</p>
+     */
+    private static boolean isUnallocatedPlaceholder(double[] data, int[] shape) {
+        if (data.length == 0) return true;
+        if (shape != null) {
+            for (int dim : shape) {
+                if (dim == 0) return true;
+            }
+        }
+        return false;
     }
 
     // ==================== Manifest ====================
