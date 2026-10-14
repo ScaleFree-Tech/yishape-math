@@ -503,7 +503,11 @@ public class RereLinearSVM implements IClassifier {
                 probs[i][c] = pm.getOrDefault(indexToLabel.get(c), 0.0);
             }
         }
-        return new BatchPredResult(labels, probs);
+        String[] classesArr = new String[numClasses];
+        for (int c = 0; c < numClasses; c++) {
+            classesArr[c] = indexToLabel.get(c);
+        }
+        return new BatchPredResult(labels, probs, classesArr);
     }
 
     @Override

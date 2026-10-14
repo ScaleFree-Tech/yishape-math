@@ -667,7 +667,7 @@ public class EnsembleClassifier implements IClassifier {
             }
         }
 
-        return new BatchPredResult(result.predictions, classProbabilities);
+        return new BatchPredResult(result.predictions, classProbabilities, classLabels.clone());
     }
     
     

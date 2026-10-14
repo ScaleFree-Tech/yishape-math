@@ -1038,7 +1038,14 @@ public class RereLogisticRegression implements IClassifier, IGradientFunction, I
                 predictions[i] = prob >= 0.5 ? reverseLabelMapping.get(1) : reverseLabelMapping.get(0);
             }
 
-            return new BatchPredResult(predictions, probArray);
+            // 升级为满矩阵+类序（列 0/1 ↔ reverseLabelMapping 0/1；probArray = P(类1)）
+            double[][] binaryMatrix = new double[probArray.length][2];
+            for (int i = 0; i < probArray.length; i++) {
+                binaryMatrix[i][0] = 1.0 - probArray[i];
+                binaryMatrix[i][1] = probArray[i];
+            }
+            return new BatchPredResult(predictions, binaryMatrix,
+                    new String[]{reverseLabelMapping.get(0), reverseLabelMapping.get(1)});
         } else {
             // 多分类：使用K参数向量进行批量预测
             // 计算线性组合：Z = X * W^T + B (广播加法)
@@ -1067,7 +1074,11 @@ public class RereLogisticRegression implements IClassifier, IGradientFunction, I
                 predictions[i] = reverseLabelMapping.get(predictedClass);
             }
 
-            return new BatchPredResult(predictions, classProbabilities);
+            String[] classesArr = new String[numClasses];
+            for (int j = 0; j < numClasses; j++) {
+                classesArr[j] = reverseLabelMapping.get(j);
+            }
+            return new BatchPredResult(predictions, classProbabilities, classesArr);
         }
     }
 

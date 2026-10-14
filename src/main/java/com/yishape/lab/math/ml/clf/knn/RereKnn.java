@@ -356,7 +356,12 @@ public class RereKnn implements IClassifier {
             }
         }
 
-        return new BatchPredResult(predictions, classProbabilities);
+        // 自描述结果：列 j ↔ reverseLabelMapping.get(j)
+        String[] classesArr = new String[numClasses];
+        for (int j = 0; j < numClasses; j++) {
+            classesArr[j] = reverseLabelMapping.get(j);
+        }
+        return new BatchPredResult(predictions, classProbabilities, classesArr);
     }
     
     

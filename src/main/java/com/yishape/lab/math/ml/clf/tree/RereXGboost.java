@@ -447,32 +447,34 @@ public class RereXGboost implements IClassifier, IGradientFunction, IObjectiveFu
         IMatrix probMatrix = predictProba(features);
 
         for (int i = 0; i < numSamples; i++) {
-            // 找到概率最大的类别作为预测
-            int maxIndex = 0;
-            double maxProb = probMatrix.get(i, 0);
-
-            for (int j = 1; j < outputDim; j++) {
-                double prob = probMatrix.get(i, j);
-                classProbabilities[i][j] = prob;
-
-                if (prob > maxProb) {
-                    maxProb = prob;
-                    maxIndex = j;
-                }
+            // 全部列直接取自 predictProba（二分类时其输出即 [prob0, prob1] 双列，
+            // 与 indexToLabel 的类序一致）。此前二分类分支写 classProbabilities[i][0] = 1.0 - maxProb：
+            // 当预测为类 0 时 maxProb=prob0 → [0] 被写成 prob1，两列同值（均 <0.5），
+            // 下游 argmax 平局取任意键 → 批量概率损坏。
+            for (int j = 0; j < outputDim; j++) {
+                classProbabilities[i][j] = probMatrix.get(i, j);
             }
 
-            // 填充第一个类别的概率
-            if (isBinary) {
-                classProbabilities[i][0] = 1.0 - maxProb;
-            } else {
-                classProbabilities[i][0] = probMatrix.get(i, 0);
+            // 找到概率最大的类别作为预测
+            int maxIndex = 0;
+            double maxProb = classProbabilities[i][0];
+            for (int j = 1; j < outputDim; j++) {
+                if (classProbabilities[i][j] > maxProb) {
+                    maxProb = classProbabilities[i][j];
+                    maxIndex = j;
+                }
             }
 
             // 转换为类别标签
             predictions[i] = indexToLabel.get(maxIndex);
         }
 
-        return new BatchPredResult(predictions, classProbabilities);
+        // 自描述结果：类序随结果下发（列 j ↔ indexToLabel.get(j)）
+        String[] classesArr = new String[outputDim];
+        for (int j = 0; j < outputDim; j++) {
+            classesArr[j] = indexToLabel.get(j);
+        }
+        return new BatchPredResult(predictions, classProbabilities, classesArr);
     }
 
     

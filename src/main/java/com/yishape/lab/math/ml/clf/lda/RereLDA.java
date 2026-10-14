@@ -345,7 +345,7 @@ public class RereLDA implements IClassifier {
             }
             predictions[i] = classes[maxIdx];
         }
-        return new BatchPredResult(predictions, classProbs);
+        return new BatchPredResult(predictions, classProbs, classes.clone());
     }
 
     @Override
