@@ -8,13 +8,6 @@ import com.yishape.lab.math.autodiff.graph.trace.GraphTracer;
 import com.yishape.lab.math.autodiff.graph.trace.TraceCache;
 import com.yishape.lab.math.autodiff.impl.RereDiffTensor;
 import com.yishape.lab.math.autodiff.impl.RereDiffVector;
-import com.yishape.lab.math.compute.gpu.GpuConfig;
-import com.yishape.lab.math.compute.gpu.GpuOptionalRuntime;
-import com.yishape.lab.math.compute.gpu.GpuSwitch;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Assumptions;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.nio.ByteBuffer;
@@ -47,28 +40,6 @@ import static org.junit.jupiter.api.Assertions.*;
  * hash-stability, and TraceCache tests always run.
  */
 public class TracedGraphTest {
-
-    private static boolean gpuPresent;
-
-    @BeforeAll
-    static void detect() {
-        System.setProperty("yishape.gpu.minElements", "0");
-                // Whole-graph gate is opt-in (review I8) — this suite is part of the
-        // whole-graph contract; enable it for the run.
-        System.setProperty("yishape.gpu.wholegraph", "true");
-gpuPresent = GpuConfig.allowWholeGraphAttempts() && GpuOptionalRuntime.isGpuAvailable();
-        GpuGraphExecutor.resetCooldown();
-    }
-
-    @BeforeEach
-    void resetGpuCooldown() {
-        GpuGraphExecutor.resetCooldown();
-    }
-
-    @AfterEach
-    void restoreSwitch() {
-        GpuSwitch.enable();
-    }
 
     /** Barrier op so AD does not fuse {@code mul().sum()} into an unsupported fused op. */
     private IDiffVector noFusion(IDiffVector x) {
@@ -131,79 +102,6 @@ gpuPresent = GpuConfig.allowWholeGraphAttempts() && GpuOptionalRuntime.isGpuAvai
         GraphTrace t2 = GraphTracer.record(loss2.tensor);
         assertEquals(t1.structureHash64(), t2.structureHash64(),
             "structure hash must be invariant to leaf DATA changes (same topology)");
-    }
-
-    // ==================== Grad-identity (GPU/HPC-gated) ====================
-
-    /**
-     * GPU-gated. Replaying native execution from a recorded trace yields the same loss
-     * and per-leaf grads as eager native execution and CPU backward. Proves the trace
-     * captures enough structure for native to reconstruct forward+backward without
-     * touching live intermediates.
-     *
-     * <p>The trace path is <b>binary-only</b> (it skips the JSON fallback the eager path
-     * has). On machines where the GPU binary path (process-isolated worker) is functional,
-     * this asserts full grad-identity. Where the isolated worker is unavailable (the wgpu
-     * 29.0.3 Storage::remove crash, common in dev envs), GPU graph execution falls back to
-     * JSON eagerly but the trace path returns null — the test then skips, since grad-identity
-     * is authoritatively covered by {@link #traceReplayGradIdentityHpc} (HPC binary is
-     * stable) plus the byte-identity test (serialization correctness).
-     */
-    @Test
-    void traceReplayGradIdentityGpu() {
-        if (!gpuPresent) return;
-        IDiffVector w = AD.vector(new double[]{2, 2, 2});
-        IDiffVector x = AD.vector(new double[]{3, 4, 5});
-        RereDiffVector loss = lossOf(w, x);
-        RereDiffTensor wT = ((RereDiffVector) w).tensor;
-
-        GraphTrace trace = GraphTracer.record(loss.tensor);
-        assertNotNull(trace);
-
-        NativeGraphResult rTrace = GpuGraphExecutor.tryExecutePureFromTrace(trace);
-        Assumptions.assumeTrue(rTrace != null,
-            "GPU binary path unavailable for this op (isolated worker); skipping grad-identity");
-        GpuGraphExecutor.resetCooldown();
-
-        NativeGraphResult rEager = GpuGraphExecutor.tryExecutePure(loss);
-        assertNotNull(rEager, "eager GPU native should succeed");
-        assertEquals(rEager.loss(), rTrace.loss(), 1e-4,
-            "traced loss must match eager native loss");
-
-        float[] eagerGradW = gradForLeaf(rEager, wT);
-        float[] traceGradW = gradForLeaf(rTrace, wT);
-        assertArrayEquals(eagerGradW, traceGradW, 1e-4f,
-            "traced grads must match eager native grads");
-
-        loss.backward();
-        float[] cpuGradWF = wT.gradData();
-        float[] cpuGradW = new float[cpuGradWF.length];
-        for (int i = 0; i < cpuGradWF.length; i++) cpuGradW[i] = cpuGradWF[i];
-        assertArrayEquals(cpuGradW, traceGradW, 1e-4f,
-            "traced grads must match CPU backward");
-        assertArrayEquals(new float[]{3, 4, 5}, traceGradW, 1e-4f);
-    }
-
-    // ==================== Graceful null (always runs) ====================
-
-    /**
-     * When the native backend is unavailable, trace replay returns {@code null} (no
-     * exception, no mutation) — the contract that lets the caller fall back to eager.
-     * Unsupported-op fallback is handled at the Trainer warmup layer (mismatch → disable
-     * topology); the executor itself just returns null on native failure.
-     */
-    @Test
-    void traceReplayNullWhenGpuDisabled() {
-        GpuSwitch.disable();
-        IDiffVector w = AD.vector(new double[]{2, 2, 2});
-        IDiffVector x = AD.vector(new double[]{3, 4, 5});
-        RereDiffVector loss = lossOf(w, x);
-        RereDiffTensor wT = ((RereDiffVector) w).tensor;
-
-        GraphTrace trace = GraphTracer.record(loss.tensor);
-        NativeGraphResult r = GpuGraphExecutor.tryExecutePureFromTrace(trace);
-        assertNull(r, "trace replay must return null when GPU disabled");
-        assertNull(wT.gradData(), "trace replay must not write grads on null return");
     }
 
     // ==================== TraceCache state machine (always runs) ====================
@@ -270,11 +168,4 @@ gpuPresent = GpuConfig.allowWholeGraphAttempts() && GpuOptionalRuntime.isGpuAvai
     }
 
     // ==================== helpers ====================
-
-    private static float[] gradForLeaf(NativeGraphResult r, RereDiffTensor leaf) {
-        for (int i = 0; i < r.leaves().size(); i++) {
-            if (r.leaves().get(i) == leaf) return r.grads().get(i);
-        }
-        throw new AssertionError("leaf not found in native result");
-    }
 }

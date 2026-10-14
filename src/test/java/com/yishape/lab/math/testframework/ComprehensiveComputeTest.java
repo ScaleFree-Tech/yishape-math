@@ -732,22 +732,10 @@ public class ComprehensiveComputeTest {
         }
     }
 
-    @Test
-    @Timeout(value = 10)
-    public void testGpuOptionalRuntimeIsGpuAvailable() {
-        TestResult.Recorder recorder = new TestResult.Recorder("compute", "test_docs/results");
-        TestResult r = recorder.record("config", "check_gpu_supported");
-        try {
-            boolean result = com.yishape.lab.math.compute.gpu.GpuOptionalRuntime.isGpuAvailable();
-            // Only verify it does not throw an exception; do not verify true/false
-            r.pass("isGpuAvailable() returned " + result + " without exception");
-        } catch (Exception e) {
-            r.fail("isGpuAvailable() threw exception: " + e.getMessage());
-            throw e;
-        } finally {
-            recorder.writeToFile();
-        }
-    }
+    // NOTE: testGpuOptionalRuntimeIsGpuAvailable was removed 2026-10-14 with
+    // GpuOptionalRuntime — the GPU runtime bridge moved to yishape-dl
+    // (com.yishape.lab.dl.device.gpu). See
+    // private_docs/2026-10-14-gpu-infra-move-math-to-dl-design.md.
 
     // ==================== HpcOptionalRuntime Tests ====================
 

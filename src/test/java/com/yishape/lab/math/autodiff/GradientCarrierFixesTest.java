@@ -209,36 +209,8 @@ public class GradientCarrierFixesTest {
         assertEquals(2f, scaled[2], 1e-5);
     }
 
-    // ---------- N-CRIT-5/6 guard: GPU weight-leaf heuristic removed ----------
-
-    @Test
-    void gpuAdamDisabledWithoutWeightLeafMetadata() throws Exception {
-        java.lang.reflect.Method m = Class.forName("com.yishape.lab.math.autodiff.graph.GpuGraphExecutor")
-            .getDeclaredMethod("getWeightLeafIndices",
-                Class.forName("com.yishape.lab.math.autodiff.graph.trace.GraphTrace"));
-        m.setAccessible(true);
-        Class<?> traceCls = Class.forName("com.yishape.lab.math.autodiff.graph.trace.GraphTrace");
-        java.lang.reflect.Constructor<?>[] ctors = traceCls.getDeclaredConstructors();
-        Object trace = null;
-        for (java.lang.reflect.Constructor<?> c : ctors) {
-            c.setAccessible(true);
-            Class<?>[] pts = c.getParameterTypes();
-            Object[] args = new Object[pts.length];
-            for (int i = 0; i < pts.length; i++) {
-                if (pts[i] == int.class) args[i] = 3;
-                else if (pts[i] == boolean.class) args[i] = false;
-                else args[i] = null;
-            }
-            try { trace = c.newInstance(args); break; } catch (Exception ignored) { }
-        }
-        if (trace == null) return; // cannot construct — guard covered by code review
-        java.util.List<?> result = (java.util.List<?>) m.invoke(null, trace);
-        java.lang.reflect.Method wli = traceCls.getMethod("weightLeafIndices");
-        Object wliVal = wli.invoke(trace);
-        if (wliVal == null || ((java.util.List<?>) wliVal).isEmpty()) {
-            assertNotNull(result);
-            assertTrue(result.isEmpty(),
-                "getWeightLeafIndices must return empty (no heuristic) when metadata absent");
-        }
-    }
+    // NOTE: gpuAdamDisabledWithoutWeightLeafMetadata (N-CRIT-5/6 guard) was removed
+    // 2026-10-14 with GpuGraphExecutor — its subject (the GPU weight-leaf heuristic)
+    // moved to yishape-dl's whole-graph channel. See
+    // private_docs/2026-10-14-gpu-infra-move-math-to-dl-design.md.
 }
