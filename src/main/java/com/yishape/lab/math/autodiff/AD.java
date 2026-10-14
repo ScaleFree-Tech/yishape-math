@@ -38,7 +38,6 @@ import com.yishape.lab.math.autodiff.graph.GraphExporter;
 import com.yishape.lab.math.autodiff.graph.GraphOptimizer;
 import com.yishape.lab.math.autodiff.graph.TensorGraphExporter;
 import com.yishape.lab.math.autodiff.graph.TensorGraphOptimizer;
-import com.yishape.lab.math.autodiff.graph.GpuGraphExecutor;
 import com.yishape.lab.math.autodiff.graph.GraphRenderer;
 import com.yishape.lab.math.autodiff.impl.RereDiffComplex;
 import com.yishape.lab.math.autodiff.impl.RereDiffMatrix;
@@ -832,7 +831,7 @@ public class AD {
 
     /**
      * Dumps the computation graph as human-readable JSON for debugging/inspection only.
-     * Execution uses the binary YSGP protocol (via tryGpuExecute).
+     * Execution uses the binary YSGP protocol.
      * 导出 JSON 计算图供调试/检查使用（执行路径使用二进制 YSGP 协议）。
      */
     public static String dumpGraphJson(IDiffVector root) {
@@ -845,7 +844,7 @@ public class AD {
 
     /**
      * Dumps the tensor computation graph as human-readable JSON for debugging/inspection only.
-     * Execution uses the binary YSGP protocol (via tryGpuExecute).
+     * Execution uses the binary YSGP protocol.
      * 导出张量计算图 JSON 供调试/检查使用（执行路径使用二进制 YSGP 协议）。
      */
     public static String dumpGraphJson(IDiffTensor root) {
@@ -857,55 +856,25 @@ public class AD {
     }
 
     /**
-     * Attempts GPU graph execution. On success, leaf gradients are populated
-     * and the loss value is stored in the root node's value.
-     *
-     * @param root the computation graph root
-     * @return true if GPU execution succeeded and gradients were applied
-     */
-    public static boolean tryGpuExecute(IDiffVector root) {
-        if (!(root instanceof RereDiffVector rdv)) return false;
-        return !Double.isNaN(GpuGraphExecutor.tryExecute(rdv));
-    }
-
-    /**
-     * Attempts GPU execution of a tensor computation graph.
-     * On success, leaf gradients are populated and the loss value is stored in the root node's value.
-     *
-     * @param root the tensor computation graph root
-     * @return true if GPU execution succeeded
-     */
-    public static boolean tryGpuExecute(IDiffTensor root) {
-        if (!(root instanceof RereDiffTensor rdt)) return false;
-        return !Double.isNaN(GpuGraphExecutor.tryExecute(rdt));
-    }
-
-    /**
-     * Unified backward pass with GPU → CPU fallback chain.
-     * (HPC DL/AD 裁撤 2026-10-01：HPC 图执行阶段已移除，见 hpc-dl-ad-removal-plan.md；
-     * HPC 仍服务于线性代数/LP/优化原语，不经此入口。)
+     * Unified backward pass. (HPC DL/AD 裁撤 2026-10-01：HPC 图执行阶段已移除，
+     * 见 hpc-dl-ad-removal-plan.md；HPC 仍服务于线性代数/LP/优化原语，不经此入口。
+     * GPU 整图阶段已上移到 yishape-dl 的整图通道 —— TrainerProxy / GpuInferenceSession，
+     * 见 private_docs/2026-10-14-gpu-infra-move-math-to-dl-design.md §4。
+     * math 的 AD 只跑 CPU，不再有 GPU 阶段。)
      *
      * @param root the computation graph root (loss scalar)
-     * @return the backend that executed the backward pass
      */
-    public static Backend backwardWithNativeFallback(IDiffVector root) {
-        if (tryGpuExecute(root)) return Backend.GPU;
+    public static void backwardWithNativeFallback(IDiffVector root) {
         root.backward();
-        return Backend.CPU;
     }
 
     /**
      * Unified backward pass for tensor-based computation graphs.
      * @see #backwardWithNativeFallback(IDiffVector)
      */
-    public static Backend backwardWithNativeFallback(IDiffTensor root) {
-        if (tryGpuExecute(root)) return Backend.GPU;
+    public static void backwardWithNativeFallback(IDiffTensor root) {
         root.backward();
-        return Backend.CPU;
     }
-
-    /** Backend that executed the backward pass. */
-    public enum Backend { GPU, CPU }
 
     // ---- infrastructure ----
 
@@ -1227,10 +1196,8 @@ public class AD {
                 IVector params = base.getCurrentParams();
                 IDiffVector var = diffVectorFromIVector(params);
                 IDiffVector loss = lossBuilder.apply(var, t);
-                // GPU → CPU fallback chain (HPC DL 裁撤)
-                if (!tryGpuExecute(loss)) {
-                    loss.backward();
-                }
+                // CPU only — GPU stage moved to yishape-dl's whole-graph channel.
+                loss.backward();
                 IFloatVector g = var.getGradient();
                 // CRITICAL FIX: keep as IFloatVector — IOnlineOptimizer.step() casts to IFloatVector.
                 // Converting to IDoubleVector via toDoubleVector() causes ClassCastException.
@@ -1259,10 +1226,8 @@ public class AD {
                 IVector params = optimizer.getCurrentParams();
                 IDiffVector var = diffVectorFromIVector(params);
                 IDiffVector loss = lossBuilder.apply(var, sample);
-                // GPU → CPU fallback chain (HPC DL 裁撤)
-                if (!tryGpuExecute(loss)) {
-                    loss.backward();
-                }
+                // CPU only — GPU stage moved to yishape-dl's whole-graph channel.
+                loss.backward();
                 IFloatVector g = var.getGradient();
                 // CRITICAL FIX: keep as IFloatVector — IOnlineOptimizer.step() casts to IFloatVector.
                 if (g == null) {
