@@ -173,6 +173,50 @@ public interface IFloatTensor {
 
     int rank();
     int[] shape();
+
+    /**
+     * 图像语义便捷访问（NHWC 铁律）：rank-4 [B,H,W,C] / rank-3 [H,W,C] 的高；其余 rank 返回 -1。
+     * 仅为省去每个调用点手写 shape 索引，不引入新的布局假设。
+     */
+    default int height() {
+        int[] s = shape();
+        return s.length == 4 ? s[1] : (s.length == 3 ? s[0] : -1);
+    }
+
+    /** NHWC 宽；其余 rank 返回 -1。 */
+    default int width() {
+        int[] s = shape();
+        return s.length == 4 ? s[2] : (s.length == 3 ? s[1] : -1);
+    }
+
+    /** NHWC 通道数；其余 rank 返回 -1。 */
+    default int channels() {
+        int[] s = shape();
+        return s.length == 4 ? s[3] : (s.length == 3 ? s[2] : -1);
+    }
+
+    /**
+     * 布局标签（显式化契约）：默认 {@link TensorLayout#UNKNOWN}。
+     * 标签只在 I/O 边界 attach；transpose/permute/reshape 等形状语义变化的 op
+     * 产出的新张量默认 UNKNOWN（不猜测）。
+     */
+    default TensorLayout layout() {
+        return TensorLayout.UNKNOWN;
+    }
+
+    /**
+     * 附加布局标签（边界声明）。默认实现抛异常——支持标签的实现自行覆盖
+     * （当前为 {@link RereFloatTensor}；训练侧 IDiffTensor 族不参与布局契约）。
+     */
+    default IFloatTensor withLayout(TensorLayout layout) {
+        throw new UnsupportedOperationException(
+                getClass().getName() + " 不支持布局标签（withLayout）");
+    }
+
+    /** 底层数据副本（float 视图）；等价 {@link #toFloatArray()}，为旧调用点保留的语义别名。 */
+    default float[] data() {
+        return toFloatArray();
+    }
     int dim(int axis);
     long totalSize();
 

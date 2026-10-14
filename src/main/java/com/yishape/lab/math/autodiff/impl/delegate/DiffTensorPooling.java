@@ -44,9 +44,28 @@ public static IDiffTensor maxPool2d(RereDiffTensor tensor, int kH, int kW, int s
     int[] s = tensor.shape();
     if (s.length != 4) throw new IllegalArgumentException("maxPool2d requires 4D input [N,H,W,C] (NHWC), got rank " + s.length);
     int N = s[0], H = s[1], W = s[2], C = s[3];
+    if (kH <= 0 || kW <= 0) {
+        throw new IllegalArgumentException("maxPool2d: kernel must be positive, got kH="
+                + kH + " kW=" + kW);
+    }
     int effStride = (stride <= 0) ? kH : stride;
+    if (effStride <= 0) {
+        throw new IllegalArgumentException("maxPool2d: stride must be positive, got " + effStride);
+    }
     int outH = (H + 2 * padding - kH) / effStride + 1;
     int outW = (W + 2 * padding - kW) / effStride + 1;
+    // Without this the output buffer is sized outH*outW*C and the very next
+    // line allocates a negative-length array — a confusing crash that hides
+    // what is really a shape/kernel mismatch (frequently a channel-first
+    // [C,H,W] tensor being read as NHWC [H,W,C]).
+    if (outH <= 0 || outW <= 0) {
+        throw new IllegalArgumentException(
+                "maxPool2d: kernel (kH=" + kH + ", kW=" + kW + ") with stride=" + effStride
+                + " padding=" + padding + " does not fit NHWC input [N,H,W,C]=["
+                + N + "," + H + "," + W + "," + C + "] — computed output "
+                + outH + "x" + outW + ". If this tensor came in channel-first, "
+                + "convert it to NHWC first (this system has no NCHW path).");
+    }
     int inElements = (int) tensor.value.totalSize();
 
     float[] xd = tensor.value.toFloatArray();
@@ -137,6 +156,14 @@ public static IDiffTensor maxPool2dNhwc(RereDiffTensor tensor, int kH, int kW, i
 	    int effStride = (stride <= 0) ? kH : stride;
 	    int outH = (H + 2 * padding - kH) / effStride + 1;
 	    int outW = (W + 2 * padding - kW) / effStride + 1;
+	    if (outH <= 0 || outW <= 0) {
+	        throw new IllegalArgumentException(
+	                "avgPool2d: kernel (kH=" + kH + ", kW=" + kW + ") with stride=" + effStride
+	                + " padding=" + padding + " does not fit NHWC input [N,H,W,C]=["
+	                + N + "," + H + "," + W + "," + C + "] — computed output "
+	                + outH + "x" + outW + ". If this tensor came in channel-first, "
+	                + "convert it to NHWC first (this system has no NCHW path).");
+	    }
 	    long outElements = (long) N * outH * outW * C;
 	    int inElements = (int) tensor.value.totalSize();
 	    int outLen = (int) outElements;

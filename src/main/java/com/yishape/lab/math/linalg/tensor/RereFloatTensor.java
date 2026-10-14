@@ -41,6 +41,8 @@ public class RereFloatTensor implements IFloatTensor {
     protected int[] strides;
     protected int offset;
     private boolean ownsData = true;
+    /** 布局标签（边界声明，默认 UNKNOWN；新张量默认无标签=形状类 op 自动剥离语义）。 */
+    private volatile TensorLayout layout = TensorLayout.UNKNOWN;
     private static final FloatVectorComputer COMPUTER = new FloatVectorComputer();
 
     // ==================== 构造方法 ====================
@@ -86,6 +88,18 @@ public class RereFloatTensor implements IFloatTensor {
 
     @Override
     public int[] shape() { return shape.shape(); }
+
+    @Override
+    public TensorLayout layout() {
+        return layout;
+    }
+
+    @Override
+    public IFloatTensor withLayout(TensorLayout layout) {
+        // 标签是附注元数据：set + 返回 this（形状语义变化的 op 产出新实例，天然回 UNKNOWN）
+        this.layout = layout == null ? TensorLayout.UNKNOWN : layout;
+        return this;
+    }
 
     @Override
     public int dim(int axis) { return shape.dim(axis); }
@@ -500,7 +514,9 @@ public class RereFloatTensor implements IFloatTensor {
         newShape = shape.inferReshape(newShape);
         for (int d : newShape) newSize *= d;
         if (newSize != totalSize()) {
-            throw new IllegalArgumentException("Cannot reshape " + totalSize() + " to " + newSize);
+            throw new IllegalArgumentException("Cannot reshape " + java.util.Arrays.toString(shape())
+                    + " (total " + totalSize() + ") to " + java.util.Arrays.toString(newShape)
+                    + " (total " + newSize + ")");
         }
         if (isContiguous() && offset == 0 && data.length == totalSize()) {
             return new RereFloatTensor(data, offset, newShape,

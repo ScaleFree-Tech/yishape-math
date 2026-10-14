@@ -514,7 +514,9 @@ public class RereDoubleTensor implements IDoubleTensor {
         newShape = shape.inferReshape(newShape);
         for (int d : newShape) newSize *= d;
         if (newSize != totalSize()) {
-            throw new IllegalArgumentException("Cannot reshape " + totalSize() + " to " + newSize);
+            throw new IllegalArgumentException("Cannot reshape " + java.util.Arrays.toString(shape())
+                    + " (total " + totalSize() + ") to " + java.util.Arrays.toString(newShape)
+                    + " (total " + newSize + ")");
         }
         if (isContiguous() && offset == 0 && data.length == totalSize()) {
             return new RereDoubleTensor(data, offset, newShape,
