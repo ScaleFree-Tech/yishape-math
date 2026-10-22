@@ -827,12 +827,11 @@ public class AD {
         return TensorGraphOptimizer.stats(x);
     }
 
-    // ---- HPC bridge ----
+    // ---- graph export & unified backward ----
 
     /**
      * Dumps the computation graph as human-readable JSON for debugging/inspection only.
-     * Execution uses the binary YSGP protocol.
-     * 导出 JSON 计算图供调试/检查使用（执行路径使用二进制 YSGP 协议）。
+     * 导出 JSON 计算图供调试/检查使用。
      */
     public static String dumpGraphJson(IDiffVector root) {
         if (!(root instanceof RereDiffVector rdv)) {
@@ -844,8 +843,7 @@ public class AD {
 
     /**
      * Dumps the tensor computation graph as human-readable JSON for debugging/inspection only.
-     * Execution uses the binary YSGP protocol.
-     * 导出张量计算图 JSON 供调试/检查使用（执行路径使用二进制 YSGP 协议）。
+     * 导出张量计算图 JSON 供调试/检查使用。
      */
     public static String dumpGraphJson(IDiffTensor root) {
         if (!(root instanceof RereDiffTensor rdt)) {

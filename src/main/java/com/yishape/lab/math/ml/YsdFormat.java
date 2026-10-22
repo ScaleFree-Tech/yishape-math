@@ -512,8 +512,14 @@ public final class YsdFormat {
             archive.setYsdVersion(n.intValue());
         }
 
-        // Module class
+        // Module class. The canonical key is "module" (written by YsdFormat.save),
+        // but the Rust exporter historically wrote "className" for the same fact,
+        // so archives produced by the GPU path looked like they had no module
+        // class and every load warned. Accept both; "module" wins when present.
         Object mod = manifest.get("module");
+        if (mod == null) {
+            mod = manifest.get("className");
+        }
         if (mod instanceof String s) {
             archive.setModuleClass(s);
         }

@@ -67,9 +67,10 @@ and installation.
 | [Visualization-Plotting.md](Visualization-Plotting.md) | Plotting |
 | [plot-gallery.md](plot-gallery.md) | Plot gallery (SVG examples) |
 | [Time-Series-Analysis.md](Time-Series-Analysis.md) | Time series |
-| [Signal-Processing.md](Signal-Processing.md) | Signal processing || [HPC-Performance.md](HPC-Performance.md) | HPC / SIMD / SISD backends and selection guide |
+| [Signal-Processing.md](Signal-Processing.md) | Signal processing |
+| [HPC-Performance.md](HPC-Performance.md) | HPC / SIMD / SISD backends and selection guide |
 | [YSD-Model-Serialization.md](YSD-Model-Serialization.md) | YSD model serialization |
-| [op_schema.md](op_schema.md) | Autodiff op schema (GPU/HPC support matrix) |
+| [op_schema.md](op_schema.md) | Autodiff op schema (HPC backend support matrix) |
 | [examples/](examples/) | Topic example snippets |
 
 ## Notes on example code

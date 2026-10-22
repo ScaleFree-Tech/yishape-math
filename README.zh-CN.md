@@ -108,9 +108,9 @@
 
 ### 安装
 
-#### 方式一：GitHub Packages（推荐）
+#### 方式一：Maven 仓库（推荐）
 
-在 `~/.m2/settings.xml` 中配置 GitHub Personal Access Token（需 `read:packages` 权限），`server` 的 `id` 须与仓库 `id` 一致。示例见 [`.github/maven-settings.example.xml`](.github/maven-settings.example.xml)。
+按所用仓库在 `~/.m2/settings.xml` 中配置凭据（`server` 的 `id` 须与仓库 `id` 一致）；GitHub Packages 使用带 `read:packages` 权限的 Personal Access Token。
 
 **核心库（必选）：**
 
@@ -129,43 +129,9 @@
 </dependency>
 ```
 
-**HPC 加速扩展（可选）：**
+**HPC 加速（内置）：**
 
-添加 Rust 原生加速层，为线性代数、线性规划等提供 3–12× 加速：
-
-```xml
-<repositories>
-  <repository>
-    <id>github-hpc</id>
-    <url>https://maven.pkg.github.com/ScaleFree-Tech/yishape-math-hpc</url>
-  </repository>
-</repositories>
-
-<dependency>
-  <groupId>com.yishape.lab</groupId>
-  <artifactId>yishape-math-hpc</artifactId>
-  <version>0.5.0</version>
-</dependency>
-```
-
-**GPU 加速扩展（可选）：**
-
-添加 wgpu 着色器加速，为 autodiff 计算图提供 GPU 执行：
-
-```xml
-<repositories>
-  <repository>
-    <id>github-gpu</id>
-    <url>https://maven.pkg.github.com/ScaleFree-Tech/yishape-math-gpu</url>
-  </repository>
-</repositories>
-
-<dependency>
-  <groupId>com.yishape.lab</groupId>
-  <artifactId>yishape-math-gpu</artifactId>
-  <version>0.5.0</version>
-</dependency>
-```
+`yishape-math-hpc`（Rust 原生加速层，线性代数、线性规划等场景提速 **3–12×**）是**必需依赖**：Maven 会随核心库自动从上方 `gitea` 仓库解析它，无需额外声明 `<dependency>`。其原生库已打包在 HPC JAR 内；运行时需加 `--enable-native-access=ALL-UNNAMED`（见下文 JVM 运行参数）。原生库加载失败时，库会输出警告日志并自动回退 SIMD → SISD。
 
 **绘图扩展（可选）：**
 
@@ -190,31 +156,25 @@
 
 #### 方式二：源码构建
 
-无需 GitHub 账号，只需 JDK 25：
+无需 GitHub 账号，只需 JDK 25 与 Maven：
 
 ```bash
 git clone https://github.com/ScaleFree-Tech/yishape-math.git
 cd yishape-math
-./mvnw install -DskipTests
+mvn install -DskipTests
 ```
 
-HPC 和 GPU 扩展同样支持源码构建（`libs/` 目录已包含各平台预编译原生库，无需 Rust 工具链）：
+`yishape-math-hpc` 为必需依赖，请先构建并安装它（或直接从上方 Maven 仓库解析；`libs/` 目录已包含各平台预编译原生库，无需 Rust 工具链）：
 
 ```bash
-# HPC（需预编译原生库放入 libs/ 目录）
 git clone https://github.com/ScaleFree-Tech/yishape-math-hpc.git
 cd yishape-math-hpc
-./mvnw install -DskipTests -DskipNativeBuild=true
-
-# GPU（需预编译原生库放入 libs/ 目录）
-git clone https://github.com/ScaleFree-Tech/yishape-math-gpu.git
-cd yishape-math-gpu
-./mvnw install -DskipTests -DskipNativeBuild=true
+mvn install -DskipTests -DskipNativeBuild=true
 ```
 
 #### JAR 下载
 
-无需 Maven：仓库 `libs/` 目录已包含 `yishape-math`、`yishape-math-hpc`、`yishape-math-gpu` 的预编译 JAR 及全部依赖（batik、javafx、pdfbox、echarts-java 等），直接下载加入 classpath 即可使用。也可从 [Releases](https://github.com/ScaleFree-Tech/yishape-math/releases) 下载。
+无需 Maven：仓库 `libs/` 目录已包含 `yishape-math`、`yishape-math-hpc` 的预编译 JAR 及全部依赖（batik、javafx、pdfbox、echarts-java 等），直接下载加入 classpath 即可使用。也可从 [Releases](https://github.com/ScaleFree-Tech/yishape-math/releases) 下载。
 
 ### JVM 运行参数
 
@@ -222,7 +182,7 @@ cd yishape-math-gpu
 
 **不加** `--add-modules jdk.incubator.vector` 时，本库仍可正常使用，向量运算走标量（SISD）实现；**加上**该参数后，运行时会探测并成功加载 Vector API，即可使用 SIMD 路径（默认尝试 SIMD，可用 `-Dyishape.math.use.simd=false` 强制始终使用标量）。
 
-**HPC / GPU 原生访问（使用 HPC/GPU 扩展时必需）：**
+**HPC 原生访问（使用原生加速时必需）：**
 
 ```
 --enable-native-access=ALL-UNNAMED
@@ -841,24 +801,7 @@ graph TB
 
 过去40年，高性能数值计算库主要由Fortran、C++及Rust语言构建，如BLAS、LAPACK、Highs等。虽然我们已在SIMD、BLAS3 等方面作了最大程度的优化，但Java作为一种主要用于商务系统的虚拟机语言，短期内难以补全在CPU密集数值计算领域的积累。鉴于此，我们为本库构建了一种HPC （High Performance Computing）模式，即通过Java FFM调用由Rust语言封装的Faer、Highs等库，以实现原生的高性能计算。因此，本库主要有三种后端支持：SISD、SIMD、HPC，如下表介绍。
 
-**Maven（须与 yishape-math 同版本；不随主库传递，须显式声明）:**
-
-```xml
-<repositories>
-  <repository>
-    <id>github-hpc</id>
-    <url>https://maven.pkg.github.com/ScaleFree-Tech/yishape-math-hpc</url>
-  </repository>
-</repositories>
-
-<dependency>
-    <groupId>com.yishape.lab</groupId>
-    <artifactId>yishape-math-hpc</artifactId>
-    <version>0.5.0</version>
-</dependency>
-```
-
-`settings.xml` 中为 `github-hpc` 配置 PAT，见 [`.github/maven-settings.example.xml`](.github/maven-settings.example.xml)。Windows 预编译库已打入 HPC JAR 的 `META-INF/native-libs/windows-x86_64/`；运行应用时需 `--enable-native-access=ALL-UNNAMED`。
+HPC 后端是**必需依赖**（`yishape-math-hpc`），随核心库自动引入——无需在 Maven pom.xml 中额外声明，只需配置承载它的 Maven 仓库（见[安装](#安装)）。预编译原生库已打包进 HPC JAR 的 `META-INF/native-libs/<平台>/`；运行应用需加 `--enable-native-access=ALL-UNNAMED`。原生库不可用时，相关运算会输出警告日志并回退 SIMD → SISD。
 
 **三种执行后端**:
 
@@ -866,7 +809,7 @@ graph TB
 |------|------|------|
 | **YiShape SISD** | 纯 Java 标量| 零依赖部署|
 | **YiShape SIMD** | Java Vector API 向量化| 通用加速|
-| **YiShape HPC** | Rust 原生 via JNI| 大规模极致性能|
+| **YiShape HPC** | Rust 原生 via Java FFM| 大规模极致性能|
 
 为验证本库的数值计算性能，我们针对常见的数值计算场景，如SVD、GEMM、线性规划等，与其它著名的数值计算库，如Commons Math4（CM4）、NumPy（BLAS/LAPACK Python封装）进行了对比验证。
 
@@ -996,7 +939,6 @@ Apache 2.0 是一个宽松的开源许可证，允许您自由使用、修改、
 - 多目标决策
 - 距离度量学习
 - Rust端HPC支持
-- WGPU支持
 - 由于依赖于Java FFM API与RUST端交互，JDK切换为25
 
 ### v0.3.8 (2026-05)
@@ -1009,7 +951,6 @@ Apache 2.0 是一个宽松的开源许可证，允许您自由使用、修改、
 
 - **Bug Fixes**: 修复了LU分解、T检验、逻辑斯蒂回归等方面的错误
 - **优化运算效率提升**: 改进了L-BFGS等算法中的缓存机制，优化效率得以提升
-- **暂时移除GPU支持**: 由于GPU计算依赖的包过重，在复杂的优化算法中性能提升有限，暂时移除
 
 ### v0.3.0 (2025-10)
 
@@ -1024,7 +965,6 @@ Apache 2.0 是一个宽松的开源许可证，允许您自由使用、修改、
 
 ### v0.2.0 (2025-08，初始开源)
 
-- ⚡ GPU加速计算：矩阵运算、向量运算、高级运算，支持自动回退
 - 📊 DataFrame数据框：CSV读写、数据切片、NumPy风格切片语法
 - 📊 数据可视化：基础图表、统计图表、特殊图表，ECharts集成
 - 📈 统计学增强：14种概率分布、统计描述、假设检验

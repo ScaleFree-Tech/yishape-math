@@ -10,7 +10,7 @@
     <description>
         Java library for numerical computation, statistics, linear algebra, optimization, plotting (JavaFX/ECharts), and related utilities.
         Requires Java 25+; compile/runtime uses the incubator Vector API module (jdk.incubator.vector).
-        Optional native acceleration: enable Maven profile with-hpc (after installing com.yishape.lab:yishape-math-hpc locally or from your repository); applications add that artifact explicitly for native acceleration—it is not transitive. Core APIs use reflection and fall back to pure Java when the extension JAR or native library is absent. Tuning: yishape.hpc.gemm.minFlops (~1e6), yishape.hpc.cholesky.minDim (768), yishape.hpc.svd.minTotalElements (10001), yishape.hpc.solve.minDim (512, dense Ax=b via solveSquare); yishape.hpc.decomp.minDim aliases Cholesky when cholesky.minDim is unset.
+        Native acceleration via com.yishape.lab:yishape-math-hpc is a required, transitive dependency (natives bundled under META-INF/native-libs, resolved from the project Maven repository). Core APIs detect native availability reflectively and log a warning before falling back to SIMD or pure Java when the native library cannot load. Tuning: yishape.hpc.gemm.minFlops (~1e6), yishape.hpc.cholesky.minDim (768), yishape.hpc.svd.minTotalElements (10001), yishape.hpc.solve.minDim (512, dense Ax=b via solveSquare); yishape.hpc.decomp.minDim aliases Cholesky when cholesky.minDim is unset.
     </description>
     <url>https://github.com/ScaleFree-Tech/yishape-math</url>
     <inceptionYear>2014</inceptionYear>

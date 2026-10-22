@@ -41,7 +41,7 @@ In the `vjp` subpackage:
 - `VjpResult` — VJP result: `(y, vjpFn)`
 - `BatchVjpResult` — batch VJP result
 
-In the `graph` subpackage: `GraphOptimizer`, `GraphRenderer`, `GraphExporter`, `GpuGraphExecutor`, `TensorGraphExporter`, `TensorGraphOptimizer`.
+In the `graph` subpackage: `GraphOptimizer`, `GraphRenderer`, `GraphExporter`, `TensorGraphExporter`, `TensorGraphOptimizer`.
 
 ## Core Concepts
 
@@ -209,8 +209,7 @@ var y = op.apply(t1, t2);  // returns IDiffTensor
 |--------|-------------|-------------|
 | `AD.render(IDiffVector root)` | `String` | Graphviz DOT visualization of the computation graph |
 | `AD.render(IDiffMatrix root)` | `String` | Matrix computation graph in DOT format |
-| `AD.dumpGraphJson(IDiffVector root)` | `String` | JSON debug export (inspection only; execution uses the binary YSGP protocol) |
-| `AD.tryGpuExecute(IDiffVector root)` | `boolean` | Attempt GPU graph execution |
+| `AD.dumpGraphJson(IDiffVector root)` | `String` | JSON debug export for graph inspection |
 | `AD.optimize(IDiffVector x)` | `IDiffVector` | Graph optimization pass (constant folding: x+0→x, x×1→x, x×0→0, etc.) |
 | `AD.graphStats(IDiffVector x)` | `GraphOptimizer.GraphStats` | Graph statistics: `totalNodes`, `leafNodes`, `nonLeafNodes`, `fusibleChains` |
 
@@ -461,7 +460,7 @@ The following ops build differentiable nodes when their inputs require grad and 
 - **Auto-fusion**: `AD.elementwise()` traces operations, fuses when possible, and falls back to eager otherwise
 - **Mixed precision**: `AD.diffFloat()` provides FP32 forward + FP32 gradient accumulation, a memory-saving float32 path for memory-constrained scenarios
 - **Checkpointing**: `AD.checkpoint()` trades recomputation for memory — forward discards intermediate activations (only the segment input is kept), and backward recomputes them
-- **Native graph execution**: `AD.tryGpuExecute()` sends the computation graph over the binary YSGP protocol to the Rust GPU executor (`GpuGraphExecutor`) and returns a `boolean`; it does not fall back on its own. On `false`, run `root.backward()` for the CPU path, or use `AD.backwardWithNativeFallback()` which applies the GPU → CPU chain automatically. Debug export via `AD.dumpGraphJson()` (JSON is inspection-only; execution uses the binary path)
+- **Local execution**: the backward pass computes gradients in-process (SIMD → SISD); `AD.dumpGraphJson()` exports the graph as JSON for inspection
 - **Concurrency safety**: `ThreadLocal` topological sorting supports multi-threaded backward passes
 
 ---

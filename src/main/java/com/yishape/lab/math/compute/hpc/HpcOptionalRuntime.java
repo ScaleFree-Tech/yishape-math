@@ -292,7 +292,10 @@ public final class HpcOptionalRuntime {
             nativeRuntimeAvailable = false;
         }
         if (nativeRuntimeAvailable) {
-            logger.info("HPC native runtime detected and available");
+            // Availability is plumbing detail, not user-facing status. The deep
+            // learning path does not use HPC at all (linear algebra only), so this
+            // line was noise on every DL run.
+            logger.debug("HPC native runtime detected and available");
         }
         return nativeRuntimeAvailable;
     }

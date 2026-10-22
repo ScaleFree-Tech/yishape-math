@@ -1122,8 +1122,8 @@ public enum ColumnType {
 ## 高性能计算
 
 线性代数原语（GEMM、分解）、线性规划、HNSW 与传统最优化可分发到 Rust
-原生后端。线性代数回退链为 GPU → HPC → SIMD → SISD；DL/AD 算子为
-GPU → SIMD → SISD。HPC 需要 `--enable-native-access=ALL-UNNAMED`；
+原生后端。线性代数回退链为 HPC → SIMD → SISD；DL/AD 算子为
+SIMD → SISD。HPC 需要 `--enable-native-access=ALL-UNNAMED`；
 SIMD 需要 `--add-modules jdk.incubator.vector`。
 
 基准表、后端选择与平台说明见

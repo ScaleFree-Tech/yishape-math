@@ -63,9 +63,10 @@
 | [Visualization-Plotting.md](Visualization-Plotting.md) | 绘图 |
 | [plot-gallery.md](plot-gallery.md) | 绘图画廊（SVG 示例） |
 | [Time-Series-Analysis.md](Time-Series-Analysis.md) | 时间序列 |
-| [Signal-Processing.md](Signal-Processing.md) | 信号处理 || [HPC-Performance.md](HPC-Performance.md) | HPC / SIMD / SISD 后端选择指南 |
+| [Signal-Processing.md](Signal-Processing.md) | 信号处理 |
+| [HPC-Performance.md](HPC-Performance.md) | HPC / SIMD / SISD 后端选择指南 |
 | [YSD-Model-Serialization.md](YSD-Model-Serialization.md) | YSD 模型序列化 |
-| [op_schema.md](op_schema.md) | 自动微分算子协议（GPU/HPC 支持矩阵） |
+| [op_schema.md](op_schema.md) | 自动微分算子协议（HPC 后端支持矩阵） |
 | [examples/](examples/) | 各主题示例代码片段 |
 
 ## 使用示例代码时的注意

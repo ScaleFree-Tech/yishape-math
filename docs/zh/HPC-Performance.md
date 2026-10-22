@@ -43,7 +43,7 @@ public class HpcQuickStart {
         });
 
         // 上层 API：svd() 按可用后端依次分派
-        // （线性代数链路：GPU → HPC → SIMD → SISD）。
+        // （线性代数链路：HPC → SIMD → SISD）。
         // 原生库缺失时 Java 路径仍返回正确分解，
         // 只是速度不同。
         Tuple3<IMatrix<Double>, IVector<Double>, IMatrix<Double>> svd = a.svd();
@@ -189,7 +189,7 @@ block-beta
 
 ```java
 HpcSwitch.enable();
-var svd = matrix.svd();  // 自动检测 HPC；按 GPU → HPC → SIMD → SISD 依次回退
+var svd = matrix.svd();  // 自动检测 HPC；按 HPC → SIMD → SISD 依次回退
 ```
 
 **HPC Direct** —— 直接调用 `HpcLapackDecomps` / `HpcGemm` 等静态方法（绕过上层路由）：
@@ -222,13 +222,13 @@ Tuple3<IMatrix<Double>, IVector<Double>, IMatrix<Double>> result =
 
 ### 启用方法
 
-HPC 需要额外的 native library 依赖。在 `pom.xml` 中添加：
+`yishape-math-hpc` 是 `yishape-math` 的**必需依赖**——Maven 会随核心库自动引入（只需声明承载它的 Maven 仓库，见 README 安装章节）。仅在需要自行固定/覆盖版本时才显式声明：
 
 ```xml
 <dependency>
     <groupId>com.yishape.lab</groupId>
     <artifactId>yishape-math-hpc</artifactId>
-    <version>0.5.0</version>
+    <version>0.6.0</version>
 </dependency>
 ```
 

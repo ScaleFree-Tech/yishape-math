@@ -697,8 +697,6 @@ add new matrix type implementations:
 - Sparse matrices
 - Distributed matrices
 - Special structure matrices (Toeplitz is supported; Hankel is planned)
-- GPU-accelerated matrices (provided by the separate `yishape-math-gpu` project;
-  see the repository docs)
 
 ## Application Scenarios
 

@@ -502,7 +502,7 @@ IMatrix<Double> columnMatrix = v1.asColumnVector();    // convert the vector to 
 ## Performance Features
 
 - **SIMD dispatch**: bulk element-wise and reduce ops go through the compute
-  layer (GPU → SIMD via the Java Vector API → SISD), so well-formed calls
+  layer (SIMD via the Java Vector API → SISD), so well-formed calls
   vectorize without extra code. Disable with `-Dyishape.math.use.simd=false`.
 - **Raw array access**: prefer `IDoubleVector.getData()` / `toFloatArray()` in
   hot loops instead of per-element `get(i)`, which avoids per-element
@@ -527,7 +527,6 @@ The `IVector<T>` interface is designed for extension — new vector type
 implementations drop in without touching call sites:
 
 - Sparse vectors
-- GPU-accelerated vectors (removed in v0.3.7; may return in a future version)
 - Distributed vectors
 - Complex vectors
 - High-precision vectors

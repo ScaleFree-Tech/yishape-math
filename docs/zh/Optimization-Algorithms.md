@@ -1560,7 +1560,6 @@ System.out.println("最优点: " + result.getOptimalPoint());
 - 新的优化算法（Adam、RMSprop、LAMB 等已作为在线优化器提供）
 - 自适应参数调整
 - 分布式优化支持（`ConsensusAdmm`）
-- GPU 加速优化（v0.3.7 暂时移除，未来版本可能回归）
 
 ## 应用场景
 

@@ -1130,8 +1130,8 @@ public enum ColumnType {
 
 Linear algebra primitives (GEMM, decompositions), linear programming, HNSW, and
 classical optimizers can dispatch to a native Rust backend. The fallback chain
-for linear algebra is GPU → HPC → SIMD → SISD; DL/AD operators use GPU → SIMD →
-SISD. HPC needs `--enable-native-access=ALL-UNNAMED`; SIMD needs
+for linear algebra is HPC → SIMD → SISD; DL/AD operators use SIMD → SISD.
+HPC needs `--enable-native-access=ALL-UNNAMED`; SIMD needs
 `--add-modules jdk.incubator.vector`.
 
 Benchmark tables, backend selection, and platform notes live in

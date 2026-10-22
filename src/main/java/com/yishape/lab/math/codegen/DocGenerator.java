@@ -25,7 +25,7 @@ import java.util.TreeSet;
  *   <li>Header + auto-generated banner + summary statistics</li>
  *   <li>Operation matrix grouped by {@link OpCategory}</li>
  *   <li>Fusion pattern reference ({@code {unary}{Reduce}} + compound specials)</li>
- *   <li>Backend coverage summary (GPU / HPC)</li>
+ *   <li>Backend coverage summary (HPC)</li>
  * </ul>
  */
 public final class DocGenerator {
@@ -53,11 +53,10 @@ public final class DocGenerator {
         sb.append("# Autodiff Operation Schema\n\n");
         sb.append("> **AUTO-GENERATED from `OpRegistry.ALL_OPS`.** Do not edit by hand —\n");
         sb.append("> edit `src/main/java/com/yishape/lab/math/codegen/OpRegistry.java` and re-run\n");
-        sb.append("> `com.yishape.lab.math.codegen.CodegenTool`. CI rejects an out-of-sync doc.\n\n");
+        sb.append("> `com.yishape.lab.math.codegen.CodegenTool`.\n\n");
 
         // ── Summary statistics ──
         int total = OpRegistry.size();
-        long gpuCount = OpRegistry.gpuOps().size();
         long hpcCount = OpRegistry.hpcOps().size();
         long fusionBases = OpRegistry.fusionUnaryOps().size();
         long compoundCount = OpRegistry.compoundSpecials().size();
@@ -68,7 +67,6 @@ public final class DocGenerator {
         sb.append("| Total ops (registry) | ").append(total).append(" |\n");
         sb.append("| Leaf / constant nodes (arity 0) | ").append(leafCount).append(" |\n");
         sb.append("| Executable ops (arity ≥ 1) | ").append(total - leafCount).append(" |\n");
-        sb.append("| GPU-supported | ").append(gpuCount).append(" |\n");
         sb.append("| HPC-supported | ").append(hpcCount).append(" |\n");
         sb.append("| Fusion base ops (`{unary}{Reduce}`) | ").append(fusionBases).append(" |\n");
         sb.append("| Compound specials | ").append(compoundCount).append(" |\n\n");
@@ -76,7 +74,7 @@ public final class DocGenerator {
         // ── Operation matrix grouped by category ──
         sb.append("## Operation Matrix\n\n");
         sb.append("Columns: **Arity** = tensor inputs consumed (0 = leaf/constant, no execution); ");
-        sb.append("**GPU** / **HPC** = backend implements the op; **Fused** = derived `{unary}{Reduce}` ");
+        sb.append("**HPC** = this library's built-in Rust native backend implements the op; **Fused** = derived `{unary}{Reduce}` ");
         sb.append("tags; **Param** = optional scalar parameter name.\n\n");
 
         Map<OpCategory, List<OpDefinition>> byCategory = new EnumMap<>(OpCategory.class);
@@ -88,8 +86,8 @@ public final class DocGenerator {
             List<OpDefinition> ops = byCategory.get(cat);
             if (ops == null || ops.isEmpty()) continue;
             sb.append("### ").append(pretty(cat)).append("\n\n");
-            sb.append("| Tag | Arity | GPU | HPC | Fused variants | Param | Description |\n");
-            sb.append("|---|---:|:---:|:---:|---|---|---|\n");
+            sb.append("| Tag | Arity | HPC | Fused variants | Param | Description |\n");
+            sb.append("|---|---:|:---:|---|---|---|\n");
             // Sort alphabetically within category for stable diffs.
             List<OpDefinition> sorted = new ArrayList<>(ops);
             sorted.sort(Comparator.comparing(OpDefinition::tag));
@@ -97,7 +95,6 @@ public final class DocGenerator {
                 sb.append("| `").append(op.tag()).append("` ")
                   .append(arityBadge(op)).append(" | ")
                   .append(op.arity()).append(" | ")
-                  .append(op.gpu() ? "✅" : "—").append(" | ")
                   .append(op.hpc() ? "✅" : "—").append(" | ")
                   .append(fusedCell(op.fusedTags())).append(" | ")
                   .append(op.scalarParam() == null ? "" : "`" + op.scalarParam() + "`").append(" | ")
@@ -108,7 +105,7 @@ public final class DocGenerator {
 
         // ── Fusion pattern reference ──
         sb.append("## Fusion Patterns\n\n");
-        sb.append("Two classes of fused op carry native GPU/HPC implementations beyond the base ops:\n\n");
+        sb.append("Two classes of fused op carry native HPC implementations beyond the base ops:\n\n");
         sb.append("### `{unary}{Reduce}` pattern\n\n");
         sb.append("Any fusion-base unary op composed with `sum` or `mean` reduces to a single fused ");
         sb.append("node named by concatenation (e.g. `square().sum()` → `squareSum`, ");
@@ -126,10 +123,9 @@ public final class DocGenerator {
         sb.append("Loss / reduce compounds that do not follow the `{unary}{Reduce}` pattern. ");
         sb.append("They are excluded from `BASE` and enter `SUPPORTED` via ");
         sb.append("`FusedTagRegistry.<BACKEND>_COMPOUND`.\n\n");
-        sb.append("| Tag | GPU | HPC | Description |\n|---|:---:|:---:|---|\n");
+        sb.append("| Tag | HPC | Description |\n|---|:---:|---|\n");
         for (OpDefinition op : OpRegistry.compoundSpecials()) {
             sb.append("| `").append(op.tag()).append("` | ")
-              .append(op.gpu() ? "✅" : "—").append(" | ")
               .append(op.hpc() ? "✅" : "—").append(" | ")
               .append(op.description()).append(" |\n");
         }
@@ -140,8 +136,7 @@ public final class DocGenerator {
         sb.append("`SUPPORTED = BASE ∪ <BACKEND>_PATTERN ∪ <BACKEND>_COMPOUND`. ");
         sb.append("`BASE ∩ FUSED = ∅` by construction (compound specials are kept out of BASE).\n\n");
         sb.append("| Backend | BASE ops | Pattern fused | Compound | Total SUPPORTED |\n|---|---:|---:|---:|---:|\n");
-        sb.append(backendRow(true));
-        sb.append(backendRow(false));
+        sb.append(backendRow());
         sb.append('\n');
 
         sb.append("---\n");
@@ -173,19 +168,18 @@ public final class DocGenerator {
         return b.toString();
     }
 
-    private static String backendRow(boolean gpu) {
-        String name = gpu ? "GPU" : "HPC";
+    private static String backendRow() {
         // BASE = executable non-compound ops + leaf/constant.
         long base = OpRegistry.ALL_OPS.stream()
-            .filter(o -> (gpu ? o.gpu() : o.hpc()))
+            .filter(OpDefinition::hpc)
             .filter(o -> o.isLeaf() || !OpRegistry.isCompoundSpecial(o.tag()))
             .count();
         long pattern = OpRegistry.fusionUnaryOps().stream()
-            .filter(o -> gpu ? o.gpu() : o.hpc())
+            .filter(OpDefinition::hpc)
             .count() * 2L;  // each base yields {tag}Sum + {tag}Mean
-        long compound = (gpu ? OpRegistry.gpuCompoundSpecials() : OpRegistry.hpcCompoundSpecials()).size();
+        long compound = OpRegistry.hpcCompoundSpecials().size();
         long supported = base + pattern + compound;
-        return "| " + name + " | " + base + " | " + pattern + " | " + compound
+        return "| HPC | " + base + " | " + pattern + " | " + compound
             + " | " + supported + " |\n";
     }
 }

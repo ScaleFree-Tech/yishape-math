@@ -1560,7 +1560,6 @@ The optimization package is designed for extension:
 - new optimization algorithms (Adam, RMSprop, LAMB, … already ship as online optimizers)
 - adaptive parameter adjustment
 - distributed optimization support (`ConsensusAdmm`)
-- GPU-accelerated optimization (removed in v0.3.7, may return in future versions)
 
 ## Application Scenarios
 

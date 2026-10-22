@@ -619,14 +619,14 @@ public final class GraphOpSchema {
             case "unsqueeze" -> "Unsqueeze";
             case "permute" -> "Permute";
             case "cat" -> "Concatenate";
-            case "concat" -> "Concatenate";
+            case "concat" -> "Concatenate (alias)";
             case "split" -> "Split";
+            case "shape" -> "Shape";
+            case "resize" -> "Resize";
             case "gather" -> "Gather";
             case "scatter" -> "Scatter";
             case "select" -> "Select";
             case "slice" -> "Slice";
-            case "shape" -> "Shape";
-            case "resize" -> "Resize";
             case "contiguous" -> "Contiguous";
             case "interpolate" -> "Interpolate";
             case "gridSample" -> "Grid Sample";
@@ -650,8 +650,6 @@ public final class GraphOpSchema {
             case "trapezoidalScan" -> "Trapezoidal Scan (Mamba SSM)";
             case "embedding" -> "Embedding Lookup";
             case "lstmStep" -> "LSTM Timestep";
-            case "gruStep" -> "GRU Timestep";
-            case "gruBatch" -> "GRU Batched Sequence";
             case "softmax" -> "Softmax";
             case "logSoftmax" -> "Log Softmax";
             case "logSumExp" -> "Log-Sum-Exp";
@@ -753,9 +751,7 @@ public static final class FusedTagRegistry {
 
     // ---- GPU ----
 
-    /** {unary}{Reduce} tags with GPU WGSL implementations.
-     *  Only ops actually implemented in Rust (yishape_math_gpu/src/ops/graph.rs) belong here.
-     *  Mismatched entries cause "unsupported forward op" errors at runtime. */
+    /** {unary}{Reduce} tags with GPU WGSL implementations. */
     public static final Set<String> GPU_PATTERN = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "mulSum",
             "mulMean",
@@ -775,26 +771,26 @@ public static final class FusedTagRegistry {
             "sigmoidMean",
             "tanhSum",
             "tanhMean",
+            "geluSum",
+            "geluMean",
             "siluSum",
             "siluMean",
             "mishSum",
             "mishMean",
-            "geluSum",
-            "geluMean",
+            "leakyReluSum",
+            "leakyReluMean",
+            "eluSum",
+            "eluMean",
+            "seluSum",
+            "seluMean",
+            "softplusSum",
+            "softplusMean",
+            "hardtanhSum",
+            "hardtanhMean",
             "sinSum",
             "sinMean",
             "cosSum",
-            "cosMean",
-            "leakyReluSum",
-            "leakyReluMean",
-            "seluSum",
-            "seluMean",
-            "eluSum",
-            "eluMean",
-            "hardtanhSum",
-            "hardtanhMean",
-            "softplusSum",
-            "softplusMean"
+            "cosMean"
         )));
 
         /** Compound specials with GPU implementations. */
@@ -944,8 +940,8 @@ public static final class FusedTagRegistry {
             "sin",
             "slice",
             "softmax",
-            "split",
             "softplus",
+            "split",
             "sqrt",
             "square",
             "squeeze",
@@ -1050,8 +1046,8 @@ public static final class FusedTagRegistry {
             "sin",
             "slice",
             "softmax",
-            "split",
             "softplus",
+            "split",
             "sqrt",
             "square",
             "squeeze",

@@ -825,7 +825,7 @@ public class GraphToolsExample {
         String dot = AD.render(y);
         System.out.println("Graphviz DOT:\n" + dot);
 
-        // JSON debug export (inspection only; execution uses the binary YSGP protocol)
+        // JSON debug export (inspection only)
         String json = AD.dumpGraphJson(y);
 
         // Graph optimization (constant folding)
@@ -835,9 +835,9 @@ public class GraphToolsExample {
         System.out.println("Leaf nodes: " + stats.leafNodes());
         System.out.println("Fusible chains: " + stats.fusibleChains());
 
-        // Attempt GPU execution (returns false on failure; does not run CPU itself)
-        boolean gpuOk = AD.tryGpuExecute(y);
-        System.out.println("GPU execution: " + (gpuOk ? "succeeded" : "not available (CPU path via backward())"));
+        // Backward pass computes gradients on the CPU (SIMD → SISD)
+        y.backward();
+        System.out.println("dx = " + x.getGradient());
     }
 }
 ```

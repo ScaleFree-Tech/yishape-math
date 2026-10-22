@@ -41,7 +41,7 @@ IDiffTensor        — 可微张量，extends IFloatTensor
 - `VjpResult` — VJP 结果：`(y, vjpFn)`
 - `BatchVjpResult` — 批量 VJP 结果
 
-`graph` 子包中：`GraphOptimizer`、`GraphRenderer`、`GraphExporter`、`GpuGraphExecutor`、`TensorGraphExporter`、`TensorGraphOptimizer`。
+`graph` 子包中：`GraphOptimizer`、`GraphRenderer`、`GraphExporter`、`TensorGraphExporter`、`TensorGraphOptimizer`。
 
 ## 核心概念
 
@@ -209,8 +209,7 @@ var y = op.apply(t1, t2);  // 返回 IDiffTensor
 |------|---------|------|
 | `AD.render(IDiffVector root)` | `String` | 计算图 Graphviz DOT 格式可视化 |
 | `AD.render(IDiffMatrix root)` | `String` | 矩阵计算图 DOT 可视化 |
-| `AD.dumpGraphJson(IDiffVector root)` | `String` | JSON 调试导出（仅检查；执行路径使用二进制 YSGP） |
-| `AD.tryGpuExecute(IDiffVector root)` | `boolean` | 尝试 GPU 执行计算图 |
+| `AD.dumpGraphJson(IDiffVector root)` | `String` | JSON 调试导出（仅用于检查） |
 | `AD.optimize(IDiffVector x)` | `IDiffVector` | 图优化 pass（常量折叠：x+0→x, x×1→x, x×0→0 等） |
 | `AD.graphStats(IDiffVector x)` | `GraphOptimizer.GraphStats` | 图统计：`totalNodes`、`leafNodes`、`nonLeafNodes`、`fusibleChains` |
 
@@ -461,7 +460,7 @@ t.fill_(float) / t.copy_(IFloatTensor)
 - **自动融合**：`AD.elementwise()` 追踪运算，可融合则融合，不可则回退 eager
 - **混合精度**：`AD.diffFloat()` 提供 FP32 前向 + FP32 梯度累积，是适合内存受限场景的节省内存 float32 路径
 - **检查点**：`AD.checkpoint()` 用重计算换内存——前向丢弃中间激活（仅保留段输入），反向时重计算
-- **原生图执行**：`AD.tryGpuExecute()` 通过二进制 YSGP 协议将计算图发送至 Rust GPU 执行器（`GpuGraphExecutor`），返回 `boolean`，自身不做回退。返回 `false` 时需调用 `root.backward()` 走 CPU 路径，或使用 `AD.backwardWithNativeFallback()` 自动应用 GPU → CPU 回退链。调试导出用 `AD.dumpGraphJson()`（JSON 仅用于检查，执行走二进制路径）
+- **本地执行**：backward 在进程内计算梯度（SIMD → SISD）；`AD.dumpGraphJson()` 将计算图导出为 JSON 供检查
 - **并发安全**：`ThreadLocal` 拓扑排序支持多线程同时 backward
 
 ---

@@ -825,7 +825,7 @@ public class GraphToolsExample {
         String dot = AD.render(y);
         System.out.println("Graphviz DOT:\n" + dot);
 
-        // JSON 调试导出（检查用；执行路径使用二进制 YSGP 协议）
+        // JSON 调试导出（仅用于检查）
         String json = AD.dumpGraphJson(y);
 
         // 图优化（常量折叠）
@@ -835,9 +835,9 @@ public class GraphToolsExample {
         System.out.println("叶子节点: " + stats.leafNodes());
         System.out.println("可融合链: " + stats.fusibleChains());
 
-        // 尝试 GPU 执行（失败返回 false；不会自行运行 CPU）
-        boolean gpuOk = AD.tryGpuExecute(y);
-        System.out.println("GPU 执行: " + (gpuOk ? "成功" : "不可用（CPU 路径走 backward()）"));
+        // 反向传播在 CPU 上计算梯度（SIMD → SISD）
+        y.backward();
+        System.out.println("dx = " + x.getGradient());
     }
 }
 ```

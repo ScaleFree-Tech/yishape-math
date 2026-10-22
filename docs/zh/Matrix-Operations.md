@@ -668,7 +668,6 @@ IMatrix<Double> loaded = Linalg.load("matrix.txt");
 - 稀疏矩阵
 - 分布式矩阵
 - 特殊结构矩阵（已支持 Toeplitz；Hankel 计划中）
-- GPU 加速矩阵（由独立项目 `yishape-math-gpu` 提供；见仓库文档）
 
 ## 应用场景
 

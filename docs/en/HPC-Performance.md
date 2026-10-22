@@ -43,7 +43,7 @@ public class HpcQuickStart {
         });
 
         // High-level API: svd() dispatches through available backends
-        // (GPU -> HPC -> SIMD -> SISD for linear algebra).
+        // (HPC -> SIMD -> SISD for linear algebra).
         // If the native library is absent the Java path still returns
         // a correct decomposition; only the speed differs.
         Tuple3<IMatrix<Double>, IVector<Double>, IMatrix<Double>> svd = a.svd();
@@ -189,7 +189,7 @@ block-beta
 
 ```java
 HpcSwitch.enable();
-var svd = matrix.svd();  // auto-detects HPC; falls back GPU -> HPC -> SIMD -> SISD
+var svd = matrix.svd();  // auto-detects HPC; falls back HPC -> SIMD -> SISD
 ```
 
 **HPC Direct** — call `HpcLapackDecomps` / `HpcGemm` static methods directly (bypassing the upper-layer router):
@@ -222,13 +222,13 @@ Tuple3<IMatrix<Double>, IVector<Double>, IMatrix<Double>> result =
 
 ### How to Enable
 
-HPC needs an extra native-library dependency. Add to `pom.xml`:
+`yishape-math-hpc` is a **required dependency** of `yishape-math` — Maven pulls it in automatically with the core library (declare the Maven repository that hosts it; see the installation section of the README). Declare it yourself only to pin or override the version:
 
 ```xml
 <dependency>
     <groupId>com.yishape.lab</groupId>
     <artifactId>yishape-math-hpc</artifactId>
-    <version>0.5.0</version>
+    <version>0.6.0</version>
 </dependency>
 ```
 

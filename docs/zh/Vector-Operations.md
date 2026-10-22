@@ -500,7 +500,7 @@ IMatrix<Double> columnMatrix = v1.asColumnVector();    // 将向量转换为列�
 
 ## 性能特性
 
-- **SIMD 分发**：批量逐元素与归约运算走计算层（GPU → 经 Java Vector API 的 SIMD → SISD），规范调用无需额外代码即可向量化。可用 `-Dyishape.math.use.simd=false` 关闭。
+- **SIMD 分发**：批量逐元素与归约运算走计算层（经 Java Vector API 的 SIMD → SISD），规范调用无需额外代码即可向量化。可用 `-Dyishape.math.use.simd=false` 关闭。
 - **原始数组访问**：热点循环里优先 `IDoubleVector.getData()` / `toFloatArray()`，避免逐元素 `get(i)` 的虚拟调用与边界检查开销。
 - **不可变返回风格**：多数运算返回新向量，别名安全；相关变换尽量串成一条流水线以控制临时对象。
 
@@ -518,7 +518,6 @@ IMatrix<Double> columnMatrix = v1.asColumnVector();    // 将向量转换为列�
 `IVector<T>` 接口设计支持扩展，可以轻松添加新的向量类型实现：
 
 - 稀疏向量
-- GPU 加速向量（v0.3.7 暂时移除，未来版本可能回归）
 - 分布式向量
 - 复数向量
 - 高精度向量
